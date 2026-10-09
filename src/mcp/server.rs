@@ -114,7 +114,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn daemon_env_parsers_match_ts_truthiness() {
+    fn env_enabled_accepts_truthy_words_and_rejects_false_and_empty() {
         assert!(env_enabled_for_test("1"));
         assert!(env_enabled_for_test("true"));
         assert!(env_enabled_for_test("yes"));

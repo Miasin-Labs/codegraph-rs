@@ -40,7 +40,7 @@ fn compute_wsl() -> bool {
     if !cfg!(target_os = "linux") {
         return false;
     }
-    // Mirror JS truthiness: a present-but-empty env var does NOT count.
+    // A present-but-empty env var does not count.
     let truthy_env = |key: &str| std::env::var(key).map(|v| !v.is_empty()).unwrap_or(false);
     if truthy_env("WSL_DISTRO_NAME") || truthy_env("WSL_INTEROP") {
         return true;

@@ -24,7 +24,7 @@ pub(in crate::mcp::tools) const MAX_PATH_LENGTH: usize = 4_096;
 pub(in crate::mcp::tools) const RUST_PATH_PREFIXES: [&str; 3] = ["crate", "super", "self"];
 
 // =============================================================================
-// Shared regexes (JS regex literals → compiled once)
+// Shared regexes (compiled once)
 // =============================================================================
 
 pub(in crate::mcp::tools) static QUALIFIER_SPLIT_RE: LazyLock<Regex> =
