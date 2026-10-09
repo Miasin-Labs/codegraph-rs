@@ -1,7 +1,6 @@
 //! Ruby Framework Resolver
 //!
 //! Handles Ruby on Rails patterns.
-//! Ported from `src/resolution/frameworks/ruby.ts`.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -50,7 +49,7 @@ static ONLY_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"only:\s*\[([^\]]
 static EXCEPT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"except:\s*\[([^\]]*)\]").unwrap());
 
-/// Rails framework resolver (TS `railsResolver`).
+/// Rails framework resolver.
 pub struct RailsResolver;
 
 impl FrameworkResolver for RailsResolver {

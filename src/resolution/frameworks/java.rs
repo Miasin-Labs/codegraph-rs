@@ -1,7 +1,6 @@
 //! Java Framework Resolver
 //!
 //! Handles Spring Boot and general Java patterns.
-//! Ported from `src/resolution/frameworks/java.ts`.
 
 use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -27,8 +26,8 @@ fn now_millis() -> i64 {
         .as_millis() as i64
 }
 
-/// TS `safe.slice(i, i + 600)` — bounded lookahead window. Byte-based here
-/// (TS sliced UTF-16 units); clamped back to a char boundary.
+/// Bounded lookahead window of at most `max_len` bytes from `start`, clamped
+/// to a char boundary.
 fn slice_bounded(s: &str, start: usize, max_len: usize) -> &str {
     let mut end = (start + max_len).min(s.len());
     while end > start && !s.is_char_boundary(end) {
@@ -94,7 +93,7 @@ static SPRING_BASE_CONFIG_RE: LazyLock<Regex> =
 
 static ENTITY_NAME_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z][a-zA-Z]+$").unwrap());
 
-/// Spring framework resolver (TS `springResolver`).
+/// Spring framework resolver.
 pub struct SpringResolver;
 
 impl FrameworkResolver for SpringResolver {
@@ -595,7 +594,7 @@ fn extract_spring_config(file_path: &str, content: &str) -> FrameworkExtractionR
     }
 }
 
-/// TS `content.split(/\r?\n/)` parity: drop a trailing `\r` left by `split('\n')`.
+/// Drop a trailing `\r` so CRLF files split like LF files.
 fn strip_cr(line: &str) -> &str {
     line.strip_suffix('\r').unwrap_or(line)
 }
@@ -643,7 +642,7 @@ fn yaml_colon_index(raw: &str) -> Option<usize> {
     None
 }
 
-/// TS `after.replace(/^["']|["']$/g, '')` — strip one leading and one trailing quote.
+/// Strip one leading and one trailing quote.
 fn strip_wrapping_quotes(s: &str) -> &str {
     let s = s.strip_prefix(['"', '\'']).unwrap_or(s);
     s.strip_suffix(['"', '\'']).unwrap_or(s)
@@ -751,8 +750,7 @@ const COMPONENT_DIRS: &[&str] = &["/component/", "/components/", "/config/"];
 const CLASS_KINDS: &[NodeKind] = &[NodeKind::Class];
 const SERVICE_KINDS: &[NodeKind] = &[NodeKind::Class, NodeKind::Interface];
 
-/// TS `(match[2] || '').replace(/^\(|\)$/g, '')` — strip one leading `(` and
-/// one trailing `)`.
+/// Strip one leading `(` and one trailing `)`.
 fn strip_outer_parens(args: &str) -> &str {
     let args = args.strip_prefix('(').unwrap_or(args);
     args.strip_suffix(')').unwrap_or(args)

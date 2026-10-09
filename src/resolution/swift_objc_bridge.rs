@@ -1,7 +1,5 @@
 //! Swift ↔ Objective-C bridging rules.
 //!
-//! Ported from `src/resolution/swift-objc-bridge.ts`.
-//!
 //! Apple's auto-bridging mechanism exposes Swift declarations to the ObjC
 //! runtime under a deterministic selector name. The full rule set:
 //! <https://developer.apple.com/documentation/swift/importing-swift-into-objective-c>
@@ -61,8 +59,8 @@ fn lower_first(s: &str) -> String {
     }
 }
 
-/// True when the label counts as "unlabeled" for first-keyword formation
-/// (TS: `first === null || first === undefined || first === '_' || first === ''`).
+/// True when the label counts as "unlabeled" for first-keyword formation:
+/// absent, `_`, or empty.
 fn is_unlabeled(label: Option<&str>) -> bool {
     matches!(label, None | Some("_") | Some(""))
 }
@@ -182,8 +180,7 @@ pub fn objc_selector_for_swift_init(
     Some(first_keyword + &rest_keywords)
 }
 
-/// Bridged ObjC getter + setter pair for a Swift property
-/// (TS: inline `{ getter, setter }` object).
+/// Bridged ObjC getter + setter pair for a Swift property.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObjcAccessors {
     pub getter: String,
@@ -210,8 +207,7 @@ pub fn objc_accessors_for_swift_property(
     // the setter still follows the `setX:` rule but is keyed off the override.
     // (`@objc(getX:setY:)` is not currently supported — that's a rarer
     // shape; can extend later if a real codebase needs it.)
-    // NB: TS used `??` (nullish), not `||` — an explicitly-passed empty
-    // string IS used as the getter. Preserved.
+    // An explicitly-passed empty string IS used as the getter.
     let getter = explicit_objc_name.unwrap_or(swift_name);
     Some(ObjcAccessors {
         getter: getter.to_string(),
@@ -265,7 +261,7 @@ pub fn swift_base_names_for_objc_selector(selector: &str) -> Vec<String> {
         return Vec::new();
     }
 
-    // Insertion-ordered set (TS used `Set`).
+    // Insertion-ordered set.
     let mut candidates: Vec<String> = Vec::new();
     let add = |candidates: &mut Vec<String>, s: String| {
         if !candidates.contains(&s) {
@@ -361,7 +357,7 @@ pub fn is_objc_exposed(source_slice: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Tests — ported 1:1 from __tests__/swift-objc-bridge.test.ts
+// Tests
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]

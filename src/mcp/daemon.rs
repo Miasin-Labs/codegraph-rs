@@ -1,8 +1,8 @@
 //! Shared MCP daemon — issue #411.
 //!
 //! One detached `codegraph serve --mcp` daemon process per project root,
-//! accepting N concurrent MCP clients over a Unix-domain socket (named pipe on
-//! Windows — see the Windows note below). Each incoming connection gets its
+//! accepting N concurrent MCP clients over a Unix-domain socket (see the
+//! Windows note below). Each incoming connection gets its
 //! own rmcp service; all services share a single engine, which means a single file
 //! watcher (one inotify set), a single SQLite connection (one WAL writer), and
 //! a single tree-sitter warm-up — paid once, amortized across every agent
@@ -39,9 +39,8 @@
 //!   - The MCP protocol state machine — rmcp owns it. The per-connection server
 //!     and shared engine are injected through [`DaemonSessionFactory`].
 //!
-//! Windows port note: the TS daemon listens on a named pipe
-//! (`\\.\pipe\codegraph-<hash>`) via Node's `net` module. Rust's std has no
-//! named-pipe listener, so the socket-facing surface here is `#[cfg(unix)]`;
+//! Windows: Rust's std has no named-pipe listener, so the socket-facing
+//! surface here is `#[cfg(unix)]`;
 //! on Windows the wiring must run in direct (in-process) mode, exactly as if
 //! `CODEGRAPH_NO_DAEMON=1` were set. The lockfile helpers and path computation
 //! remain cross-platform.
@@ -72,8 +71,7 @@ pub const MAX_HELLO_LINE_BYTES: usize = 4096;
 /// pipes through a 0.10.x daemon (or vice-versa) — the proxy falls back to
 /// direct mode on mismatch rather than risk subtle wire incompatibilities.
 ///
-/// Serialized as one JSON line, camelCase keys in this exact order — byte
-/// parity with `JSON.stringify` of the TS object literal.
+/// Serialized as one JSON line, camelCase keys in this exact order.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonHello {
@@ -114,11 +112,8 @@ pub enum AcquireResult {
 }
 
 /// Disambiguator appended to the lock temp-file name so concurrent acquires
-/// inside ONE process (possible in Rust's threaded world, impossible in
-/// single-threaded Node) never collide on the temp path. The TS name is
-/// `<pidPath>.<pid>.tmp`; Rust adds a process-wide counter:
-/// `<pidPath>.<pid>.<n>.tmp`. The temp file is unlinked before returning, so
-/// nothing observable changes.
+/// from several threads of ONE process never collide on the temp path:
+/// `<pidPath>.<pid>.<n>.tmp`. The temp file is unlinked before returning.
 static LOCK_TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Atomically create the daemon pidfile with its full record already in place.
@@ -238,9 +233,8 @@ pub fn clear_stale_daemon_lock(pid_path: &Path, expected_dead_pid: Option<i64>) 
 
 /// Parse a `CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS`-style value. Unset/empty,
 /// non-numeric, or negative values fall back to [`DEFAULT_IDLE_TIMEOUT_MS`].
-/// `0` is meaningful: never idle-exit. Mirrors the TS `resolveIdleTimeoutMs`
-/// (`Number(raw)` semantics: whitespace tolerated, scientific notation OK,
-/// floats floored).
+/// `0` is meaningful: never idle-exit. Surrounding whitespace is tolerated,
+/// scientific notation is accepted, and fractional values are floored.
 pub fn parse_idle_timeout_ms(raw: Option<&str>) -> u64 {
     let raw = match raw {
         None => return DEFAULT_IDLE_TIMEOUT_MS,
@@ -326,9 +320,8 @@ mod unix_daemon {
     /// rmcp over the accepted socket; tests may substitute a socket consumer.
     pub trait DaemonSessionFactory: Send + Sync + 'static {
         /// Backgrounded engine warm-up — called once on a background thread when
-        /// the daemon starts (TS: `void this.engine.ensureInitialized(root)`;
-        /// deliberately backgrounded — see #172: the first session to land waits
-        /// on `ensureInitialized` either way).
+        /// the daemon starts (deliberately backgrounded — see #172: the first
+        /// session to land waits on engine initialization either way).
         fn warm_up(&self, _project_root: &Path) {}
 
         /// Serve one accepted client connection until the client disconnects.
@@ -336,8 +329,7 @@ mod unix_daemon {
         /// thread; returning drops the client (decrements the refcount).
         fn serve_connection(&self, stream: UnixStream, project_root: &Path);
 
-        /// Stop the shared engine (TS: `this.engine.stop()`) — called once
-        /// during daemon shutdown.
+        /// Stop the shared engine — called once during daemon shutdown.
         fn stop_engine(&self) {}
     }
 
@@ -403,10 +395,9 @@ mod unix_daemon {
     /// the full record before returning — is the only synchronization between
     /// competing daemons.
     ///
-    /// Port note: TS `stop()` ends with `process.exit(0)`. The Rust port
-    /// instead marks the daemon stopped and wakes [`Daemon::wait`]; the binary
-    /// wiring exits the process after `wait()` returns. Observable behavior is
-    /// identical for the daemon process; in-process tests stay alive.
+    /// `stop()` marks the daemon stopped and wakes [`Daemon::wait`]; the binary
+    /// wiring exits the process after `wait()` returns, so in-process tests
+    /// stay alive.
     pub struct Daemon {
         inner: Arc<DaemonInner>,
     }
@@ -530,8 +521,8 @@ mod unix_daemon {
         }
 
         /// Graceful shutdown: close all sessions, the engine, and clean up the
-        /// lock. Idempotent. (TS ends with `process.exit(0)`; here the binary
-        /// exits after [`Daemon::wait`] returns — see the struct-level note.)
+        /// lock. Idempotent. The binary exits after [`Daemon::wait`] returns —
+        /// see the struct-level note.
         pub fn stop(&self, reason: &str) {
             self.inner.stop(reason);
         }
@@ -692,10 +683,9 @@ mod unix_daemon {
             st.idle_deadline = Some(Instant::now() + Duration::from_millis(self.idle_timeout_ms));
         }
 
-        /// Idle-timeout monitor — the Rust equivalent of the TS unref'd
-        /// `setTimeout`. Sleeps on the condvar until a deadline exists, then
-        /// until it expires; re-arms instead of stopping if a connection landed
-        /// in the meantime (the TS "last-second sanity check").
+        /// Idle-timeout monitor. Sleeps on the condvar until a deadline exists,
+        /// then until it expires; re-arms instead of stopping if a connection
+        /// landed in the meantime.
         fn idle_loop(self: Arc<Self>) {
             let mut st = self.state.lock().unwrap();
             loop {
@@ -789,20 +779,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn idle_timeout_parsing_mirrors_ts() {
+    fn idle_timeout_parsing() {
         assert_eq!(parse_idle_timeout_ms(None), DEFAULT_IDLE_TIMEOUT_MS);
         assert_eq!(parse_idle_timeout_ms(Some("")), DEFAULT_IDLE_TIMEOUT_MS);
         assert_eq!(parse_idle_timeout_ms(Some("abc")), DEFAULT_IDLE_TIMEOUT_MS);
         assert_eq!(parse_idle_timeout_ms(Some("-1")), DEFAULT_IDLE_TIMEOUT_MS);
         assert_eq!(parse_idle_timeout_ms(Some("800")), 800);
-        assert_eq!(parse_idle_timeout_ms(Some(" 800 ")), 800); // Number() trims
+        assert_eq!(parse_idle_timeout_ms(Some(" 800 ")), 800); // trimmed
         assert_eq!(parse_idle_timeout_ms(Some("1e3")), 1000);
         assert_eq!(parse_idle_timeout_ms(Some("1500.9")), 1500); // floored
         assert_eq!(parse_idle_timeout_ms(Some("0")), 0); // 0 = never idle-exit
     }
 
     #[test]
-    fn hello_serializes_with_camel_case_keys_in_ts_order() {
+    fn hello_serializes_with_camel_case_keys_in_order() {
         let hello = DaemonHello {
             codegraph: "1.2.3".into(),
             pid: 42,

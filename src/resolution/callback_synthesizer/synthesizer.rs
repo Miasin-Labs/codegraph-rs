@@ -70,8 +70,7 @@ fn persist_pass(
 /// Synthesize dispatcher→callback edges (field observers + EventEmitters +
 /// React re-render + JSX children + Vue templates + RN event channel +
 /// Fabric native-impl + MyBatis Java↔XML + Gin middleware chain). Returns the
-/// count added. Errors never throw into indexing — the TS callers wrap in
-/// try/catch; Rust callers handle the `Result`.
+/// count added.
 pub fn synthesize_callback_edges(
     queries: &QueryBuilder,
     ctx: &dyn ResolutionContext,

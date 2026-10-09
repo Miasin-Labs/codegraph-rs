@@ -49,8 +49,7 @@ pub fn load_cpp_include_dirs(project_root: &str) -> Vec<String> {
 }
 
 /// One entry of a Clang compilation database. Type mismatches fail the
-/// whole parse — mirroring the TS version, where a malformed entry threw
-/// inside the `try` and the function returned `null`.
+/// whole parse.
 #[derive(serde::Deserialize)]
 struct CompileDbEntry {
     #[serde(default)]
@@ -80,7 +79,7 @@ fn load_cpp_include_dirs_from_compile_db(project_root: &str) -> Option<Vec<Strin
     let content = std::fs::read_to_string(db_path).ok()?;
     let entries: Vec<CompileDbEntry> = serde_json::from_str(&content).ok()?;
 
-    // Insertion-ordered set (TS used `Set` + `Array.from`).
+    // Insertion-ordered set.
     let mut dir_set: Vec<String> = Vec::new();
     for entry in &entries {
         let dir = match entry.directory.as_deref() {

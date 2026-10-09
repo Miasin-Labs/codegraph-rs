@@ -37,13 +37,9 @@
 //!   - Native → JS events (`RCTEventEmitter` / `NativeEventEmitter`) —
 //!     belongs in the callback synthesizer's cross-language channel.
 //!
-//! Ported from `src/resolution/frameworks/react-native.ts`.
-//!
-//! Rust-port deviation: the TS file cached the built maps in a
-//! per-context `WeakMap`; here the cache lives on the resolver instance
-//! (`Mutex<Option<RnMaps>>`). Construct a fresh `ReactNativeBridgeResolver`
-//! per resolution run/context (the TS registry effectively did the same —
-//! one context per resolver lifetime).
+//! The built maps are cached on the resolver instance
+//! (`Mutex<Option<RnMaps>>`), so construct a fresh `ReactNativeBridgeResolver`
+//! per resolution run/context.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
@@ -412,7 +408,7 @@ fn build_rn_maps(context: &dyn ResolutionContext) -> RnMaps {
             }
         }
 
-        // TurboModule spec — TS side.
+        // TurboModule spec — TypeScript side.
         if file.ends_with(".ts") || file.ends_with(".tsx") {
             let Some(source) = context.read_file(file) else {
                 continue;
@@ -453,8 +449,7 @@ fn build_rn_maps(context: &dyn ResolutionContext) -> RnMaps {
 
 // ─── Resolver ───────────────────────────────────────────────────────────────
 
-/// `reactNativeBridgeResolver` — struct implementing [`FrameworkResolver`]
-/// with a per-instance lazy map cache (the TS per-context `WeakMap`).
+/// React Native bridge resolver with a per-instance lazy map cache.
 #[derive(Default)]
 pub struct ReactNativeBridgeResolver {
     cache: Mutex<Option<RnMaps>>,
@@ -525,10 +520,10 @@ impl FrameworkResolver for ReactNativeBridgeResolver {
 
     fn claims_reference(&self, _name: &str) -> bool {
         // JS-visible method names are ordinary identifiers and are typically
-        // already in `knownNames` (every TurboModule spec method, every
+        // already known names (every TurboModule spec method, every
         // RCT_EXPORT_METHOD, has a node somewhere). So we don't need to
         // claim through the pre-filter — the ref reaches us via the normal
-        // hasAnyPossibleMatch path.
+        // `has_any_possible_match` path.
         false
     }
 

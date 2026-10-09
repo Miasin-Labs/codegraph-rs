@@ -17,7 +17,7 @@ impl ToolHandler {
             gate();
         }
 
-        // EXCEEDS TS: cooperative cancellation between pipeline stages — the
+        // Cooperative cancellation between pipeline stages — the
         // catch-up sync above is the long first-call stage; if the client
         // cancelled while it ran, stop here. The session suppresses the
         // response (this placeholder is never sent).

@@ -1,7 +1,6 @@
 //! Drupal Framework Resolver
 //!
 //! Supports Drupal 8/9/10/11 (Composer-based projects). Drupal 7 is not supported.
-//! Ported from `src/resolution/frameworks/drupal.ts`.
 //!
 //! ## What this resolver does
 //!
@@ -302,7 +301,7 @@ fn extract_drupal_hooks(file_path: &str, content: &str) -> FrameworkExtractionRe
 
     // Build a map of function name → 1-indexed line number for all top-level functions.
     // This mirrors tree-sitter's line numbering so we can reconstruct node IDs.
-    // (TS used an insertion-ordered Map; here a HashMap for lookup + Vec for order.)
+    // HashMap for lookup + Vec for declaration order.
     let mut func_line_map: HashMap<String, u32> = HashMap::new();
     let mut func_order: Vec<String> = Vec::new();
     let line_starts = LineStarts::new(content);
@@ -379,7 +378,7 @@ static CLAIM_CLASS_METHOD_RE: LazyLock<Regex> =
 static CONTROLLER_FQCN_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\\?(?:Drupal\\[^:]+\\)?([^\\:]+)::?(\w+)$").unwrap());
 
-/// Drupal framework resolver (TS `drupalResolver`).
+/// Drupal framework resolver.
 pub struct DrupalResolver;
 
 impl FrameworkResolver for DrupalResolver {

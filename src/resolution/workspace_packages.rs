@@ -4,7 +4,7 @@
 //! `workspaces` field; pnpm from `pnpm-workspace.yaml`. A cross-package
 //! import like `@scope/ui/widgets` is LOCAL to the monorepo, but to a
 //! single-package resolver it looks exactly like a third-party npm
-//! specifier — so `isExternalImport` flags it external and the
+//! specifier — so `is_external_import` flags it external and the
 //! consumer↔definition edge is never created. For component barrels
 //! (`export { default as X } from './x.svelte'`) that surfaces as a false
 //! `0 callers` on a live component (issue #629).
@@ -13,7 +13,7 @@
 //! directory so the resolver can rewrite `@scope/ui/widgets` →
 //! `packages/ui/widgets` and then run normal extension/index resolution.
 //!
-//! Scope deliberately small for v1 (mirrors path-aliases.ts):
+//! Scope deliberately small for v1 (like `path_aliases`):
 //!   - reads `workspaces` (array OR `{ packages: [...] }`) from package.json,
 //!     plus a minimal `pnpm-workspace.yaml` `packages:` list
 //!   - expands one level of `*` / `**` globs (`packages/*`, `apps/*`)
@@ -22,10 +22,8 @@
 //!   - returns `None` when the project declares no workspaces, so single-
 //!     package repos pay nothing and see no behaviour change.
 //!
-//! Ported from `src/resolution/workspace-packages.ts`. The
-//! `WorkspacePackages` data type is defined in [`super::types`] (see
-//! `notes/resolution-types.md`); this file re-exports it and implements
-//! only the loader + import rewrite.
+//! The `WorkspacePackages` data type is defined in [`super::types`]; this
+//! file re-exports it and implements only the loader + import rewrite.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
@@ -108,7 +106,7 @@ pub fn resolve_workspace_import(import_path: &str, ws: &WorkspacePackages) -> Op
     Some(collapse_slashes(&format!("{dir}{subpath}")))
 }
 
-/// TS: `.replace(/\/{2,}/g, '/')`.
+/// Collapse runs of `/` into one.
 fn collapse_slashes(s: &str) -> String {
     static MULTI_SLASH_RE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"/{2,}").expect("valid regex"));
@@ -300,7 +298,6 @@ fn parse_pnpm_packages(yaml: &str) -> Vec<String> {
         LazyLock::new(|| Regex::new(r"^\s*-\s*(.+?)\s*$").expect("valid regex"));
 
     let mut out: Vec<String> = Vec::new();
-    // TS: yaml.split(/\r?\n/)
     let mut in_packages = false;
     for line in yaml.split('\n') {
         let line = line.strip_suffix('\r').unwrap_or(line);
@@ -323,7 +320,7 @@ fn parse_pnpm_packages(yaml: &str) -> Vec<String> {
     out
 }
 
-/// TS: `.replace(/^['"]|['"]$/g, '')` — removes at most one leading and one
+/// Removes at most one leading and one
 /// trailing quote character (either kind, independently).
 fn strip_outer_quotes(s: &str) -> &str {
     let s = s.strip_prefix(['\'', '"']).unwrap_or(s);

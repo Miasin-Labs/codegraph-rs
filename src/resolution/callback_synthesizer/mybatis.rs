@@ -10,7 +10,7 @@ use crate::error::Result;
 use crate::types::{Edge, Language, Node, NodeKind};
 
 /// MyBatis: link a Java mapper interface method to the XML statement that holds
-/// its SQL. The XML extractor (`src/extraction/mybatis-extractor.ts`) qualifies
+/// its SQL. The XML extractor (`src/extraction/mybatis_extractor.rs`) qualifies
 /// each `<select|insert|update|delete|sql id="X">` as `<namespace>::<id>` where
 /// `<namespace>` is the Java FQN of the mapper interface. A Java method's
 /// qualifiedName ends with `<ClassName>::<methodName>`, so we suffix-match the

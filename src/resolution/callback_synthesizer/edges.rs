@@ -4,8 +4,8 @@ use serde_json::Value;
 
 use crate::types::{Edge, EdgeKind, Metadata, Provenance};
 
-/// Build edge metadata preserving the TS object-literal key order
-/// (serde_json is compiled with `preserve_order`).
+/// Build edge metadata preserving the given key order (serde_json is
+/// compiled with `preserve_order`).
 pub(super) fn edge_meta(entries: Vec<(&str, Value)>) -> Metadata {
     let mut m = Metadata::new();
     for (k, v) in entries {

@@ -1,7 +1,6 @@
 //! Python Framework Resolver
 //!
 //! Handles Django, Flask, and FastAPI patterns.
-//! Ported from `src/resolution/frameworks/python.ts`.
 
 use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -31,7 +30,7 @@ fn now_millis() -> i64 {
 // django
 // =============================================================================
 
-/// Django framework resolver (TS `djangoResolver`).
+/// Django framework resolver.
 pub struct DjangoResolver;
 
 static DJANGO_SINGLE_CAP_RE: LazyLock<Regex> =
@@ -288,7 +287,7 @@ fn resolve_handler_name(expr: &str) -> Option<(String, EdgeKind)> {
 // flask
 // =============================================================================
 
-/// Flask framework resolver (TS `flaskResolver`).
+/// Flask framework resolver.
 pub struct FlaskResolver;
 
 static FLASK_DEP_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bflask\b").unwrap());
@@ -398,7 +397,7 @@ impl FrameworkResolver for FlaskResolver {
 // fastapi
 // =============================================================================
 
-/// FastAPI framework resolver (TS `fastapiResolver`).
+/// FastAPI framework resolver.
 pub struct FastapiResolver;
 
 static FASTAPI_DEP_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bfastapi\b").unwrap());

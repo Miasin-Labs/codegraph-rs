@@ -42,7 +42,7 @@ impl ReferenceResolver {
     /// Processes unresolved references in chunks, persisting edges and cleaning
     /// up resolved refs after each batch to avoid accumulating large arrays.
     ///
-    /// `batch_size: None` uses the TS default of 5000.
+    /// `batch_size: None` uses the default of 5000.
     pub async fn resolve_and_persist_batched(
         &self,
         mut on_progress: Option<&mut dyn FnMut(usize, usize)>,
