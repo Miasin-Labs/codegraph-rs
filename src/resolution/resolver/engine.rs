@@ -11,7 +11,7 @@ use crate::resolution::types::{
 };
 #[cfg(not(feature = "gpu"))]
 use crate::resolution::types::{ResolutionResult, ResolutionStats};
-use crate::resolution::{alias_binding, call_target, name_matcher, php_functions};
+use crate::resolution::{alias_binding, call_target, name_matcher, php_functions, python_super};
 use crate::types::{EdgeKind, Language, Node, NodeKind};
 
 pub(super) trait ResolutionPolicy {
@@ -98,6 +98,16 @@ fn resolve_one_strategies<P>(
 where
     P: ResolutionPolicy + ?Sized,
 {
+    // Before the built-in filter: a base's `close` is not `IO.close`.
+    if let Some(call) = python_super::super_call(reference, context) {
+        return call.map(|method| ResolvedRef {
+            original: reference.clone(),
+            target_node_id: method.id,
+            confidence: 0.9,
+            resolved_by: ResolvedBy::QualifiedName,
+        });
+    }
+
     if policy.is_built_in_or_external(reference) {
         return None;
     }

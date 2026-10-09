@@ -560,6 +560,17 @@ impl<'a> TreeSitterExtractor<'a> {
                                 callee_name =
                                     self.go_reencode_call_receiver(receiver, &method_name);
                             }
+                            // Python `super().m()` runs `m` of a base, never the
+                            // caller's own class: kept apart from `self.m()`.
+                            Some(receiver)
+                                if self.language == Language::Python
+                                    && receiver.kind() == "call"
+                                    && get_child_by_field(receiver, "function").is_some_and(
+                                        |function| get_node_text(function, self.source) == "super",
+                                    ) =>
+                            {
+                                callee_name = format!("super().{method_name}");
+                            }
                             Some(receiver)
                                 if matches!(
                                     receiver.kind(),
