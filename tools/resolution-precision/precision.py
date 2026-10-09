@@ -55,6 +55,7 @@ where n.file_path = ? and n.name = ? and ? between n.start_line and n.end_line""
 WINDOW = 24
 # What may follow a callee token: arguments, a turbofish or type arguments, `?.()`, `!(`, a tagged template.
 CALL_SHAPES = ("(", "::", "<", "?.", "!", "`")
+RECEIVER_SHAPES = (".", "?.", "::", "->", "!")
 SEPARATORS = ("::", "->", ".", "\\", "#")
 
 EDGES_SQL = """
@@ -72,10 +73,10 @@ where u.reference_kind = 'calls'"""
 
 
 def tail(name: str) -> str:
-    name = name.split("(")[0].split("<")[0]
+    name = name.rstrip("()")
     for sep in SEPARATORS:
         name = name.rsplit(sep, 1)[-1]
-    return name
+    return name.split("(")[0].split("<")[0]
 
 
 def split(name: str) -> list[str]:
@@ -151,8 +152,8 @@ class Oracle:
                 self.lines[path] = []
         return self.lines[path]
 
-    def site(self, path: str, line: int, col: int, last_line: int, name: str) -> str | None:
-        """The symbol of the first called reference to `name` at/after (line, col), zero-based."""
+    def site(self, path: str, line: int, col: int, last_line: int, name: str, shapes=CALL_SHAPES) -> str | None:
+        """The symbol of the first reference to `name` followed by one of `shapes` at/after (line, col), zero-based."""
         by_line = self.refs.get(path)
         if by_line is None:
             return None
@@ -160,7 +161,7 @@ class Oracle:
         col = _from_utf8(text[line], col) if line < len(text) else col
         for current in range(line, min(last_line, line + WINDOW) + 1):
             for start, token, symbol, after in by_line.get(current, ()):
-                if token == name and (current > line or start >= col) and after.startswith(CALL_SHAPES):
+                if token == name and (current > line or start >= col) and after.startswith(shapes):
                     return symbol
         return None
 
@@ -282,7 +283,12 @@ def judge(work: Path, tree: Path, lang: str) -> None:
             sfile, tfile = real(sfile), real(tfile)
             name = tail(ref) if ref else tname
             receiver = name != tname and tname in split(ref or "")
-            symbol = None if col is None else oracle.site(sfile, line - 1, col, send - 1, tname if receiver else name)
+            if col is None:
+                symbol = None
+            elif receiver:
+                symbol = oracle.site(sfile, line - 1, col, send - 1, tname, RECEIVER_SHAPES)
+            else:
+                symbol = oracle.site(sfile, line - 1, col, send - 1, name)
             target = {"name": tname, "qualified_name": tqn, "kind": tkind, "file": tfile, "start": tstart, "end": tend}
             v, detail = verdict(oracle, db, symbol, target, sfile in oracle.refs)
             if receiver and v != "unjudged":
