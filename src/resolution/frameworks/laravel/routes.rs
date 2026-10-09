@@ -9,7 +9,9 @@
 //! mounting files again.
 //!
 //! The route node is named `METHOD /full/path`; its `decorators` are the
-//! route's middleware as written, outermost group first. Each route
+//! route's middleware as written, outermost group first, then what Laravel
+//! adds around its controller action ([`actions`]: the controller's
+//! middleware, `authorize:` FormRequests, `bind:$param` model bindings). Each route
 //! references its handler as `Class@method` (`Class` as written, or
 //! `\Namespace\Class` under a group namespace), which [`resolve_handler`]
 //! resolves through the route file's imports.
@@ -21,7 +23,7 @@ use tree_sitter::{Node as Syntax, Tree};
 
 use crate::ensure_sufficient_stack;
 use crate::extraction::grammars::create_parser;
-use crate::resolution::php_classes::{self, ClassName};
+use crate::resolution::php_classes::{self, ClassName, Lineage};
 use crate::resolution::types::{
     FrameworkExtractionResult,
     ResolutionContext,
@@ -30,6 +32,8 @@ use crate::resolution::types::{
     UnresolvedRef,
 };
 use crate::types::{EdgeKind, Language, Node, NodeKind};
+
+mod actions;
 
 const VERBS: &[&str] = &["get", "post", "put", "patch", "delete", "options", "any"];
 
@@ -55,6 +59,8 @@ pub(super) struct Group {
     name: String,
     controller: Option<String>,
     namespace: Option<String>,
+    /// `scopeBindings()` (`true`) or `withoutScopedBindings()` (`false`).
+    scope_bindings: Option<bool>,
 }
 
 impl Group {
@@ -70,6 +76,7 @@ impl Group {
                 (Some(outer), Some(inner)) => Some(format!("{outer}\\{inner}")),
                 (outer, inner) => inner.clone().or_else(|| outer.clone()),
             },
+            scope_bindings: inner.scope_bindings.or(self.scope_bindings),
         }
     }
 
@@ -95,6 +102,7 @@ struct Route {
     name: Option<String>,
     middleware: Vec<String>,
     handler: Option<String>,
+    scope_bindings: Option<bool>,
     start: tree_sitter::Point,
     end: tree_sitter::Point,
     start_byte: usize,
@@ -152,9 +160,11 @@ pub(super) fn extract(file: &str, source: &str, tree: &Tree) -> FrameworkExtract
     FrameworkExtractionResult { nodes, references }
 }
 
-/// The route nodes of files that `bootstrap/app.php` or a service provider
-/// mounts (and the files those `require`), named and decorated with the
-/// mount's prefix and middleware — those that differ from the index.
+/// Every route node, named and decorated as Laravel runs the route — those
+/// that differ from the index. Files that `bootstrap/app.php` or a service
+/// provider mounts (and the files those `require`) get the mount's prefix
+/// and middleware; every route gets what Laravel adds around its
+/// controller action ([`actions`]).
 pub(super) fn post_extract(context: &dyn ResolutionContext) -> Vec<Node> {
     let mut queue: Vec<(String, Group)> = Vec::new();
     for file in context.get_all_files() {
@@ -164,15 +174,35 @@ pub(super) fn post_extract(context: &dyn ResolutionContext) -> Vec<Node> {
             }
         }
     }
+    let mut route_files: Vec<String> = context
+        .get_nodes_by_kind(NodeKind::Route)
+        .into_iter()
+        .filter(|node| node.language == Language::Php)
+        .map(|node| node.file_path)
+        .collect();
+    route_files.sort();
+    route_files.dedup();
+    let mut actions = actions::Actions::new(context);
     let mut seen = HashSet::new();
     let mut updates = Vec::new();
     let mut next = 0;
-    while let Some((file, group)) = queue.get(next).cloned() {
-        next += 1;
+    // Mounted files first, so a file keeps its first mount's group.
+    let mut unmounted = route_files.into_iter();
+    loop {
+        let (file, group) = match queue.get(next) {
+            Some(mounted) => {
+                next += 1;
+                mounted.clone()
+            }
+            None => match unmounted.next() {
+                Some(file) => (file, Group::default()),
+                None => break,
+            },
+        };
         if !seen.insert(file.clone()) {
             continue;
         }
-        let Some(scan) = scan_file(context, &file, &group) else {
+        let Some(mut scan) = scan_file(context, &file, &group) else {
             continue;
         };
         let indexed: HashMap<String, Node> = context
@@ -181,6 +211,10 @@ pub(super) fn post_extract(context: &dyn ResolutionContext) -> Vec<Node> {
             .filter(|node| node.kind == NodeKind::Route)
             .map(|node| (node.id.clone(), node))
             .collect();
+        for route in &mut scan.routes {
+            let added = actions.decorators(route, &file);
+            route.middleware.extend(added);
+        }
         for node in route_nodes(&file, &scan.routes) {
             let changed = indexed.get(&node.id).is_some_and(|old| {
                 (
@@ -217,20 +251,15 @@ pub(super) fn resolve_handler(
     reference: &UnresolvedRef,
     context: &dyn ResolutionContext,
 ) -> Option<ResolvedRef> {
-    if reference.reference_kind != EdgeKind::References
-        || !is_handler_ref(&reference.reference_name)
-    {
+    if reference.reference_kind != EdgeKind::References {
         return None;
     }
-    let (class, method) = reference.reference_name.split_once('@')?;
-    let target =
-        match php_classes::resolve_class_name(class, &reference.file_path, reference.line, context)
-        {
-            Some(ClassName::Project(class)) => {
-                php_classes::find_method(&php_classes::lineage(*class, context), method, context)?
-            }
-            _ => controller_method(class.rsplit('\\').next()?, method, context)?,
-        };
+    let (_, target) = handler(
+        &reference.reference_name,
+        &reference.file_path,
+        reference.line,
+        context,
+    )?;
     Some(ResolvedRef {
         original: reference.clone(),
         target_node_id: target.id,
@@ -239,9 +268,32 @@ pub(super) fn resolve_handler(
     })
 }
 
-/// `method` of the controller class named `controller` in a `Controllers`
-/// directory.
-fn controller_method(
+/// The controller class and method a route's `Class@method` (declared in
+/// `file` at `line`) runs: the class the file's imports and namespace
+/// give `Class`, else (a string handler under a namespace set elsewhere) a
+/// controller named so.
+fn handler(
+    reference: &str,
+    file: &str,
+    line: u32,
+    context: &dyn ResolutionContext,
+) -> Option<(Lineage, Node)> {
+    if !is_handler_ref(reference) {
+        return None;
+    }
+    let (class, method) = reference.split_once('@')?;
+    let class = match php_classes::resolve_class_name(class, file, line, context) {
+        Some(ClassName::Project(class)) => *class,
+        _ => controller_with(class.rsplit('\\').next()?, method, context)?,
+    };
+    let lineage = php_classes::lineage(class, context);
+    let method = php_classes::find_method(&lineage, method, context)?;
+    Some((lineage, method))
+}
+
+/// The controller class named `controller` in a `Controllers` directory
+/// that declares `method`.
+fn controller_with(
     controller: &str,
     method: &str,
     context: &dyn ResolutionContext,
@@ -250,11 +302,11 @@ fn controller_method(
         .get_nodes_by_name(controller)
         .into_iter()
         .filter(|class| class.kind == NodeKind::Class && class.file_path.contains("Controllers"))
-        .find_map(|class| {
+        .find(|class| {
             context
                 .get_nodes_in_file_named(&class.file_path, method)
                 .into_iter()
-                .find(|node| node.kind == NodeKind::Method)
+                .any(|node| node.kind == NodeKind::Method)
         })
 }
 
@@ -432,6 +484,8 @@ impl<'s> Scanner<'s> {
                 }
                 "controller" => attributes.controller = first.and_then(|value| self.class(value)),
                 "namespace" => attributes.namespace = first.map(|value| self.string(value)),
+                "scopeBindings" => attributes.scope_bindings = Some(true),
+                "withoutScopedBindings" => attributes.scope_bindings = Some(false),
                 "group" => {
                     let mut group = outer.nest(&attributes);
                     if let [options, _, ..] = link.args.as_slice() {
@@ -492,6 +546,9 @@ impl<'s> Scanner<'s> {
                 Some("as") => group.name = self.string(value),
                 Some("controller") => group.controller = self.class(value),
                 Some("namespace") => group.namespace = Some(self.string(value)),
+                Some("scope_bindings") => {
+                    group.scope_bindings = Some(self.text(value).eq_ignore_ascii_case("true"));
+                }
                 _ => {}
             }
         }
@@ -544,8 +601,13 @@ impl<'s> Scanner<'s> {
             }
         }
         let mut without = Vec::new();
+        let mut scope_bindings = group.scope_bindings;
         for link in modifiers {
-            self.route_modifier(link, &mut name, &mut middleware, &mut without);
+            match link.name.as_str() {
+                "scopeBindings" => scope_bindings = Some(true),
+                "withoutScopedBindings" => scope_bindings = Some(false),
+                _ => self.route_modifier(link, &mut name, &mut middleware, &mut without),
+            }
         }
         self.scan.routes.push(Route {
             methods,
@@ -554,6 +616,7 @@ impl<'s> Scanner<'s> {
             name: name.map(|name| format!("{}{name}", group.name)),
             middleware: finish_middleware(middleware, &without),
             handler,
+            scope_bindings,
             start: statement.start_position(),
             end: statement.end_position(),
             start_byte: statement.start_byte(),
@@ -619,6 +682,7 @@ impl<'s> Scanner<'s> {
         let mut names: HashMap<String, String> = HashMap::new();
         let mut names_base = None;
         let mut parameters: HashMap<String, String> = HashMap::new();
+        let mut scope_bindings = group.scope_bindings;
         let options = link.args.get(2).map(|options| {
             self.elements(options.value)
                 .into_iter()
@@ -685,6 +749,7 @@ impl<'s> Scanner<'s> {
                         }
                     }
                 }
+                "scoped" => scope_bindings = Some(true),
                 _ => {}
             }
         }
@@ -725,6 +790,7 @@ impl<'s> Scanner<'s> {
                 name: Some(format!("{}{name}", group.name)),
                 middleware: middleware.clone(),
                 handler: Some(format!("{controller}@{action}")),
+                scope_bindings,
                 start: statement.start_position(),
                 end: statement.end_position(),
                 start_byte: statement.start_byte(),
