@@ -1,0 +1,280 @@
+# Evidence
+
+Measurements, old-vs-new numbers and incident stories behind the rules in
+CLAUDE.md, under the same headings. Design detail is in `docs/architecture/`.
+Corpora: monica and foundations2 are Laravel apps (foundations2 is private
+client code); rms and jfc are the author's Rust projects; tokio, reqwest and
+serde_json are upstream checkouts.
+
+## General invariants
+
+### Time-boxed callers
+
+Claude Code kills a `UserPromptSubmit` hook at 30s and MCP clients time out
+requests; a killed transaction rolls back, so inline work on a large index
+fails on every try.
+
+### Git subprocesses
+
+Git exports `GIT_DIR`/`GIT_INDEX_FILE`/`GIT_WORK_TREE`… to hooks, and a child
+`git` follows them instead of its `current_dir`: codegraph runs from hooks
+(`sync --quiet`), and a test suite run by a pre-push hook flipped the real
+repo's `core.bare` and staged fixtures into the real index (2026-09).
+
+### Per-item work
+
+A bundled JS file (25–74 MB, tens of thousands of nodes) made every such loop
+quadratic and pinned `codegraph sync` for hours (2026-09).
+
+In Rust receiver inference, a per-reference whole-file scan once doubled
+resolution CPU.
+
+## MCP server
+
+### MCP tools
+
+- The old "frozen at 8 for TS wire parity" rule is **RETIRED (2026-06)** — the
+  Rust server is the source of truth now, not a TS mirror.
+- The tool surface is shaped by mined agent behaviour (627k tool calls,
+  2026-09): `symbols` batches, `projectPaths`, `depth` on callers/callees.
+- Output schemas: every tool declares one (2026-09:
+  callers/callees/impact/tests/history/diagnostics/arch/xref/paths joined the
+  rest).
+- The inference vulnerability engine (`vuln`/`verify_roles` tools, `analyze
+  vuln`) was **deleted (2026-09)** — recover it from git history, don't
+  re-gate it.
+
+## Extraction
+
+### Markdown
+
+**Measured (2026-09).** rust-lang/rfcs went from 7 nodes / 14 edges to 21k /
+21k. With all 2,301 PRs materialized as documents (a review location per
+path+line, linked to the section it discusses), it reached 93k / 102k.
+
+### Rust extraction
+
+Rust extraction of item names (a path type as one reference, impl-qualified
+associated items) arrived with `EXTRACTION_VERSION` 35.
+
+## Resolution (all languages)
+
+### Call confidence
+
+`possibleCallers`: one table scan, ~10–30 ms on 50–90k refs. Measured
+(2026-10, 150 random PHP methods per corpus, fresh index): monica 617 external
+/ 583 unknown, foundations2 595 / 106; 90/90 sampled externals were
+vendor/builtin calls (local scopes called as `->byReps()` were the one false
+class, 10/605, before the `scopeM` rule).
+
+### Call targets
+
+Old-vs-new: PHP calls → import/field/constant/other language 0 (were 886+13
+monica, 851+82 foundations2), Rust edges identical; known real losses: PyO3
+Python→Rust, names only an unfollowed workspace re-export binds.
+
+### Name guesses
+
+Method: `tools/resolution-precision/` (SCIP from
+rust-analyzer/scip-typescript/scip-python/scip-go; 2026-10, 10 corpora, this
+repo left out of the Rust figures): typed and scoped strategies are 96–100%
+right; the guesses are not — receiver-word overlap (`instance-method@0.65`)
+27–35% (Go 80%), the best of several same-named (`exact-match@0.40/0.70`)
+17–47% (Go 0.70: 98%), the sole same-named (`exact-match@0.90`) 80–97%; most
+misses are std/dependency methods (`.map`, `.get`, `.append`) landed on a
+same-named project method.
+
+### Constructed receivers
+
+`new X(…).m()` → `X::m`. Old-vs-new: OWASP +880, Juliet Java CWE89 +976 call
+edges, none lost.
+
+## Resolution: Rust
+
+### Rust bare names
+
+The frameworks' PascalCase rule (first same-named struct, `/types/` preferred)
+is retired: the compiler agreed with 28–34% of its edges. Before
+`is_local_module`, tokio's `crate::loom::std` made `use std::task::Context`
+elsewhere a project path, which put ~500 std references on project
+namesakes.
+
+### Rust cfg
+
+`cfg` twins of one item are never decided by features (a default-feature pick
+disagreed with the compiler on `memchr_inner`).
+
+### Rust module paths
+
+The sequential and snapshot resolvers share one prefilter
+(`has_any_possible_match_by`) because the snapshot's copy once dropped every
+`self::m::f`.
+
+## Resolution: PHP and Laravel
+
+### PHP static calls
+
+PHP instance calls with an unknown receiver no longer take the sole same-named
+project method (~36% right on monica/foundations2).
+
+### PHP receiver types
+
+The name rules no longer guess PHP methods by receiver word overlap (~20%
+right once receivers are typed). Old-vs-new against master (2026-10): monica
++2,614 PHP call edges, 500 dropped or retargeted (30/30 sampled were wrong);
+foundations2 +787, 175 (28/30 wrong); 150/150 sampled new edges right.
+
+### PHP functions
+
+Old-vs-new: bare calls → methods 0 (were 4 monica, 1,053 foundations2, 4,947
+laravel/framework, all wrong); project-function edges kept (222 monica),
++2,096 laravel/framework.
+
+## Analysis crate (CFG, IR, dataflow)
+
+### CFG validation
+
+`FunctionCfg::validate()`: it held on 119k functions across 10 languages,
+2026-09.
+
+## Dependencies (shards, toolchain, rustdoc)
+
+### Dependency graphs
+
+Composer packages are keyed by `vendor/composer/installed.json`, not the lock,
+because a checkout's `vendor/` often lags its lock (foundations2: 74 of 195,
+laravel/framework among them). Counting transitive Composer packages the
+project imports as direct:
+foundations2 +14 packages (Filament forms/tables,
+symfony/*), +28 MiB, 11 s of builds, 1,530 of the 1,771 refs only all-packages
+builds resolved.
+
+## Cross-graph
+
+### Rust into dependency shards
+
+Measured (2026-09, nightly `1.100.0-nightly+1303417c416e` with
+`rust-docs-json`, all shards built, vs the heuristics): std/core/alloc
+external edges 27,455 → 72,988 over codegraph-rs, rms, serde_json, reqwest,
+tokio (codegraph-rs 20,907 → 55,447); SCIP's unresolved std references 94,044
+→ 52,979 (codegraph-rs 73,180 → 39,767); SCIP agreement on the std edges it
+judges 99.56% → 99.83% (65,483 / 109 — the rest are `#[derive(X)]` modelled as
+`implements X` where SCIP names the derive macro, UFCS `Trait::m(x)`, and
+wrong receiver types from inference); ~20 previously right edges lost (map
+`entry` stand-ins, `Result<&T>`/`Result<&mut T>` `cloned`); dependency JSON
+(`CODEGRAPH_DEPS_RUSTDOC=1`) fixed serde's `pub use serde_core::*` re-exports
+(serde_json: 34 SCIP corrections → 1). The 50-crate beliefs sample: std sites
+1,503 → 3,459, beliefs 3 → 8. Pass time on codegraph-rs ~1.3 s (API indexes
+~11 MB, loaded once per process).
+
+### PHP into Composer shards
+
+Measured (2026-10): unresolved PHP refs foundations2 37,196 → 28,062 with
+composer.json's direct deps' shards (39, 212 MiB, 3 min build) → 26,532 with
+imported transitive ones (53) → 26,291 with all (+154, 127 MiB, 2.3 min),
+monica 21,760 → 12,909 (49, 122 MiB, 2 min) → 12,423 (+156, 141 MiB); pass ~3
+s; 100 sampled edges all right; in-project edges unchanged.
+
+## Compiler layer
+
+**Measured** (2026-09, `--dump` JSONL + old/new DB diff; every lost edge is a
+corrected/refuted verdict, ~130 hand-checked, non-Rust edges byte-identical):
+tree-sitter edges the compiler agrees with — codegraph-rs 93.9%, rms 90.9%,
+serde_json 89.6%, reqwest 84.8%, tokio (all features,
+`.codegraph/compiler/rust-analyzer.json`) 79.4%. After the module-tree scoping (same method, serde_json 1.0.151, reqwest 0.13.5, tokio 1.53.1):
+codegraph-rs 93.7% -> 99.9%, rms 93.0% -> 99.8%, serde_json 83.1% -> 96.6%,
+reqwest 81.7% -> 94.0%, tokio 78.7% -> 92.2%; 4 confirmed edges of ~84k became
+nothing or another guess (overloads, a recursion through `downcast_ref`, an
+extension trait on `http::response::Builder`).
+
+After in-scope module roots, trait dispatch and `cfg` alternatives (same
+method, a fresh rust-analyzer run: master's baseline codegraph-rs 99.88%, rms
+99.77%, reqwest 93.83%, tokio 90.91%): codegraph-rs 99.89%, rms 99.77%,
+reqwest 93.85%, tokio 96.12% (refuted 707 -> 173, corrected 376 -> 273), no
+confirmed edge lost. `trait-dispatch` edges: 1,181 / 24 / 16 / 90 (cg / rms /
+reqwest / tokio), every judged one confirmed; tokio's 44 replaced a wrong
+implementation, cg's are its `Box<dyn …>` calls relabelled.
+
+## Bug finding (`codegraph analyze`)
+
+### Rules engine
+
+Check-pattern rules, measured with `tools/bugbench/` (juliet-c 58.4% P / 21.4% R, OWASP 76.3% /
+38.2%, rustsec-adjacent 12.8% of pairs, rudra 74.7% of reported spans,
+2026-09).
+
+### Rust server rules
+
+`rust-server.yaml`, on 10 real projects, 2026-09: secret-compare's `expected`
+counts only in credential fns, only a zero-arg listener `accept()` counts,
+child pipes are no peer reads; python command injection needs a shell,
+py-path-from-input web input — 12% real / 89% real-or-harmless after; gated on
+`reached-from: server`, 10 checkouts: redirects 45 → 5 (with `via-type`; rms's
+feeds/Wallabag fixes kept), subprocess waits 127 → 18 (+ code
+runners/converters anywhere at .45: jfc's `cargo test` of generated tests),
+network reads kept, clients at .25; the Python/JS command/SSRF rules had no
+findings there and already need request input or a shell, so they are not
+gated.
+
+### Taint rules
+
+Measured with `tools/bugbench/` (2026-09, phase 2 → before it): OWASP 89.2% P
+/ 94.8% R (79.6/53.5; every injection category 100% R, no safe case flagged by
+a taint rule — the 195 FPs are `java-catch-generic-exception`); juliet-java
+99.1/27.9 (98.6/18.1), juliet-c 67.4/28.3 (62.8/24.0) on the default sample;
+on the injection CWEs (60 testcases each) testcases caught java 48.5% → 93.1%,
+C 55.2% → 91.4%.
+
+### Rust taint
+
+`rust-taint.yaml` on rms (2026-09, hand-judged): 22 findings, 6 true flows
+(one SSRF by design, four unvalidated `doc_id` path joins behind a DB lookup,
+one env command by design), 16 FPs — DB lookups whose result carries the key,
+numeric fields in format!, whole-`self` receivers; identical with or without
+dependency summaries and the std graph.
+
+### Laravel IDOR rule
+
+`laravel-unscoped-model-lookup`, 2026-10, hand-judged: foundations2 14
+findings, 11 real (impersonate any user, unscoped Orion models, policies, form
+downloads), 3 shared reference data; monica 1 (re-checked in the service) —
+131 before `can:` middleware counted.
+
+### Compiler detector
+
+Measured: restriction lints were ~all guarded code on rms, codegraph-rs and 84
+buildable RustSec pairs (184/612 units build offline), so a reached Rare lint
+(≤.375) stays below a correctness hit. Details:
+`docs/architecture/compiler-detector.md`.
+
+### Ecosystem beliefs
+
+Whole cache 2026-09: 1,975 crates, 311k sites, 199 beliefs, ~7 min cold / ~90
+s warm / <1 s re-mine; 8 real projects (51k library calls) 23 → 1 finding,
+rustsec-adjacent 49 → 0 (none were near a fix); the cache's own departures
+found tokio-cron-scheduler's check-then-`swap` races.
+
+### Miri
+
+Measured (2026-09, offline): on Miri's 550 `tests/fail` programs the Rust
+rules fire in 41 and within 3 lines of the UB in 11 (they target library-API
+misuse, not the UB shapes); RustSec memory-corruption/unsound pairs: 248, 112
+not buildable offline, Miri ran tests on both sides of 20, UB on vuln in 6, 2
+confirmed by differential (UB on vuln, same test clean on fixed — elf_rs by a
+generated harness, stackvector by its tests); Rudra PoCs: 145, 59 built, 10 UB
+(rules fire at Rudra's location in 7 of those).
+
+### CodeQL
+
+Measured on OWASP Benchmark v1.2 (2026-09, bundle 2.27.1,
+`tools/bugbench/combine.py`): CodeQL alone 57.9% P / 100% R (finding scoring;
+9,850 findings, quality queries included), CWE-matched per test case TPR 100%
+/ FPR 40.1% (score 59.9); codegraph rules 89.1/94.8, CWE-matched 94.8/0.0
+(94.8); union 62.7/100 (CWE: 100/40.1); intersection (the high-confidence
+tier) 100% P / 94.8% R, 0 FPs. CodeQL is strongest on crypto/hash (76.7/69.2
+vs 74.6/69.0) and loses on sqli (10.8: OWASP's dead-branch and collection
+tricks). Cold run 95 s (Java db 59 s + analyze 19 s, JS 5+11 s; 24 cores),
+cached rerun ~1 s; disk: Java db 307 MiB, JS 81 MiB, SARIF 26 MiB. Juliet Java
+(default 22-CWE sample): CodeQL 41.6/86.9, rules 99.1/27.9, union 45.6/88.4,
+intersection 100/14.4; CWE-matched per function, union lifts rules' TPR 27.7%
+→ 35.5% at 2.9% FPR.

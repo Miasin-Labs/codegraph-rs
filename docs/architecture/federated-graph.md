@@ -390,3 +390,198 @@ projects, 190 MB history): `projects list` ~50 ms end to end; the digest
 Nothing new is ingested or stored for the join: it reads what `history
 ingest` already keeps, under the same privacy rules (repo-relative paths,
 masked command templates, error codes).
+
+## Implementation reference
+
+What the code does today, phase by phase (moved from CLAUDE.md; binding rules
+stay there, measurements are in docs/evidence.md#cross-graph).
+
+### Atlas (phase 1)
+
+`src/atlas/` keeps `codegraph_home()/atlas.db` (0600, WAL, `PRAGMA
+user_version` migrations in `atlas/schema.rs`): a small global graph *about*
+the per-checkout indexes, which stay the write-local shards (one global writer
+would serialize every watcher and migration). `deps/` (shared dependency
+graphs + `deps/registry.db`) is a separate module; the join key between them
+is the project's canonical root (`atlas::canonical_root`).
+
+- **Rows.** `projects` = one row per indexed checkout (no separate checkouts
+  table): git facts read from `.git` files only (normalized remote,
+  credentials stripped + redacted — `atlas/remote.rs`; branch/head; linked
+  worktrees share `repo_root`, separate clones share `remote`), index stats,
+  status `ok|missing|stale-schema|unreadable`. `project_links` = `from →
+  to_path` + `LinkKind` + evidence (manifest, line); `to_project` is the
+  nearest registered root at/above `to_path`, re-resolved on every write
+  (`relink`), and `same_remote`/`nested_workspace` are derived from the rows.
+  Manifests (`atlas/manifest/`): Cargo path deps/`[patch]`/workspace members,
+  npm/pnpm workspaces and `file:`/`link:`/`workspace:` deps, go.mod local
+  `replace` — never lockfiles or registry versions (that is `deps/`).
+- **Writers.** CLI `init`/`index`/`sync` register after success
+  (`register_after_write`, silent unless it fails; git hooks' `sync --quiet`
+  keeps the atlas fresh); `codegraph projects scan|register|prune`. Facts are
+  gathered first; the write is one `BEGIN IMMEDIATE` transaction with a 1.5 s
+  busy timeout, and contention is skipped and reported, never waited out. MCP
+  never writes it: opening a project does one read-only lookup and, if unknown
+  or >24 h old, spawns a detached `codegraph projects register`
+  (`atlas/background.rs`; `CODEGRAPH_NO_BACKGROUND_SYNC=1` disables).
+  `CODEGRAPH_ATLAS=0` turns registration off.
+- **Never write another project's `.codegraph/`.** Index stats open the
+  project DB through `atlas/ro.rs`: `mode=ro` only when its `-wal` and `-shm`
+  already exist, else `immutable=1` (a plain read-only open of a WAL DB
+  *creates* those files). Exact node/edge `COUNT(*)` runs under an interrupt
+  deadline and falls back to `files.node_count`/`sqlite_stat1` estimates
+  (`countsExact: false`). Readers (`Atlas::open_read_only`) create nothing.
+- **Agent activity (phase 4).** `projects list|show` and `recall --related`
+  read `history.db` through the history × atlas join (see "History × atlas
+  join" above); the atlas itself stores no activity.
+- **Tests.** Every test that spawns the `codegraph` or MCP binary sets
+  `CODEGRAPH_HOME` (under `CARGO_TARGET_TMPDIR`) so registrations never touch
+  the developer's atlas; lib tests use explicit atlas paths (the
+  `directory.rs` test owns the `CODEGRAPH_HOME` env var in that binary).
+
+### Cross-graph resolution (phase 2)
+
+`src/resolution/external/` (contract: `docs/architecture/federated-graph.md`).
+After in-project resolution, what is still unresolved resolves into the
+project's dependency shards (`deps/registry.db` versions with a readable
+shard) and the projects the atlas links it to by `cargo_path_dep` (that
+project's own index), as `external_edges` rows (schema v10: target graph kind +
+key `crates/<name>-<ver>` or the linked canonical root, target node
+id/name/qualified name/kind/file/line, and the reference as written so it can
+be restored). In-project `edges` and in-project results are untouched: the
+external pass only reads `unresolved_refs`, and the in-project contexts'
+`ResolutionContext::foreign_types()` is `None`.
+
+- **Rust** (`external/rust/`): paths and `use`d names go to the crate their
+  first segment names (`crate::…` from its lib root via `match_rust_path`,
+  then another crate's `pub use` ≤2 hops — at the root or through a module's
+  own `pub use self::…` chain (≤4 in-crate hops: `std::ffi::CString` →
+  `alloc`) — then the unique item of that shape); a method on a re-exported
+  type is looked up in its defining crate, and `lookup_method` returns the
+  graph it was found in; `recv.m()`/dropped receivers go to `Type::m` of the
+  crate whose type inference found, typing chains through dependency return
+  types (`resolution/foreign.rs` → `external/declarations.rs`). External types
+  carry their in-crate path (`Home::External { krate, path }`) so
+  `regex::Regex` and `regex::bytes::Regex` stay apart; method lookup follows
+  type aliases, `Deref::Target` (only when the type has no such method) and
+  prefers the one inherent method over trait impls, as rustc does. Exactly one
+  target or nothing: overloads (`impl From<X> for T` ×n, all `T::from`),
+  private inherent items, and unknown/generic types resolve to nothing; only
+  `cfg` twins count as one item. Private methods are admitted only inside a
+  `trait`/`impl … for` (the index records trait-impl methods without `pub`).
+  All of that is the fallback: **a graph with a rustdoc API index answers from
+  it alone** (`external/rust/api.rs`; `EXTERNAL_RESOLUTION_VERSION` 3). Paths
+  walk its public paths (+ `defined`), `External` re-exports and `globs` hop
+  across crates' indexes (≤8; a glob needs exactly one crate to answer), a
+  trailing member is a variant, the one inherent item, else the one trait
+  item. `recv.m()` is rustc's probe: per auto-deref step (`Deref` impls'
+  `Target`), inherent methods with `self` first (impls in every toolchain
+  crate, `for_args`-filtered, plus `incoherent` ones), then trait methods —
+  the impl's own or the trait's provided one; blanket impls of toolchain
+  crates above the type's own when it has every bound — only of traits in
+  scope (`scope.rs` `TraitScope`: std's `prelude::rust_2021`/ `2024` traits,
+  `use`d ones — `use Trait as _`, which the use leaves drop, read from the
+  file's text — fn-local ones in the same fn; an inline-module use or a glob
+  of an indexed module is "maybe", any project/unknown glob makes every
+  non-prelude trait "maybe"); a "maybe", an unchecked blanket bound, or a
+  trait no index describes that may define `m` (the project's, or an imported
+  crate's without an index) answers nothing. A `dyn Trait` receiver gets the
+  trait's own method. Items become nodes by file + name + kind spanning the
+  rustdoc line (`reconcile::matching_node`); an item without a node answers
+  nothing, and a path the index lacks is not guessed. Also only with `std`'s
+  index: a bare prelude name (`Ok`, `Some`, `Vec`, `drop`, `Clone` in `impl
+  Clone for`) when nothing in the file can shadow it (no `use` binds it, no
+  glob could bring it, no item of the file has it; `#[derive(..)]` lines
+  skipped — the derive macro, not the trait), a string/char literal receiver
+  typed `str`/`char` (`"a".to_owned()`, metadata `receiver` or the line's
+  text), and a bare type name recorded from `fmt::Result` re-read as the path
+  written. The receiver inference's stand-ins are not types:
+  `std::collections::hash_map::Entry` (any map's `entry`) resolves nothing,
+  `std::slice::Iter` (any container's `iter`) only a trait's own method
+  (`Iterator::map`). For chain typing (`Declarations::method_return`) a
+  toolchain method's generic return (`Option<&mut T>`, `Enumerate<Self>`, a
+  bare `T`) is left to inference's own wrapper table
+  (`ADAPTED`/`ADAPTED_METHODS`, mirroring `adaptors.rs`; maps'/sets' iterators
+  keep their real types), and a chain head `Type::assoc(..)` answers with the
+  associated fn. `Type::f(..)` paths never take a blanket impl (an impl of a
+  foreign trait for a foreign type — alloc's `From<Arc<W>> for Waker` — is in
+  no crate's JSON). `CODEGRAPH_API_TRACE=1` prints every reference, receiver,
+  lookup and declared return (per thread).
+- **PHP into Composer shards** (`external/php/`; PHP references are examined
+  once a Composer shard is reachable): a class the project does not define
+  (`php_classes::resolve_class_name` → `External(fqn)`) is looked up in the
+  package whose `composer.json` `psr-4`/`psr-0` prefix holds it (classmap
+  packages for any class), its methods PHP's way across packages (lineage,
+  vendor traits, `external_parent`, ≤8 hops). Resolved: vendor `Class::m()`
+  (`qualified-name`, 0.9); what a project class inherits from a vendor
+  ancestor/trait — `$this->m()` (the call site's text starts `$this->`; a bare
+  name is recorded for both), `Job::dispatch()`, `parent::m()` (`inherited`,
+  0.9); calls a vendor class forwards by `__callStatic`/`__call` to the
+  classes its docblocks name, `@see` (static only) then `@mixin`, a class's
+  method before an interface's, `Testing` namespaces (fakes) last
+  (`forwarded`, 0.75 — Laravel facades and managers from vendor code, no
+  facade table: `Auth::login` → `SessionGuard::login`, `DB::table` →
+  `Connection::table`); `phpFunction` calls by
+  `php_functions::candidate_names` to the one function of that qualified name
+  in a package's `autoload.files` (`function`, 0.9: `collect`,
+  `Safe\preg_match` only where `use function` imports it);
+  `extends`/`implements`/`new` of vendor classes (0.95).
+- **When**: CLI `init|index|sync` after registration (full mode), the file
+  watcher (incremental: only that sync's leftovers), and the detached `sync`
+  that `deps build` queues for projects using a shard it built
+  (`deps::trigger::queue_reresolution`, ≤8). Never MCP requests or the hook.
+  Graph fingerprints in `project_metadata.external_resolution` decide when a
+  full pass restores stale edges and re-examines everything; a pass its budget
+  cut short resumes from `external_resolution_resume`.
+- **Bounds**: 60 s full / 5 s incremental (`CODEGRAPH_EXTERNAL_BUDGET_MS`),
+  ≤32 open graphs per worker (`CODEGRAPH_EXTERNAL_MAX_OPEN`), ≤8 workers over
+  the project snapshot, lookups memoized per pass, read-only opens that create
+  nothing (tests pin it). `CODEGRAPH_EXTERNAL=0` turns it off,
+  `CODEGRAPH_EXTERNAL_TRACE=1` prints phase timings. Contexts that hold the
+  graph in memory must answer `get_nodes_by_name_and_kind` without copying
+  every same-named node (`fmt` names thousands of methods; this was 2/3 of the
+  pass before), and a wrapping context must delegate it.
+- **Surfaces**: the graph tools follow these edges (phase 3, below).
+
+### Cross-graph queries (phase 3)
+
+`src/federation/` (contract + measurements:
+`docs/architecture/federated-graph.md`) is the read side of phase 2, shared by
+the MCP tools and the CLI; it never resolves. One `GraphSet` per call opens
+other graphs read-only and creating nothing (shards `ShardHandle::open_dir`, a
+dependency key must be `<ecosystem>/<one dir>`; project indexes through
+`atlas::ro` in the readable schema range), ≤16 at a time (LRU), failures not
+retried, under one `Deadline` (`CODEGRAPH_FEDERATION_DEADLINE_MS`, 2.5 s; a
+watchdog interrupts watched connections, steps check `expired()` first).
+
+- **Follow** (`follow`): target by `target_node_id`, else qualified name +
+  kind + file (nearest line), else the unique qualified name + kind; a
+  missing/unreadable graph or spent budget is `Target::Unavailable`, shown as
+  "target not available (…)" with the recorded place — never an error.
+- **Reverse** (`callers_across`/`impact_across`): users = registry `users_of`
+  (dependency version) or atlas `links_to` by `cargo_path_dep` (project); each
+  user's index is read-only and asked for `get_external_edges_into_targets`
+  (id, or qname+kind+file for pre-rebuild edges). ≤16 users
+  (`CODEGRAPH_FEDERATION_MAX_PROJECTS`), ≤400/1,000 edges each, per-project
+  caps; users that can't answer are *skipped with a reason* (no index, schema
+  < 10, external pass never ran, unreadable, out of time, cap). Lists put code
+  before tests (`users::is_test`).
+- **Foreign symbols** (`resolve_symbol`): `serde_json::from_str` (first
+  segment = a crate the project reaches) via phase 2's `lookup_path`, or a
+  bare name + `graph` hint (crate, `name@version`, linked project name) — only
+  when the project has no such symbol. Tools take `graph` for this.
+- **Tools**: callees "In other graphs"; callers/impact sections for the
+  projects using the code; node `external` rows and, for a foreign match,
+  `graph` + ABSOLUTE `file` (so the session ledger records the dependency's
+  lines under their own path — never as a same-named project file) + a short
+  window from the dependency's source dir / linked checkout + this project's
+  call sites as `callers`; explore `external` (≤8 rows, reserved from source,
+  shed before related rows); search `projects: "linked" | "all" | [names]`
+  (read-only fan-out, never `get_code_graph`, which opens and caches session
+  projects); opt-in `codegraph_projects`. CLI `callers/callees/impact` print
+  the same sections (shared renderers in `federation::render`) and `--json`
+  `otherProjects`/`skippedProjects`.
+- `CODEGRAPH_FEDERATION=0` stops tools following edges (CLI lists them as
+  recorded); tests inject `ToolHandler::set_federation_options` instead of
+  env. Fixture: `tests/federation/fixture.rs`; tests:
+  `tests/federation_query_test.rs`.
