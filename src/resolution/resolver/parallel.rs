@@ -52,10 +52,6 @@ pub(super) async fn resolve_all(
                         context.as_ref(),
                         frameworks.as_slice(),
                         context.as_ref(),
-                        None,
-                        None,
-                        None,
-                        None,
                     );
                     results.push((index, resolved));
                 }

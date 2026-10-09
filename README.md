@@ -9,7 +9,7 @@ from the AST, never LLM-summarized.
 
 The implementation tracks the TypeScript reference closely: the same algorithms,
 constants, node-ID hashing, and JSON wire shapes, with Rust-specific analysis,
-decompiler, GPU, Salesforce, and MCP capabilities layered on top.
+decompiler, Salesforce, and MCP capabilities layered on top.
 See [`PORTING.md`](PORTING.md) for the conventions and [`notes/`](notes/) for
 per-module porting notes and documented deviations.
 
@@ -340,5 +340,5 @@ and file accounting; resolver snapshots and synthesized-edge writes are bounded;
 receiver inference handles scoped locals, typed parameters, and chained calls;
 the expanded framework/dynamic-dispatch matrix is registered; `codegraph.json`,
 `explore`, `node`, `daemon`, telemetry, upgrade, explicit version aliases, and the
-Claude prompt hook are available. The Rust-only analysis/decompiler/GPU surfaces
+Claude prompt hook are available. The Rust-only analysis/decompiler surfaces
 remain additive rather than parity requirements.

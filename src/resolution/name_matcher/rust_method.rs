@@ -187,7 +187,7 @@ fn decide_on_type(
                 .filter(|node| node.id != reference.from_node_id)
                 .map(|node| (*node).clone())
                 .collect();
-            pick_exact(reference, &tied, context, None).map(|picked| picked.target_node_id)
+            pick_exact(reference, &tied, context).map(|picked| picked.target_node_id)
         }
     };
     if let Some(target_node_id) = target {
