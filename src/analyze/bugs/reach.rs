@@ -33,7 +33,7 @@
 //! dynamic dispatch it did not resolve, an entry kind it does not know).
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use regex::Regex;
 
@@ -116,6 +116,15 @@ pub struct Entry {
     pub name: String,
     pub file: String,
     pub line: u32,
+    /// A route's middleware (empty for other kinds).
+    pub middleware: Vec<String>,
+}
+
+impl Entry {
+    /// Whether `regex` matches one of its middleware.
+    fn has_middleware(&self, regex: &Regex) -> bool {
+        self.middleware.iter().any(|m| regex.is_match(m))
+    }
 }
 
 /// How a function is reached from the entries of one kind: its nearest
@@ -143,6 +152,12 @@ pub struct Reach {
     pub entries: Vec<Entry>,
     /// Per [`EntryKind`] (by its index): function id → how it is reached.
     hits: Vec<HashMap<String, Hit>>,
+    /// Caller id → indexes of its non-test call sites.
+    calls: HashMap<String, Vec<usize>>,
+    /// [`Self::hits`] without the entries with middleware a regex matches,
+    /// per regex
+    /// (`reached-from` with `entry-not`), computed on first use.
+    excluding: Mutex<HashMap<String, Arc<Vec<HashMap<String, Hit>>>>>,
     /// (file, owning type) → its methods' ids and qualified names, for
     /// [`Reach::reached_via_type`].
     methods: HashMap<(String, String), Vec<(String, String)>>,
@@ -243,18 +258,15 @@ impl Reach {
     /// Entry points of `project` and everything they reach.
     pub fn compute(project: &Project) -> Self {
         let entries = entries(project);
-        let mut calls: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut calls: HashMap<String, Vec<usize>> = HashMap::new();
         for (index, site) in project.call_sites().iter().enumerate() {
             if !site.in_test {
-                calls
-                    .entry(site.caller_id.as_str())
-                    .or_default()
-                    .push(index);
+                calls.entry(site.caller_id.clone()).or_default().push(index);
             }
         }
         let hits = EntryKind::ALL
             .iter()
-            .map(|&kind| walk(project, &entries, &calls, kind))
+            .map(|&kind| walk(project, &entries, &calls, kind, None))
             .collect();
         let mut methods: HashMap<(String, String), Vec<(String, String)>> = HashMap::new();
         for file in project.files() {
@@ -270,8 +282,33 @@ impl Reach {
         Self {
             entries,
             hits,
+            calls,
+            excluding: Mutex::new(HashMap::new()),
             methods,
         }
+    }
+
+    /// The walks from every entry with no middleware `entry_not` matches
+    /// (cached per regex): what `reached-from` with `entry-not` reads.
+    fn hits_excluding(
+        &self,
+        project: &Project,
+        entry_not: &Regex,
+    ) -> Arc<Vec<HashMap<String, Hit>>> {
+        let mut cache = self.excluding.lock().expect("reach cache lock");
+        cache
+            .entry(entry_not.as_str().to_string())
+            .or_insert_with(|| {
+                Arc::new(
+                    EntryKind::ALL
+                        .iter()
+                        .map(|&kind| {
+                            walk(project, &self.entries, &self.calls, kind, Some(entry_not))
+                        })
+                        .collect(),
+                )
+            })
+            .clone()
     }
 
     /// For a method (or associated function) no entry reaches: the nearest
@@ -284,13 +321,34 @@ impl Reach {
         span: &FnSpan,
         kinds: &[EntryKind],
     ) -> Option<(Reached<'_>, &str)> {
+        self.via_type_in(&self.hits, span, kinds)
+    }
+
+    /// [`Self::reached_via_type`], counting only the entries with no
+    /// middleware `entry_not` matches.
+    pub fn reached_via_type_excluding(
+        &self,
+        project: &Project,
+        span: &FnSpan,
+        kinds: &[EntryKind],
+        entry_not: &Regex,
+    ) -> Option<(Reached<'_>, &str)> {
+        self.via_type_in(&self.hits_excluding(project, entry_not), span, kinds)
+    }
+
+    fn via_type_in(
+        &self,
+        hits: &[HashMap<String, Hit>],
+        span: &FnSpan,
+        kinds: &[EntryKind],
+    ) -> Option<(Reached<'_>, &str)> {
         let owner = owner(span)?;
         self.methods
             .get(&(span.file.clone(), owner.to_string()))?
             .iter()
             .filter(|(id, _)| *id != span.id)
             .filter_map(|(id, name)| {
-                self.reached_from(id, kinds)
+                self.reached_in(hits, id, kinds)
                     .map(|reached| (reached, name.as_str()))
             })
             .min_by_key(|(reached, name)| (reached.depth, reached.entry.kind, *name))
@@ -305,11 +363,32 @@ impl Reach {
     /// How `fn_id` is reached from the nearest entry of one of `kinds` (the
     /// stronger kind on a tie), with the call path, or `None`.
     pub fn reached_from(&self, fn_id: &str, kinds: &[EntryKind]) -> Option<Reached<'_>> {
+        self.reached_in(&self.hits, fn_id, kinds)
+    }
+
+    /// [`Self::reached_from`], counting only the entries with no middleware
+    /// `entry_not` matches: reached from a route with no `can:` middleware.
+    pub fn reached_from_excluding(
+        &self,
+        project: &Project,
+        fn_id: &str,
+        kinds: &[EntryKind],
+        entry_not: &Regex,
+    ) -> Option<Reached<'_>> {
+        self.reached_in(&self.hits_excluding(project, entry_not), fn_id, kinds)
+    }
+
+    fn reached_in(
+        &self,
+        hits: &[HashMap<String, Hit>],
+        fn_id: &str,
+        kinds: &[EntryKind],
+    ) -> Option<Reached<'_>> {
         let (kind, hit) = kinds
             .iter()
-            .filter_map(|&kind| self.hits[kind.index()].get(fn_id).map(|hit| (kind, hit)))
+            .filter_map(|&kind| hits[kind.index()].get(fn_id).map(|hit| (kind, hit)))
             .min_by_key(|(kind, hit)| (hit.depth, *kind))?;
-        let hits = &self.hits[kind.index()];
+        let hits = &hits[kind.index()];
         let mut path = Vec::new();
         let mut at = fn_id;
         while let Some(Hit {
@@ -343,16 +422,21 @@ impl Reach {
 
 /// Breadth-first from the entries of `kind`, in their order, so a
 /// function's nearest entry is the first listed on a tie.
+/// Entries with middleware `entry_not` matches are left out.
 fn walk(
     project: &Project,
     entries: &[Entry],
-    calls: &HashMap<&str, Vec<usize>>,
+    calls: &HashMap<String, Vec<usize>>,
     kind: EntryKind,
+    entry_not: Option<&Regex>,
 ) -> HashMap<String, Hit> {
     let mut hits: HashMap<String, Hit> = HashMap::new();
     let mut queue = VecDeque::new();
     for (index, entry) in entries.iter().enumerate() {
-        if entry.kind == kind && !hits.contains_key(&entry.fn_id) {
+        if entry.kind == kind
+            && !entry_not.is_some_and(|regex| entry.has_middleware(regex))
+            && !hits.contains_key(&entry.fn_id)
+        {
             hits.insert(
                 entry.fn_id.clone(),
                 Hit {
@@ -454,6 +538,7 @@ fn entries(project: &Project) -> Vec<Entry> {
                 name: span.qualified_name.clone(),
                 file: span.file.clone(),
                 line: span.start_line,
+                middleware: Vec::new(),
             });
         }
     }
@@ -514,6 +599,7 @@ fn route_entries(project: &Project, spans: &HashMap<&str, &FnSpan>) -> Vec<Entry
                 name: handler.qualified_name.clone(),
                 file: route.file.clone(),
                 line: route.line,
+                middleware: route.middleware.clone(),
             });
         }
     }
@@ -548,6 +634,7 @@ fn public_entries(project: &Project, spans: &HashMap<&str, &FnSpan>) -> Vec<Entr
             name: span.qualified_name.clone(),
             file: span.file.clone(),
             line: span.start_line,
+            middleware: Vec::new(),
         })
         .collect()
 }
@@ -592,6 +679,7 @@ pub(crate) mod tests {
             callee_file: file.into(),
             callee_line: 1,
             in_test: false,
+            metadata: None,
         }
     }
 
@@ -619,6 +707,7 @@ pub(crate) mod tests {
                 route: "POST /upload".into(),
                 file: "src/main.rs".into(),
                 line: 7,
+                middleware: Vec::new(),
             }],
             &["offline"],
         );
@@ -675,6 +764,7 @@ pub(crate) mod tests {
                 route: "GET /{id}/events".into(),
                 file: "src/lib.rs".into(),
                 line: 40,
+                middleware: Vec::new(),
             }],
             &[],
         );
@@ -859,6 +949,7 @@ pub(crate) mod tests {
                 route: "GET /".into(),
                 file: "src/a.rs".into(),
                 line: 1,
+                middleware: Vec::new(),
             }],
             &[],
         )

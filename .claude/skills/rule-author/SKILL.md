@@ -103,17 +103,25 @@ pairs).
   fails if a comment follows `x`.
 - `where` predicates: `resolves-to`/`not-resolves-to` (capture's call →
   qualified callee; dependency calls also as `<crate>::<qname>`),
+  `edge-metadata: {key: regex, …}` (the capture's call resolves through an
+  edge whose metadata matches every key; a key the edge lacks reads as
+  empty: `{dispatch: '^eloquent$', eloquentScope: '^(model)?$'}`),
   `inside`/`not-inside` (a query matched *at* some ancestor),
-  `enclosing-function {calls, calls-not, name-regex, is-test}`, capture
+  `enclosing-function {calls, calls-not, contains, contains-not,
+  name-regex, is-test}` (`contains-not: QUERY`: no node of the function
+  matches — an authorization check, a guard), capture
   `regex`/`not-regex`, and `reached-from: [route, extractor, listener,
   message, public-api]` (`server` = the first four): the match's function
   is reached, within 8 resolved calls, from such an entry point (evidence:
   the path); `via-type: true` also counts a method whose type's other
-  methods are (a constructor), `unreached-confidence: 0.3` keeps unreached
+  methods are (a constructor), `entry-not: '^can:'` leaves out routes with
+  a matching middleware, `unreached-confidence: 0.3` keeps unreached
   matches ranked lower instead of dropping them. Unresolved means not
   reached. In examples, calls resolve as written unless the example's
-  `resolves: {self.send: Client::send}` maps them, and code is reached
-  only if it says `reached: true` (or the kinds: `reached: [listener]`).
+  `resolves: {self.send: Client::send}` maps them (`edge-metadata:
+  {Post::find: {dispatch: eloquent}}` gives a call's edge metadata), and
+  code is reached only if it says `reached: true` (or the kinds:
+  `reached: [listener]`).
 - Gate a rule on `reached-from: server` when its bug needs untrusted input
   a server takes (redirects, waits with no deadline); measure first which
   of its findings the gate drops, and prefer `unreached-confidence` when

@@ -60,6 +60,7 @@ fn call(caller: &FnSpan, line: u32, callee: &FnSpan) -> CallSite {
         callee_file: callee.file.clone(),
         callee_line: callee.start_line,
         in_test: false,
+        metadata: None,
     }
 }
 
@@ -128,6 +129,7 @@ fn project() -> (tempfile::TempDir, Project) {
                 route: "POST /reindex".into(),
                 file: "src/main.rs".into(),
                 line: 40,
+                middleware: Vec::new(),
             },
             // `fetch` serves `GET /feed`.
             RouteHandler {
@@ -135,6 +137,7 @@ fn project() -> (tempfile::TempDir, Project) {
                 route: "GET /feed".into(),
                 file: "src/main.rs".into(),
                 line: 41,
+                middleware: Vec::new(),
             },
         ],
         &[],
@@ -347,5 +350,50 @@ fn reached_from_load_errors_say_what_is_wrong() {
         load_error(&example).contains("`reached`: unknown entry kind `sometimes`"),
         "{}",
         load_error(&example)
+    );
+}
+
+#[test]
+fn entry_not_leaves_out_routes_with_matching_middleware() {
+    let route = |handler: &str, route: &str, line: u32, middleware: &[&str]| RouteHandler {
+        handler_id: handler.into(),
+        route: route.into(),
+        file: "src/main.rs".into(),
+        line,
+        middleware: middleware.iter().map(|m| m.to_string()).collect(),
+    };
+    let found_with = |routes: Vec<RouteHandler>| {
+        let (_dir, project) = project();
+        let project = project.with_entries(routes, &[]);
+        let rules = load(&rule(
+            "      - reached-from: route\n        entry-not: '^can:'",
+        ));
+        let semantics = IndexSemantics::for_tests(&project);
+        scan(&project, &semantics, &rules, &BugsOptions::default()).findings
+    };
+
+    // `POST /reindex` authorizes; `extract` is still reached from the feed.
+    let found = found_with(vec![
+        route("reindex", "POST /reindex", 40, &["auth", "can:reindex"]),
+        route("fetch", "GET /feed", 41, &["auth"]),
+    ]);
+    assert_eq!(lines(&found), [6], "{found:#?}");
+    assert!(
+        found[0]
+            .evidence
+            .iter()
+            .any(|e| e.note == "reached from route `GET /feed` (`Feed::fetch`), 1 call away"),
+        "{found:#?}"
+    );
+
+    let found = found_with(vec![
+        route("reindex", "POST /reindex", 40, &["can:reindex"]),
+        route("fetch", "GET /feed", 41, &["can:read,feed"]),
+    ]);
+    assert!(found.is_empty(), "{found:#?}");
+
+    assert!(
+        load_error("id: a\nlanguage: rust\ncheck-patterns:\n  - query: (identifier) @i\n    where:\n      - entry-not: x\nexamples: {bad: ['fn f() { x; }']}\n")
+            .contains("`entry-not` goes with `reached-from`")
     );
 }

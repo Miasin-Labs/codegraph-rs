@@ -17,7 +17,7 @@ use tree_sitter::{Node, QueryCursor, StreamingIterator, Tree};
 
 use super::compile::{Backend, Pattern, PredicateKind, Rule};
 use super::lang::{self, LangRules};
-use super::semantics::{FunctionFacts, Semantics};
+use super::semantics::{EdgeMetadata, FunctionFacts, Semantics};
 use crate::types::Language;
 
 /// What `resolves-to` sees for a call no graph resolves (and, in `--check`
@@ -33,6 +33,9 @@ pub(super) struct FileInput<'a> {
     pub tree: &'a Tree,
     /// Facts per function node (by start byte), computed once per file.
     pub facts: RefCell<HashMap<usize, FunctionFacts>>,
+    /// Per (function start byte, query address): the byte range of the
+    /// first node of the function the query matches.
+    contained: RefCell<HashMap<(usize, usize), Option<Range<usize>>>>,
     /// Byte offset of each line's start, built on first use.
     line_starts: OnceCell<Vec<usize>>,
     /// Names of the functions the file defines, built on first use.
@@ -55,6 +58,7 @@ impl<'a> FileInput<'a> {
             source,
             tree,
             facts: RefCell::new(HashMap::new()),
+            contained: RefCell::new(HashMap::new()),
             line_starts: OnceCell::new(),
             defined: OnceCell::new(),
             macros: OnceCell::new(),
@@ -133,6 +137,26 @@ impl<'a> FileInput<'a> {
             });
             codegraph_analysis::ir::lower_with_macros(lang, function, self.source, macros)
         })
+    }
+
+    /// The first node of `function` that `query` matches (cached per
+    /// function and query).
+    fn contained(&self, query: &tree_sitter::Query, function: Node) -> Option<Range<usize>> {
+        let key = (function.start_byte(), std::ptr::from_ref(query) as usize);
+        if let Some(found) = self.contained.borrow().get(&key) {
+            return found.clone();
+        }
+        let mut cursor = QueryCursor::new();
+        let found = cursor
+            .matches(query, function, self.source.as_bytes())
+            .next()
+            .map(|m| {
+                m.captures
+                    .first()
+                    .map_or_else(|| function.byte_range(), |c| c.node.byte_range())
+            });
+        self.contained.borrow_mut().insert(key, found.clone());
+        found
     }
 
     fn function_facts(
@@ -556,18 +580,66 @@ fn check_predicates(
                     }
                 }
             }
+            PredicateKind::EdgeMetadata { capture, tests } => {
+                let Some(call) = hit
+                    .capture(capture)
+                    .and_then(|range| node_at(root, range))
+                    .and_then(|node| lang::enclosing_call(rules, node))
+                else {
+                    return fail(format!("`{capture}` is not in a call"));
+                };
+                let edges = semantics.call_edges(file, rules, call);
+                let matches = |edge: &EdgeMetadata| {
+                    tests.iter().all(|(key, regex)| {
+                        regex.is_match(edge.get(key).map_or("", String::as_str))
+                    })
+                };
+                match edges.iter().find(|edge| matches(edge)) {
+                    Some(edge) => notes.push(format!(
+                        "`{capture}` resolves through an edge with {}",
+                        tests
+                            .iter()
+                            .map(|(key, _)| format!(
+                                "{key}: {}",
+                                edge.get(key).map_or("(none)", String::as_str)
+                            ))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )),
+                    None if edges.is_empty() => {
+                        return fail("the call resolves through no edge".to_string());
+                    }
+                    None => {
+                        let (key, _) = tests
+                            .iter()
+                            .find(|(key, regex)| {
+                                edges.iter().all(|edge| {
+                                    !regex.is_match(edge.get(key).map_or("", String::as_str))
+                                })
+                            })
+                            .unwrap_or(&tests[0]);
+                        let seen: Vec<&str> = edges
+                            .iter()
+                            .map(|edge| edge.get(key).map_or("(none)", String::as_str))
+                            .collect();
+                        return fail(format!("its edges have {key}: {}", seen.join(", ")));
+                    }
+                }
+            }
             PredicateKind::Enclosing {
                 calls,
                 calls_not,
                 name,
                 is_test,
+                contains,
+                contains_not,
             } => {
+                let function =
+                    node_at(root, &hit.at).and_then(|node| lang::enclosing_function(rules, node));
                 let facts = function_facts.get_or_insert_with(|| {
-                    node_at(root, &hit.at)
-                        .and_then(|node| lang::enclosing_function(rules, node))
-                        .map(|function| file.function_facts(semantics, rules, function))
+                    function.map(|function| file.function_facts(semantics, rules, function))
                 });
-                let Some(facts) = facts else {
+                let (Some(facts), Some(function)) = (facts, function) else {
                     return fail("the match is not inside a function".to_string());
                 };
                 if let Some(regex) = calls {
@@ -593,6 +665,35 @@ fn check_predicates(
                         facts.name,
                         if expected { "not " } else { "" }
                     ));
+                }
+                let name = &facts.name;
+                let language = file.language;
+                fn query_for(
+                    queries: &[(Language, tree_sitter::Query)],
+                    language: Language,
+                ) -> Option<&tree_sitter::Query> {
+                    queries
+                        .iter()
+                        .find(|(lang, _)| *lang == language)
+                        .map(|(_, query)| query)
+                }
+                let shown = |range: Range<usize>| {
+                    format!(
+                        "`{}` (line {})",
+                        one_line(&file.source[range.clone()], 60),
+                        position(file.tree, range.start).0
+                    )
+                };
+                if let Some(query) = query_for(contains, language) {
+                    match file.contained(query, function) {
+                        Some(range) => notes.push(format!("{name} contains {}", shown(range))),
+                        None => return fail(format!("{name} has no such code")),
+                    }
+                }
+                if let Some(range) = query_for(contains_not, language)
+                    .and_then(|query| file.contained(query, function))
+                {
+                    return fail(format!("{name} contains {}", shown(range)));
                 }
             }
             PredicateKind::Inside {
@@ -629,18 +730,23 @@ fn check_predicates(
             PredicateKind::Reached {
                 kinds,
                 via_type,
+                entry_not,
                 unreached_confidence,
             } => {
                 let line = position(file.tree, hit.at.start).0;
-                match semantics.reached_from(file, line, kinds, *via_type) {
+                match semantics.reached_from(file, line, kinds, *via_type, entry_not.as_ref()) {
                     Some(proof) => {
                         notes.push(proof.note);
                         accepted.path.extend(proof.path);
                     }
                     None => {
                         let names: Vec<&str> = kinds.iter().map(|kind| kind.as_str()).collect();
+                        let unless = entry_not.as_ref().map_or_else(String::new, |regex| {
+                            format!(" (without middleware matching `{}`)", regex.as_str())
+                        });
                         let why = format!(
-                            "no {} entry point reaches the function (within {} resolved calls)",
+                            "no {} entry point{unless} reaches the function (within {} resolved \
+                             calls)",
                             names.join("/"),
                             crate::analyze::bugs::reach::MAX_DEPTH
                         );

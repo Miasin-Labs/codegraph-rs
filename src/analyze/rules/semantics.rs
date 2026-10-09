@@ -28,6 +28,33 @@ use crate::analyze::bugs::reach::EntryKind;
 use crate::analyze::bugs::{Evidence, FnSpan, Project};
 use crate::codegraph::CodeGraph;
 
+/// An edge's metadata: key → value as text (a list joined with `,`).
+pub(super) type EdgeMetadata = BTreeMap<String, String>;
+
+/// `json` (an edge's metadata object) as [`EdgeMetadata`].
+fn edge_metadata(json: &str) -> EdgeMetadata {
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str(json) else {
+        return EdgeMetadata::new();
+    };
+    map.into_iter()
+        .map(|(key, value)| {
+            let text = match value {
+                serde_json::Value::String(text) => text,
+                serde_json::Value::Array(items) => items
+                    .iter()
+                    .map(|item| {
+                        item.as_str()
+                            .map_or_else(|| item.to_string(), str::to_string)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(","),
+                other => other.to_string(),
+            };
+            (key, text)
+        })
+        .collect()
+}
+
 /// A project function a call resolves to, as the index records it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct CalleeRef {
@@ -64,19 +91,24 @@ pub(super) trait Semantics {
     /// entry point of one of `kinds`; `None` when it is not, or nothing
     /// says (unknown counts as not reached).
     /// With `via_type`, a method also counts when another method of its
-    /// type is reached.
+    /// type is reached; entries with middleware `entry_not`
+    /// matches do not count.
     fn reached_from(
         &self,
         file: &FileInput,
         line: u32,
         kinds: &[EntryKind],
         via_type: bool,
+        entry_not: Option<&regex::Regex>,
     ) -> Option<ReachProof>;
     /// Names the call node `call` resolves to (empty when unresolved).
     fn call_targets(&self, file: &FileInput, rules: &LangRules, call: Node) -> Vec<String>;
     /// Whether some graph resolves the call node `call` (an example: its
     /// `resolves` map names it).
     fn is_resolved(&self, file: &FileInput, rules: &LangRules, call: Node) -> bool;
+    /// The metadata of each edge the call node `call` resolves through,
+    /// values as text (an example: its `edge-metadata` map's entry).
+    fn call_edges(&self, file: &FileInput, rules: &LangRules, call: Node) -> Vec<EdgeMetadata>;
     /// What the call starting at `line` (1-based) and `col` whose callee
     /// is written `callee` resolves to: the join of an IR call op (which
     /// carries its call's start and callee text) with the index. Chained
@@ -124,6 +156,8 @@ pub(super) trait Semantics {
 /// Calls as written, for rule examples.
 pub(super) struct SyntaxSemantics<'a> {
     pub resolves: &'a BTreeMap<String, String>,
+    /// Callee as written → the metadata of the edge it resolves through.
+    pub edges: &'a BTreeMap<String, EdgeMetadata>,
     /// The entry kinds the example says its code is reached from.
     pub reached: &'a [EntryKind],
 }
@@ -149,12 +183,14 @@ impl SyntaxSemantics<'_> {
 }
 
 impl Semantics for SyntaxSemantics<'_> {
+    /// The example's `reached` stands for entries `entry_not` leaves in.
     fn reached_from(
         &self,
         _: &FileInput,
         _: u32,
         kinds: &[EntryKind],
         _: bool,
+        _: Option<&regex::Regex>,
     ) -> Option<ReachProof> {
         let kind = kinds.iter().find(|kind| self.reached.contains(kind))?;
         Some(ReachProof {
@@ -174,6 +210,16 @@ impl Semantics for SyntaxSemantics<'_> {
     fn is_resolved(&self, file: &FileInput, rules: &LangRules, call: Node) -> bool {
         let (text, name) = lang::callee(rules, call, file.source);
         self.resolves.contains_key(&text) || self.resolves.contains_key(&name)
+    }
+
+    fn call_edges(&self, file: &FileInput, rules: &LangRules, call: Node) -> Vec<EdgeMetadata> {
+        let (text, name) = lang::callee(rules, call, file.source);
+        self.edges
+            .get(&text)
+            .or_else(|| self.edges.get(&name))
+            .cloned()
+            .into_iter()
+            .collect()
     }
 
     /// As written; an example's `resolves` map stands for the index (a
@@ -243,6 +289,8 @@ struct Target {
     callee: Option<CalleeRef>,
     /// A dependency shard's function: (graph key, node id).
     external: Option<(String, String)>,
+    /// The edge's metadata as JSON text.
+    metadata: Option<String>,
 }
 
 /// Calls and functions from the index.
@@ -274,11 +322,21 @@ impl<'p> IndexSemantics<'p> {
                 calls_by_caller.entry(site.caller_id.clone()).or_default(),
                 &names,
             );
+            // A framework edge to a type (`User::find` → class `User`) is
+            // named by the call it resolved.
+            let name = site
+                .metadata
+                .as_deref()
+                .and_then(|json| edge_metadata(json).remove("referenceName"))
+                .map_or_else(
+                    || site.callee_name.clone(),
+                    |reference| lang::last_name(&reference).to_string(),
+                );
             calls_at
                 .entry((site.file.clone(), site.line, site.col))
                 .or_default()
                 .push(Target {
-                    name: site.callee_name.clone(),
+                    name,
                     names,
                     in_project: true,
                     callee: Some(CalleeRef {
@@ -289,6 +347,7 @@ impl<'p> IndexSemantics<'p> {
                         kind: site.callee_kind.clone(),
                     }),
                     external: None,
+                    metadata: site.metadata.clone(),
                 });
         }
         for external in external {
@@ -417,13 +476,23 @@ impl Semantics for IndexSemantics<'_> {
         line: u32,
         kinds: &[EntryKind],
         via_type: bool,
+        entry_not: Option<&regex::Regex>,
     ) -> Option<ReachProof> {
         let span = self.function_at(file.path, line)?;
         let reach = self.project.reach();
-        let (reached, through) = match reach.reached_from(&span.id, kinds) {
+        let direct = match entry_not {
+            Some(regex) => reach.reached_from_excluding(self.project, &span.id, kinds, regex),
+            None => reach.reached_from(&span.id, kinds),
+        };
+        let (reached, through) = match direct {
             Some(reached) => (reached, None),
             None if via_type => {
-                let (reached, method) = reach.reached_via_type(span, kinds)?;
+                let (reached, method) = match entry_not {
+                    Some(regex) => {
+                        reach.reached_via_type_excluding(self.project, span, kinds, regex)?
+                    }
+                    None => reach.reached_via_type(span, kinds)?,
+                };
                 (reached, Some(method))
             }
             None => return None,
@@ -462,6 +531,21 @@ impl Semantics for IndexSemantics<'_> {
 
     fn is_resolved(&self, file: &FileInput, rules: &LangRules, call: Node) -> bool {
         !self.call_targets(file, rules, call).is_empty()
+    }
+
+    fn call_edges(&self, file: &FileInput, rules: &LangRules, call: Node) -> Vec<EdgeMetadata> {
+        let start = call.start_position();
+        let (text, _) = lang::callee(rules, call, file.source);
+        self.chosen(file.path, start.row as u32 + 1, start.column as u32, &text)
+            .into_iter()
+            .map(|target| {
+                target
+                    .metadata
+                    .as_deref()
+                    .map(edge_metadata)
+                    .unwrap_or_default()
+            })
+            .collect()
     }
 
     fn call_at(&self, file: &FileInput, line: u32, col: u32, callee: &str) -> CallResolution {
@@ -595,6 +679,7 @@ fn load_external_calls(cg: &CodeGraph) -> Result<Vec<ExternalCall>, String> {
                     in_project: false,
                     callee: None,
                     external,
+                    metadata: None,
                 },
             })
         })

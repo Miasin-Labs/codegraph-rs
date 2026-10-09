@@ -15,12 +15,15 @@
 //!
 //! and `where` predicates that read what the syntax cannot show
 //! ([`semantics`]): `resolves-to` (the call at a capture resolves, in the
-//! index, to a callee whose qualified name matches), `enclosing-function`
-//! (`calls`/`calls-not` a resolved callee, `name-regex`, `is-test`),
+//! index, to a callee whose qualified name matches), `edge-metadata` (it
+//! resolves through an edge whose metadata matches: `dispatch: eloquent`),
+//! `enclosing-function` (`calls`/`calls-not` a resolved callee,
+//! `contains`/`contains-not` a query match, `name-regex`, `is-test`),
 //! `inside`/`not-inside` (a structural ancestor), `reached-from` (an entry
 //! point of the given kinds — route, request extractor, listener, message
 //! handler, public API — reaches the match's function through resolved
-//! calls; [`crate::analyze::bugs::reach`]), and capture `regex`/`not-regex`.
+//! calls, `entry-not` leaving out routes with matching middleware;
+//! [`crate::analyze::bugs::reach`]), and capture `regex`/`not-regex`.
 //!
 //! A rule may instead be a **taint** rule (`taint:` with `sources`,
 //! `sinks`, `sanitizers`, `propagators` and `guards`, each a list of such

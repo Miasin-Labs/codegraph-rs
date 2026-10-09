@@ -19,6 +19,7 @@ pub const BUILTIN_RULES: &[(&str, &str)] = &[
     ),
     ("php.yaml", include_str!("php.yaml")),
     ("php-taint.yaml", include_str!("php-taint.yaml")),
+    ("php-laravel.yaml", include_str!("php-laravel.yaml")),
     ("rust.yaml", include_str!("rust.yaml")),
     ("rust-server.yaml", include_str!("rust-server.yaml")),
     ("rust-rfc.yaml", include_str!("rust-rfc.yaml")),

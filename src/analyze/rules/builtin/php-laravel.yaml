@@ -1,0 +1,199 @@
+# Laravel rules: Eloquent calls the index resolved (`dispatch: eloquent`
+# edges, `frameworks/laravel/eloquent.rs`) and routes with their middleware.
+id: laravel-unscoped-model-lookup
+description: >-
+  A route handler loads a record by a key the request supplies (a route
+  parameter, `$request->input(..)`, validated data) with a lookup over the
+  whole table (`Model::find($id)`, `Model::query()->findOrFail($id)`), not
+  through a relation of the user's records, a local scope or an owner
+  column, and neither the function nor the route's `can:` middleware
+  authorizes it: any user can read or change another's record by changing
+  the id (IDOR, CWE-639).
+severity: high
+confidence: 0.6
+tags: [CWE-639, CWE-862, laravel, taint]
+language: php
+message: "`{call}` loads a record by request input `{source}` from the whole table; {function} checks no ownership or policy"
+review:
+  - Can the key name a record of another user, tenant or account (or is the model shared reference data)?
+  - Does a global scope on the model, or a check in a caller, already restrict it?
+taint:
+  sources:
+    # Scalar parameters of a controller action: route parameters. Typed
+    # ones are services, requests or route-model bindings.
+    - name: route-parameter
+      query: |
+        ((class_declaration name: (name) @class
+           body: (declaration_list (method_declaration
+             (visibility_modifier) @vis
+             parameters: (formal_parameters (simple_parameter type: (_)? @type name: (variable_name) @param)))))
+         (#match? @class "Controller$") (#eq? @vis "public"))
+      where:
+        - capture: type
+          not-regex: '^\??[A-Z\\]'
+      value: param
+    - name: request-input
+      query: |
+        ([(member_call_expression object: (variable_name) @obj name: (name) @m)
+          (member_call_expression object: (function_call_expression function: (name) @obj) name: (name) @m)] @input
+         (#match? @obj "^(\\$request|request)$")
+         (#match? @m "^(input|get|query|post|route|all|validated|safe|only|integer|string|json|collect)$"))
+      value: input
+    - name: request-helper
+      query: |
+        ((function_call_expression function: (name) @f arguments: (arguments (argument))) @input
+         (#eq? @f "request"))
+      value: input
+  # What a query returns is the database's, not the request's: a record
+  # loaded by a request key does not make its foreign keys request input.
+  sanitizers:
+    - name: database-read
+      query: |
+        ([((member_call_expression name: (name) @m)
+           (#match? @m "^(find\\w*|first\\w*|sole|get|paginate|simplePaginate|cursorPaginate|all|value|pluck|load\\w*|with|fresh|refresh|create|firstOrCreate|updateOrCreate)$"))
+          ((scoped_call_expression name: (name) @m)
+           (#match? @m "^(find\\w*|first\\w*|all|with|create|firstOrCreate|updateOrCreate)$"))] @read)
+      where:
+        - capture: read
+          not-regex: '^\$?request(\(\))?->\w+\([^)]*\)$'
+      value: read
+  sinks:
+    - name: lookup-by-key
+      query: |
+        ([(scoped_call_expression name: (name) @method arguments: (arguments . (argument) @key))
+          (member_call_expression name: (name) @method arguments: (arguments . (argument) @key))] @call
+         (#match? @method "^(find|findOrFail|findOr|findMany|findSole)$"))
+      argument: key
+      where:
+        # A lookup over the whole table: not through a relation, a local
+        # scope or a loaded record (absent scope = edges before scopes).
+        - capture: call
+          edge-metadata: {dispatch: '^eloquent$', eloquentScope: '^(model)?$'}
+        # Narrowed to a parent or owner column in the chain.
+        - capture: call
+          not-regex: '(?i)->where(BelongsTo|Has|Relation)\b|where\w*\(\s*[''"]\w*_id[''"]'
+        - enclosing-function:
+            contains-not: |
+              [((member_call_expression name: (name) @m)
+                (#match? @m "^(authorize|authorizeForUser|can|cannot|canAny)$"))
+               ((scoped_call_expression scope: (name) @s name: (name) @m)
+                (#eq? @s "Gate") (#match? @m "^(allows|denies|authorize|check|any|none|inspect|forUser)$"))
+               ((function_call_expression function: (name) @f arguments: (arguments . (argument) @cond))
+                (#match? @f "^abort_(if|unless)$") (#match? @cond "(?i)user|owner|auth|->id\\b|_id\\b"))
+               ((function_call_expression function: (name) @f arguments: (arguments . (argument) @code))
+                (#eq? @f "abort") (#match? @code "^(401|403|Response::HTTP_(FORBIDDEN|UNAUTHORIZED))"))
+               ((binary_expression operator: ["==" "!=" "===" "!=="]) @cmp
+                (#match? @cmp "(?i)(auth\\(|Auth::|->user\\(|\\$user\\b|user_id|owner)"))]
+        - reached-from: route
+          entry-not: '^can:'
+examples:
+  bad:
+    - code: |
+        <?php
+        class VueformController {
+            public function download(Request $request, string $id) {
+                $form = FormSubmission::find($id);
+                return response()->download($form->path);
+            }
+        }
+      edge-metadata: {"FormSubmission::find": {dispatch: eloquent}}
+      reached: route
+    - code: |
+        <?php
+        class ActionsController {
+            public function impersonate(Request $request) {
+                $user = User::query()->findOrFail($request->input('user_id'));
+                Auth::login($user);
+            }
+        }
+      edge-metadata: {"User::query()->findOrFail": {dispatch: eloquent, eloquentMethod: findOrFail, eloquentScope: model}}
+      reached: route
+    - code: |
+        <?php
+        class DraftController {
+            public function store(Request $request) {
+                $data = $request->all();
+                $draft = FormSubmission::find($data['editing_draft_id']);
+                $draft->delete();
+            }
+        }
+      edge-metadata: {"FormSubmission::find": {dispatch: eloquent}}
+      reached: route
+  good:
+    - code: |
+        <?php
+        class VueformController {
+            public function download(Request $request, string $id) {
+                $form = FormSubmission::find($id);
+                $this->authorize('view', $form);
+                return response()->download($form->path);
+            }
+        }
+      edge-metadata: {"FormSubmission::find": {dispatch: eloquent}}
+      reached: route
+    - code: |
+        <?php
+        class TaskController {
+            public function show(Request $request, int $taskId) {
+                return $request->user()->tasks()->findOrFail($taskId);
+            }
+        }
+      edge-metadata: {"$request->user()->tasks()->findOrFail": {dispatch: eloquent, eloquentMethod: findOrFail, eloquentScope: relation}}
+      reached: route
+    - code: |
+        <?php
+        class StrategiesController {
+            public function show(int $id) {
+                return Strategy::query()->byFirms()->findOrFail($id);
+            }
+        }
+      edge-metadata: {"Strategy::query()->byFirms()->findOrFail": {dispatch: eloquent, eloquentMethod: findOrFail, eloquentScope: local-scope, eloquentScopes: byFirms}}
+      reached: route
+    - code: |
+        <?php
+        class FormController {
+            public function show(string $id) {
+                $form = FormSubmission::findOrFail($id);
+                abort_unless($form->user_id === auth()->id(), 403);
+                return $form;
+            }
+        }
+      edge-metadata: {"FormSubmission::findOrFail": {dispatch: eloquent}}
+      reached: route
+    - code: |
+        <?php
+        class ContactController {
+            public function show(string $vaultId, string $contactId) {
+                return Contact::where('vault_id', $vaultId)->findOrFail($contactId);
+            }
+        }
+      edge-metadata: {"Contact::where('vault_id',$vaultId)->findOrFail": {dispatch: eloquent, eloquentMethod: findOrFail}}
+      reached: route
+    - code: |
+        <?php
+        class ActionsController {
+            public function stopImpersonation(Request $request) {
+                $userId = $request->session()->pull('impersonator');
+                Auth::login(User::findOrFail($userId));
+            }
+        }
+      edge-metadata: {"User::findOrFail": {dispatch: eloquent}}
+      reached: route
+    - code: |
+        <?php
+        class PostController {
+            public function author(Request $request, string $postId) {
+                $post = $request->user()->posts()->findOrFail($postId);
+                return User::find($post->author_id);
+            }
+        }
+      edge-metadata: {"User::find": {dispatch: eloquent}}
+      reached: route
+    - code: |
+        <?php
+        class FormController {
+            public function show(string $id) {
+                return FormSubmission::find($id);
+            }
+        }
+      edge-metadata: {"FormSubmission::find": {dispatch: eloquent}}
