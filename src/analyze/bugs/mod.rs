@@ -97,6 +97,12 @@ pub struct Finding {
     pub confidence: f64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<Evidence>,
+    /// A rule finding's stable id ([`crate::analyze::rules::verdicts`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The verdict on it, when it has been judged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<crate::analyze::rules::verdicts::Verdict>,
 }
 
 /// What to run and what to report.
@@ -137,6 +143,8 @@ pub struct BugsReport {
     pub findings: Vec<Finding>,
     /// Findings left out by `top`.
     pub findings_omitted: usize,
+    /// Findings left out because they were judged `fp` or `wontfix`.
+    pub hidden: usize,
     /// Findings per rule (before `top`).
     pub by_rule: BTreeMap<String, usize>,
     /// Files not analysed, by reason (unsupported language, unreadable…).
@@ -251,6 +259,7 @@ pub(crate) fn report(
         call_sites: project.call_sites().len(),
         findings,
         findings_omitted: 0,
+        hidden: 0,
         by_rule,
         skipped: project.skipped().clone(),
         note: note.to_string(),

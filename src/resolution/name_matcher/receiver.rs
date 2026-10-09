@@ -15,6 +15,7 @@ pub(super) use jvm::infer_java_field_receiver_type;
 pub(super) use local::infer_local_receiver_type;
 pub(crate) use local::infer_receiver_type_from_declaration;
 pub(super) use own::{BareCall, bare_call_reaches, match_own_instance_call};
+pub(crate) use php::match_access as match_php_access;
 pub(super) use php::match_instance_call as match_php_instance_call;
 pub(super) use rust::{
     Dispatch,

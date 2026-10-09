@@ -11,6 +11,7 @@ use tree_sitter::Node as Syntax;
 
 use super::chain::{self, Chain, Head};
 use crate::extraction::grammars::create_parser;
+use crate::extraction::languages::php::accesses::string_literal;
 use crate::resolution::frameworks::laravel::eloquent::relation_constructor;
 use crate::resolution::types::ResolutionContext;
 use crate::types::Language;
@@ -63,6 +64,8 @@ pub(super) struct ClassTypes {
     /// `$this->p = <expression>` anywhere in the class, with its line.
     pub(super) assigned: HashMap<String, Vec<(u32, String)>>,
     pub(super) methods: HashMap<String, MethodTypes>,
+    /// A model's `protected $table = '...'`.
+    pub(super) table: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -251,6 +254,20 @@ impl<'s> Walk<'s, '_> {
     }
 
     fn property(&mut self, node: Syntax<'_>, doc: Option<Syntax<'_>>) {
+        let mut cursor = node.walk();
+        let table = node
+            .named_children(&mut cursor)
+            .filter(|child| child.kind() == "property_element")
+            .find(|element| {
+                element
+                    .child_by_field_name("name")
+                    .is_some_and(|name| self.text(name) == "$table")
+            })
+            .and_then(|element| element.child_by_field_name("default_value"))
+            .and_then(|value| string_literal(value, self.source));
+        if let (Some(table), Some(class)) = (table, self.class()) {
+            class.table = Some(table.to_string());
+        }
         let declared = node
             .child_by_field_name("type")
             .and_then(|written| parse_written(self.text(written), line(written)));

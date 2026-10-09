@@ -2,12 +2,14 @@ use super::{Parser, Subcommand};
 
 mod analyze;
 mod deps;
+mod findings;
 mod history;
 mod models;
 mod projects;
 
 pub(crate) use analyze::AnalyzeCommands;
 pub(crate) use deps::{BeliefsCommands, DepsCommands};
+pub(crate) use findings::FindingsCommands;
 pub(crate) use history::HistoryCommands;
 pub(crate) use models::ModelsCommands;
 pub(crate) use projects::ProjectsCommands;
@@ -386,6 +388,15 @@ pub(crate) enum Commands {
     Projects {
         #[command(subcommand)]
         command: Option<ProjectsCommands>,
+        /// Output as JSON
+        #[arg(short = 'j', long, global = true)]
+        json: bool,
+    },
+    /// Verdicts on rule findings (judge, list, stats): later sweeps hide
+    /// false positives, and each rule's precision comes from them
+    Findings {
+        #[command(subcommand)]
+        command: FindingsCommands,
         /// Output as JSON
         #[arg(short = 'j', long, global = true)]
         json: bool,

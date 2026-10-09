@@ -1,18 +1,6 @@
-//! Backend-ecosystem framework resolver tests.
-//!
-//! Ports the backend frameworks' cases from:
-//! - `__tests__/frameworks.test.ts` — djangoResolver / flaskResolver /
-//!   fastapiResolver / railsResolver / springResolver /
-//!   playResolver / aspnetResolver `.extract` suites, the Play routes-file
-//!   detection suite, and the "framework extractors ignore commented-out
-//!   routes" regressions for these frameworks.
-//! - `__tests__/drupal.test.ts` — detect / claimsReference / extract
-//!   (routing.yml + hooks) / resolve.
-//!
-//! Pipeline-dependent end-to-end cases (CodeGraph.initSync + indexAll —
-//! Django/Flask/Drupal end-to-end, the Java Spring integration suites in
-//! `__tests__/frameworks-integration.test.ts`) are deferred to the stitch
-//! agent; see `rust/notes/frameworks-backend.md`.
+//! Backend-ecosystem framework resolver tests: the django / flask / fastapi /
+//! rails / spring / play / aspnet extractors (including commented-out routes
+//! and Play routes-file detection) and the Drupal resolver.
 
 use std::collections::HashMap;
 

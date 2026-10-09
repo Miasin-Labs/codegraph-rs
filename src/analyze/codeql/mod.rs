@@ -554,6 +554,8 @@ mod tests {
                 line,
                 note: "sink".into(),
             }],
+            id: None,
+            verdict: None,
         }
     }
 

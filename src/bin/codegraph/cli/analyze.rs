@@ -349,6 +349,9 @@ whether to keep it: `codegraph analyze rules --builtin --score bench/juliet-c --
         /// Leave out the project's saved rules (.codegraph/rules/*.yaml)
         #[arg(long = "no-saved")]
         no_saved: bool,
+        /// Also show findings judged fp or wontfix (`codegraph findings judge`)
+        #[arg(long)]
+        all: bool,
         /// Validate the rules and run their examples (no index needed)
         #[arg(long)]
         check: bool,

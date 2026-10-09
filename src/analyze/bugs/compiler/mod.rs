@@ -423,6 +423,8 @@ fn finding(
         message,
         confidence: confidence(lint, reached),
         evidence,
+        id: None,
+        verdict: None,
     }
 }
 

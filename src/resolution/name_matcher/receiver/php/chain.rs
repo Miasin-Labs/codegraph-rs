@@ -1,5 +1,5 @@
 //! PHP receiver expressions as text: the receiver a call reference carries
-//! (`this->contact->tasks()`, `User::query()`, `(new X)`) and the right-hand
+//! (`this->contact->tasks()`, `User::query()`, `(new X)`, `auth()`) and the right-hand
 //! sides of assignments, read as a head and a chain of member accesses.
 //! Anything else (operators, array access, `$class::m()`) is no chain.
 
@@ -13,6 +13,8 @@ pub(super) enum Head<'a> {
     Static { class: &'a str, method: &'a str },
     /// `new X(..)`.
     New(&'a str),
+    /// `f(..)`: a call of an unqualified function.
+    Function(&'a str),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -180,8 +182,12 @@ fn head<'a>(cursor: &mut Cursor<'a>) -> Option<Head<'a>> {
             method,
         });
     }
-    if cursor.peek("(") || name.contains('\\') {
+    if name.contains('\\') {
         return None;
+    }
+    if cursor.peek("(") {
+        cursor.skip_group()?;
+        return Some(Head::Function(name));
     }
     Some(if name == "this" {
         Head::This
@@ -227,8 +233,15 @@ mod tests {
                 links: Vec::new(),
             })
         );
+        assert_eq!(
+            parse("auth()->user()"),
+            Some(Chain {
+                head: Head::Function("auth"),
+                links: vec![Link::Call("user")],
+            })
+        );
         for other in [
-            "response()->json",
+            "\\auth()->user()",
             "$a ?? $b",
             "$class::make()",
             "$rows[0]->id",

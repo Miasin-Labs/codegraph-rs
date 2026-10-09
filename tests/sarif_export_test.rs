@@ -207,6 +207,8 @@ fn findings() -> Vec<Finding> {
                     note: "concatenated into `sql`".into(),
                 },
             ],
+            id: None,
+            verdict: None,
         },
         Finding {
             detector: Detector::Lint,
@@ -218,6 +220,8 @@ fn findings() -> Vec<Finding> {
             message: "catch (Exception) swallows every error".into(),
             confidence: 0.35,
             evidence: Vec::new(),
+            id: None,
+            verdict: None,
         },
         Finding {
             detector: Detector::CodeQL,
@@ -229,6 +233,8 @@ fn findings() -> Vec<Finding> {
             message: "This query depends on a user-provided value.".into(),
             confidence: 0.8,
             evidence: Vec::new(),
+            id: None,
+            verdict: None,
         },
     ]
 }

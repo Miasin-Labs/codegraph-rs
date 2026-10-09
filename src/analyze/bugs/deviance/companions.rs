@@ -293,6 +293,8 @@ pub(super) fn findings(
             ),
             confidence: WEIGHT * z_confidence(best.support, best.callers_of_a),
             evidence,
+            id: None,
+            verdict: None,
         });
     }
     out
