@@ -22,7 +22,6 @@ use super::{
     green,
     info,
     is_initialized,
-    parse_int_js,
     print_report_json,
     process,
     red,
@@ -35,9 +34,9 @@ use super::{
 pub(crate) struct MiriArgs {
     pub finding: Vec<String>,
     pub function: Vec<String>,
-    pub seconds: String,
-    pub build_timeout: String,
-    pub max_tests: String,
+    pub seconds: u64,
+    pub build_timeout: u64,
+    pub max_tests: usize,
     pub borrows: String,
     pub permissive_provenance: bool,
     pub disable_isolation: bool,
@@ -97,7 +96,7 @@ fn request(args: &MiriArgs) -> Result<MiriRequest, String> {
         .transpose()?;
     Ok(MiriRequest {
         focus,
-        max_tests: parse_int_js(&args.max_tests).unwrap_or(16).clamp(1, 1000) as usize,
+        max_tests: args.max_tests,
         harness: !args.no_harness,
         dry_run: args.dry_run,
         options: MiriOptions {
@@ -108,14 +107,8 @@ fn request(args: &MiriArgs) -> Result<MiriRequest, String> {
             extra_flags: args.miri_flag.clone(),
             online: args.online,
             target_dir,
-            build_timeout: Duration::from_secs(
-                parse_int_js(&args.build_timeout)
-                    .unwrap_or(900)
-                    .clamp(10, 7200) as u64,
-            ),
-            run_timeout: Duration::from_secs(
-                parse_int_js(&args.seconds).unwrap_or(120).clamp(1, 7200) as u64,
-            ),
+            build_timeout: Duration::from_secs(args.build_timeout),
+            run_timeout: Duration::from_secs(args.seconds),
             ..MiriOptions::default()
         },
     })

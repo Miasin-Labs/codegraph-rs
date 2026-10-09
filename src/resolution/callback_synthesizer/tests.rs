@@ -1,32 +1,14 @@
 use super::channels::{CC_APPEND_DIRECT_RE, CC_APPEND_WRITE_RE, CC_DISPATCH_RE};
 use super::gin::{go_balanced_args, go_handler_ident, go_split_args};
 use super::ordered::{OrderedMap, OrderedSet};
-use super::source::{
-    dispatcher_field,
-    enclosing_fn,
-    kebab_to_pascal,
-    registrar_field,
-    slice_lines,
-};
+use super::source::{dispatcher_field, enclosing_fn, kebab_to_pascal, registrar_field};
 use crate::types::{Language, Node, NodeKind};
 
 #[test]
-fn kebab_to_pascal_matches_ts() {
+fn kebab_to_pascal_joins_capitalized_segments() {
     assert_eq!(kebab_to_pascal("el-button"), "ElButton");
     assert_eq!(kebab_to_pascal("my-fancy-tag"), "MyFancyTag");
     assert_eq!(kebab_to_pascal("single"), "Single");
-}
-
-#[test]
-fn slice_lines_matches_ts_semantics() {
-    let content = "a\nb\nc\nd";
-    assert_eq!(slice_lines(content, 2, 3).unwrap(), "b\nc");
-    assert_eq!(slice_lines(content, 1, 99).unwrap(), "a\nb\nc\nd");
-    // falsy bounds → None (TS `if (!startLine || !endLine) return null`)
-    assert!(slice_lines(content, 0, 3).is_none());
-    assert!(slice_lines(content, 2, 0).is_none());
-    // out-of-range start → empty (TS slice clamps to [])
-    assert_eq!(slice_lines(content, 10, 12).unwrap(), "");
 }
 
 #[test]
@@ -128,7 +110,7 @@ fn enclosing_fn_prefers_tightest_encloser() {
 }
 
 #[test]
-fn go_helpers_match_ts() {
+fn go_gin_arg_helpers() {
     // balanced args
     let s = r#"r.GET("/ping", gin.Logger(), handlePing)"#;
     let open = s.find('(').unwrap();
@@ -164,7 +146,7 @@ fn ordered_map_and_set_preserve_insertion_order() {
     let mut m: OrderedMap<u32> = OrderedMap::new();
     m.set("b", 1);
     m.set("a", 2);
-    m.set("b", 3); // update keeps position (JS Map.set parity)
+    m.set("b", 3); // update keeps position
     let entries: Vec<(&str, u32)> = m.iter().map(|(k, v)| (k, *v)).collect();
     assert_eq!(entries, vec![("b", 3), ("a", 2)]);
 

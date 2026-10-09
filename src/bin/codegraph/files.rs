@@ -9,7 +9,6 @@ use super::{
     get_glyphs,
     info,
     is_initialized,
-    parse_int_js,
     process,
     resolve_project_path,
 };
@@ -18,7 +17,7 @@ mod tree;
 
 use tree::print_file_tree;
 
-fn glob_to_regex_str(pattern: &str) -> String {
+pub(crate) fn glob_to_regex_str(pattern: &str) -> String {
     let chars: Vec<char> = pattern.chars().collect();
     let mut out = String::new();
     let mut i = 0;
@@ -85,7 +84,7 @@ pub(crate) fn cmd_files(
     filter: Option<&str>,
     pattern: Option<&str>,
     format: &str,
-    max_depth_arg: Option<&str>,
+    max_depth: Option<i64>,
     include_metadata: bool,
     json: bool,
 ) {
@@ -150,8 +149,6 @@ pub(crate) fn cmd_files(
             return Ok(());
         }
 
-        let max_depth = max_depth_arg.and_then(parse_int_js);
-
         // Format output
         match format {
             "flat" => {
@@ -179,7 +176,7 @@ pub(crate) fn cmd_files(
                     "{}",
                     bold(&format!("\nFiles by Language ({} total):\n", files.len()))
                 );
-                // Insertion-ordered Map<lang, files> (TS `Map`).
+                // Languages in first-seen order; the stable sort below keeps it among ties.
                 let mut by_lang: Vec<(String, Vec<&FileRecord>)> = Vec::new();
                 for file in &files {
                     let lang = file.language.as_str().to_string();
@@ -207,7 +204,6 @@ pub(crate) fn cmd_files(
                 }
             }
             _ => {
-                // "tree" and unknown formats fall through to tree (TS default)
                 println!(
                     "{}",
                     bold(&format!("\nProject Structure ({} files):\n", files.len()))

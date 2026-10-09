@@ -1,7 +1,6 @@
 //! CodeGraph CLI
 //!
 //! Command-line interface for CodeGraph code intelligence.
-//! Port of `src/bin/codegraph.ts` (commander → clap derive).
 //!
 //! Usage:
 //!   codegraph                    Run interactive installer (when no args)
@@ -36,12 +35,6 @@
 //!   codegraph daemon             List or stop background daemons
 //!   codegraph version            Print the installed version
 //!   codegraph unlock [path]      Remove a stale lock file
-//!
-//! Node-ecosystem-only pieces of the TS entry point that have no Rust
-//! equivalent (documented in notes/cli.md): the Node 25.x hard block +
-//! minimum-Node-version banner (`node-version-check.ts`), the
-//! `--liftoff-only` WASM re-exec (`wasm-runtime-flags.ts`), and the npm
-//! `preuninstall` script (`uninstall.ts`).
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -165,8 +158,6 @@ use output::{
     green,
     info,
     iso_from_epoch_ms,
-    js_to_fixed,
-    parse_int_js,
     print_index_result,
     red,
     run_index_all,
@@ -243,18 +234,17 @@ fn record_command_telemetry(command: &Commands) {
 pub(crate) async fn main() {
     let argv: Vec<String> = std::env::args().collect();
 
-    // Check if running with no arguments - run installer (TS argv.length === 2)
+    // No arguments: run the installer.
     if argv.len() == 1 {
         if let Err(err) = run_installer() {
-            // console.error('Installation failed:', msg)
             eprintln!("Installation failed: {err}");
             process::exit(1);
         }
         return;
     }
 
-    // commander's `.version()` prints the bare version string; clap would
-    // prefix the binary name — intercept for byte parity.
+    // Print the bare version string; clap's own `--version` would prefix the
+    // binary name.
     if argv.len() == 2 && matches!(argv[1].as_str(), "--version" | "-V" | "-v" | "-version") {
         println!("{}", env!("CARGO_PKG_VERSION"));
         return;
@@ -268,7 +258,7 @@ pub(crate) async fn main() {
                 ErrorKind::DisplayHelp
                 | ErrorKind::DisplayVersion
                 | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => 0,
-                // commander exits 1 on usage errors (clap's default is 2)
+                // Usage errors exit 1 (clap's default is 2).
                 _ => 1,
             };
             let _ = err.print();
@@ -322,12 +312,12 @@ pub(crate) async fn main() {
             limit,
             kind,
             json,
-        } => cmd_query(&search, path.as_deref(), &limit, kind.as_deref(), json),
+        } => cmd_query(&search, path.as_deref(), limit, kind.as_deref(), json),
         Commands::Explore {
             query,
             path,
             max_files,
-        } => cmd_explore(&query, path.as_deref(), max_files.as_deref()),
+        } => cmd_explore(&query, path.as_deref(), max_files),
         Commands::Node {
             name,
             path,
@@ -340,8 +330,8 @@ pub(crate) async fn main() {
             name.as_deref(),
             path.as_deref(),
             file.as_deref(),
-            offset.as_deref(),
-            limit.as_deref(),
+            offset,
+            limit,
             symbols_only,
             graph.as_deref(),
         ),
@@ -358,7 +348,7 @@ pub(crate) async fn main() {
             filter.as_deref(),
             pattern.as_deref(),
             &format,
-            max_depth.as_deref(),
+            max_depth,
             !no_metadata,
             json,
         ),
@@ -386,7 +376,7 @@ pub(crate) async fn main() {
             &symbol,
             path.as_deref(),
             file.as_deref(),
-            &limit,
+            limit,
             json,
         ),
         Commands::Callees {
@@ -400,7 +390,7 @@ pub(crate) async fn main() {
             &symbol,
             path.as_deref(),
             file.as_deref(),
-            &limit,
+            limit,
             json,
         ),
         Commands::Impact {
@@ -409,7 +399,7 @@ pub(crate) async fn main() {
             file,
             depth,
             json,
-        } => cmd_impact(&symbol, path.as_deref(), file.as_deref(), &depth, json),
+        } => cmd_impact(&symbol, path.as_deref(), file.as_deref(), depth, json),
         Commands::Affected {
             files,
             path,
@@ -422,7 +412,7 @@ pub(crate) async fn main() {
             files,
             path.as_deref(),
             stdin,
-            &depth,
+            depth,
             filter.as_deref(),
             json,
             quiet,
@@ -438,7 +428,7 @@ pub(crate) async fn main() {
         } => cmd_context(
             &task,
             path.as_deref(),
-            budget.as_deref(),
+            budget,
             &strategy,
             fields,
             json,

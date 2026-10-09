@@ -130,8 +130,7 @@ pub static STOP_WORDS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
 });
 
 // CamelCase compound identifiers: scrapeLoop, UserService, getCallGraph.
-// `(?-u:\b)` is the ASCII word boundary — matches JS `\b` semantics
-// (JS `\w` is ASCII-only).
+// `(?-u:\b)` is the ASCII word boundary: any non-ASCII char ends a word.
 static COMPOUND_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?-u:\b)([a-zA-Z][a-zA-Z0-9]*(?:[A-Z][a-z]+)+|[A-Z][a-z]+(?:[A-Z][a-z]*)+)(?-u:\b)",
@@ -159,7 +158,7 @@ static UNDERSCORE_DOT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[_.]+"
 static NON_ALNUM_SPLIT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[^a-zA-Z0-9]+").unwrap());
 
-// Word-level separators for nameMatchBonus: whitespace, _, ., -
+// Word-level separators for name_match_bonus: whitespace, _, ., -
 static WORD_SEP_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\s_.\-]+").unwrap());
 
 // Whitespace runs
@@ -183,12 +182,7 @@ static CAMEL_TEST_FILE_RE: LazyLock<Regex> = LazyLock::new(|| {
 static CAMEL_TEST_DIR_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|/)[A-Za-z0-9]*(?:Test|Tests|Spec)/").unwrap());
 
-/// UTF-16 code-unit length — parity with JS `String.prototype.length`.
-fn utf16_len(s: &str) -> usize {
-    s.encode_utf16().count()
-}
-
-/// Node `path.basename` (posix semantics): last path segment, trailing
+/// Posix basename: last path segment, trailing
 /// separators ignored. Empty string when there is no segment.
 fn basename(p: &str) -> &str {
     Path::new(p)
@@ -197,7 +191,7 @@ fn basename(p: &str) -> &str {
         .unwrap_or("")
 }
 
-/// Node `path.dirname` (posix semantics): everything before the last
+/// Posix dirname: everything before the last
 /// segment; `"."` when there is no directory portion.
 fn dirname(p: &str) -> &str {
     match Path::new(p).parent().and_then(|d| d.to_str()) {
@@ -297,13 +291,12 @@ fn push_unique(tokens: &mut Vec<String>, seen: &mut HashSet<String>, t: String) 
 /// Also generates stem variants (e.g., "caching"→"cache", "eviction"→"evict")
 /// so FTS prefix matching can find related code symbols.
 ///
-/// Stem generation is on by default (TS `options?.stems !== false`).
+/// Stem generation is on.
 pub fn extract_search_terms(query: &str) -> Vec<String> {
     extract_search_terms_opts(query, true)
 }
 
-/// `extract_search_terms` with explicit control over stem-variant expansion
-/// (TS `extractSearchTerms(query, { stems: false })`).
+/// `extract_search_terms` with explicit control over stem-variant expansion.
 pub fn extract_search_terms_opts(query: &str, include_stems: bool) -> Vec<String> {
     let mut tokens: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -344,7 +337,7 @@ pub fn extract_search_terms_opts(query: &str, include_stems: bool) -> Vec<String
     {
         let lower = word.to_lowercase();
         // Words are ASCII alphanumeric (everything else was a separator),
-        // so byte length equals JS string length here.
+        // so byte length equals char count here.
         if lower.len() < 3 {
             continue;
         }
@@ -520,14 +513,14 @@ pub fn name_match_bonus(node_name: &str, query: &str) -> i32 {
     let raw_terms: Vec<String> = WORD_SEP_RE
         .split(&camel_separated)
         .map(|t| t.to_lowercase())
-        .filter(|t| utf16_len(t) >= 2)
+        .filter(|t| t.chars().count() >= 2)
         .collect();
 
     // Also keep original space-separated tokens for exact-term matching
     let query_tokens: Vec<String> = WS_RE
         .split(query)
         .map(|t| t.to_lowercase())
-        .filter(|t| utf16_len(t) >= 2)
+        .filter(|t| t.chars().count() >= 2)
         .collect();
 
     // Full query as a single token (for compound identifiers like "CacheBuilder")
@@ -568,7 +561,7 @@ pub fn name_match_bonus(node_name: &str, query: &str) -> i32 {
     // Name starts with query — scale by length ratio so "Pod"→"Pod" (exact, handled above)
     // scores much higher than "Pod"→"PodGCControllerOptions" (ratio 0.125).
     if name_lower.starts_with(query_lower.as_str()) {
-        let ratio = utf16_len(&query_lower) as f64 / utf16_len(&name_lower) as f64;
+        let ratio = query_lower.chars().count() as f64 / name_lower.chars().count() as f64;
         return (10.0 + 30.0 * ratio).round() as i32;
     }
 
@@ -671,8 +664,7 @@ pub fn is_distinctive_identifier(token: &str) -> bool {
 }
 
 // =============================================================================
-// Tests — supplemental coverage derived from the TS doc comments/examples
-// (the TS suite has no dedicated query-utils test file).
+// Tests
 // =============================================================================
 
 #[cfg(test)]
@@ -691,7 +683,7 @@ mod tests {
         assert!(!STOP_WORDS.contains("build"));
     }
 
-    // === getStemVariants ===
+    // === get_stem_variants ===
 
     #[test]
     fn stems_ing_suffix() {
@@ -757,7 +749,7 @@ mod tests {
         }
     }
 
-    // === extractSearchTerms ===
+    // === extract_search_terms ===
 
     #[test]
     fn extracts_compound_and_split_parts() {
@@ -799,13 +791,13 @@ mod tests {
         assert!(terms.contains(&"loader".to_string()));
     }
 
-    // === scorePathRelevance ===
+    // === score_path_relevance ===
 
     #[test]
     fn scores_filename_directory_and_path_matches() {
-        // dirName "src/cache" matches → +5
+        // dir_name "src/cache" matches → +5
         assert_eq!(score_path_relevance("src/cache/builder.ts", "cache"), 5);
-        // fileName match (+10) and dirName miss but pathLower hit (+3)
+        // file_name match (+10) and dir_name miss but path_lower hit (+3)
         assert_eq!(score_path_relevance("src/api/cache.ts", "cache"), 13);
     }
 
@@ -851,7 +843,7 @@ mod tests {
         assert!(s > 0);
     }
 
-    // === isTestFile ===
+    // === is_test_file ===
 
     #[test]
     fn detects_test_filename_patterns() {
@@ -899,11 +891,9 @@ mod tests {
         assert!(!is_test_file("src/api/handler.ts"));
     }
 
-    // === isTestFile — ported from __tests__/is-test-file.test.ts ===
-    // Regression coverage for the cold-query fix: the heuristic previously
-    // only knew Java/JS/Python conventions, so Kotlin (`*Test.kt`,
-    // `jvmTest/`), Swift (`*Tests.swift`), and camelCase test source-set
-    // dirs slipped through — which let OkHttp's tests flood
+    // === is_test_file — Kotlin/Swift/camelCase source sets ===
+    // Kotlin (`*Test.kt`, `jvmTest/`), Swift (`*Tests.swift`), and camelCase
+    // test source-set dirs must be flagged, or e.g. OkHttp's tests flood
     // `codegraph_explore` results on a plain-language query. The
     // false-positive guards matter just as much: `latest.kt` /
     // `manifest.kt` / a `RealCall.kt` production file must NOT be flagged.
@@ -963,7 +953,7 @@ mod tests {
         ));
     }
 
-    // === nameMatchBonus ===
+    // === name_match_bonus ===
 
     #[test]
     fn exact_match_scores_80() {
@@ -997,7 +987,7 @@ mod tests {
         assert_eq!(name_match_bonus("unrelated", "cache"), 0);
     }
 
-    // === kindBonus ===
+    // === kind_bonus ===
 
     #[test]
     fn kind_bonus_matches_ts_table() {
@@ -1012,7 +1002,7 @@ mod tests {
         assert_eq!(kind_bonus(NodeKind::EnumMember), 3);
     }
 
-    // === isDistinctiveIdentifier ===
+    // === is_distinctive_identifier ===
 
     #[test]
     fn distinctive_identifiers() {

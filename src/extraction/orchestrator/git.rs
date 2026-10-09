@@ -18,9 +18,8 @@ pub(super) struct GitOutput {
     stdout: Vec<u8>,
 }
 
-/// Run `git <args>` in `cwd` with a wall-clock timeout (the TS `execFileSync`
-/// options: piped stdio, timeout). Returns `None` on spawn failure or timeout
-/// (TS: throws → caught by callers).
+/// Run `git <args>` in `cwd` with piped stdio and a wall-clock timeout.
+/// Returns `None` on spawn failure or timeout.
 pub(super) fn run_git(cwd: &Path, args: &[&str], timeout: Duration) -> Option<GitOutput> {
     let mut child = codegraph_analysis::git_env::git()
         .args(args)
@@ -112,8 +111,7 @@ fn run_tracked_ls_files(repo_dir: &Path, timeout: Duration) -> Option<GitOutput>
 /// embedded repo is its own git boundary, so we re-run `git ls-files` inside it.
 /// (See issue #193.)
 ///
-/// Returns `None` on any git failure (TS: the throw propagated to
-/// `getGitVisibleFiles`' catch).
+/// Returns `None` on any git failure.
 pub(super) fn collect_git_files(
     repo_dir: &Path,
     prefix: &str,
@@ -187,7 +185,7 @@ pub(super) fn get_git_visible_files(
     let short = Duration::from_millis(5_000);
 
     // Check if the project directory is gitignored by a parent repo.
-    // When rootDir lives inside a parent git repo that ignores it,
+    // When root_dir lives inside a parent git repo that ignores it,
     // `git ls-files` returns nothing — fall back to filesystem walk.
     let out = run_git(root_dir, &["rev-parse", "--show-toplevel"], short)?;
     if !out.status.success() {

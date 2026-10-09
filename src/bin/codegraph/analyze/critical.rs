@@ -6,7 +6,6 @@ use super::{
     error_msg,
     get_glyphs,
     info,
-    parse_int_js,
     print_report_json,
     print_symbol_line,
     process,
@@ -16,17 +15,11 @@ use super::{
 };
 
 /// codegraph analyze critical
-pub(crate) fn cmd_analyze_critical(
-    top_arg: &str,
-    path_arg: Option<&str>,
-    no_cache: bool,
-    json: bool,
-) {
+pub(crate) fn cmd_analyze_critical(top: usize, path_arg: Option<&str>, no_cache: bool, json: bool) {
     let project_path = resolve_project_path(path_arg);
 
     let body = || -> Result<(), String> {
         let bridged = bridge_project(&project_path, no_cache, json)?;
-        let top = parse_int_js(top_arg).unwrap_or(25).max(1) as usize;
         let report = analysis_reports::critical_report(&bridged.graph, top);
 
         if json {

@@ -14,8 +14,8 @@
 //! `codegraph-mcp-server` helper binary (same `MCPServer` entry the CLI's
 //! `serve --mcp` will construct) over stdio via `CARGO_BIN_EXE_*`.
 //!
-//! Env-var discipline: tests that MUTATE process env (NODE_ENV for the
-//! watcher test seam) take the ENV_LOCK write lock; everything else takes the
+//! Env-var discipline: tests that MUTATE process env take the ENV_LOCK write
+//! lock; everything else takes the
 //! read lock — same pattern as tests/sync_test.rs / tests/mcp_tools_test.rs.
 //! Spawned children additionally get the relevant CODEGRAPH_* vars pinned via
 //! `env_remove`/`env` so parallel in-process env mutation can't leak in.
@@ -170,9 +170,7 @@ fn spawn_server_with_env(
         .env_remove("CODEGRAPH_MAX_OUTPUT_CHARS")
         .env_remove("CODEGRAPH_EXPLORE_DEDUP")
         .env_remove("CODEGRAPH_WATCH_DEBOUNCE_MS")
-        .env_remove("CODEGRAPH_PPID_POLL_MS")
-        .env_remove("NODE_ENV")
-        .env_remove("VITEST");
+        .env_remove("CODEGRAPH_PPID_POLL_MS");
     if no_daemon {
         cmd.env("CODEGRAPH_NO_DAEMON", "1");
     } else {
@@ -936,14 +934,9 @@ async fn staleness_fixture() -> (TempDir, Rc<CodeGraph>, ToolHandler) {
     (tmp, cg, handler)
 }
 
-/// NODE_ENV=test gates the watcher's deterministic event seam
-/// (`emit_watch_event_for_tests`); CODEGRAPH_NO_WATCH must not leak in from
-/// parallel suites.
-fn watcher_test_env() -> (EnvVarGuard, EnvVarGuard) {
-    (
-        EnvVarGuard::set("NODE_ENV", "test"),
-        EnvVarGuard::unset("CODEGRAPH_NO_WATCH"),
-    )
+/// CODEGRAPH_NO_WATCH must not leak in from parallel suites.
+fn watcher_test_env() -> EnvVarGuard {
+    EnvVarGuard::unset("CODEGRAPH_NO_WATCH")
 }
 
 #[tokio::test(flavor = "current_thread")]

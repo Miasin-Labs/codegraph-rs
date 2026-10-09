@@ -1,6 +1,4 @@
 //! Java language extraction config.
-//!
-//! Ported from `src/extraction/languages/java.ts`.
 
 use std::collections::HashSet;
 

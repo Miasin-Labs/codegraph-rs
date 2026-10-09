@@ -6,8 +6,8 @@ use serde_json::{Map, Value};
 use super::format::{mcp_output_budget, truncate_text};
 use super::output::{attach_notices, notice_banner, notice_outputs};
 
-/// MCP Tool definition. Serializes to the same JSON shape as the TS
-/// `ToolDefinition` (camelCase `inputSchema`, ordered properties).
+/// MCP Tool definition. Serializes with camelCase `inputSchema` and ordered
+/// properties.
 #[derive(Debug, Clone, Serialize)]
 pub struct ToolDefinition {
     pub name: String,
@@ -16,8 +16,7 @@ pub struct ToolDefinition {
     pub input_schema: InputSchema,
     #[serde(rename = "outputSchema", skip_serializing_if = "Option::is_none")]
     pub output_schema: Option<Value>,
-    /// EXCEEDS TS: optional behavior hints (spec `ToolAnnotations`) — the TS
-    /// parent ships none. Hosts use these for permission UX / auto-approval.
+    /// Optional behavior hints (spec `ToolAnnotations`). Hosts use these for permission UX / auto-approval.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub annotations: Option<ToolAnnotations>,
 }
@@ -47,7 +46,7 @@ pub struct InputSchema {
     pub required: Option<Vec<String>>,
 }
 
-/// Tool execution result (TS `ToolResult`).
+/// Tool execution result.
 #[derive(Debug, Clone, Serialize)]
 pub struct ToolResult {
     pub content: Vec<ToolContent>,

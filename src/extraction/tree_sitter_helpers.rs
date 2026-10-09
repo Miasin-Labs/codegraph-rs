@@ -1,12 +1,10 @@
 //! Tree-sitter Shared Helpers
 //!
 //! Utility functions used by the core `TreeSitterExtractor` and per-language
-//! extractors. Extracted to a leaf module to avoid circular imports between
-//! `tree_sitter_wrapper.rs` and `languages/`.
+//! extractors.
 //!
-//! Ported from `src/extraction/tree-sitter-helpers.ts`. Node-ID derivation is
-//! byte-for-byte identical to the TS implementation (same hash input string
-//! format), so IDs match across the two implementations.
+//! Node IDs are stored in the index, so their hash input format must stay
+//! stable.
 
 use std::sync::LazyLock;
 
@@ -21,7 +19,7 @@ use crate::utils::sha256_hex;
 /// Uses a 32-character (128-bit) hash to avoid collisions when indexing
 /// large codebases with many files containing similar symbols.
 ///
-/// Hash input format (identical to TS): `{filePath}:{kind}:{name}:{line}`.
+/// Hash input format: `{filePath}:{kind}:{name}:{line}`.
 pub fn generate_node_id(file_path: &str, kind: NodeKind, name: &str, line: u32) -> String {
     let input = format!("{}:{}:{}:{}", file_path, kind.as_str(), name, line);
     let hash = sha256_hex(input.as_bytes());
@@ -39,13 +37,13 @@ pub fn get_child_by_field<'t>(node: SyntaxNode<'t>, field_name: &str) -> Option<
 }
 
 /// Strip leading `/**` / `/*` and trailing `*/` (anchored at the comment's
-/// start/end, mirroring the TS `/^\/\*\*?|\*\/$/g` regex without `m`).
+/// start/end).
 static BLOCK_MARKERS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^/\*\*?|\*/$").expect("valid regex"));
-/// Per-line `//` markers (TS `/^\/\/\s?/gm`).
+/// Per-line `//` markers.
 static LINE_MARKERS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^//\s?").expect("valid regex"));
-/// Per-line leading `*` continuation markers (TS `/^\s*\*\s?/gm`).
+/// Per-line leading `*` continuation markers.
 static STAR_MARKERS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^\s*\*\s?").expect("valid regex"));
 

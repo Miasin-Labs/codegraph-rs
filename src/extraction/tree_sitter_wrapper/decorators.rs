@@ -7,7 +7,7 @@ use crate::types::{EdgeKind, Language, UnresolvedReference};
 
 impl<'a> TreeSitterExtractor<'a> {
     /// Consider one node as a decorator/annotation attached to `decorated_id`
-    /// (the TS `consider` closure inside extractDecoratorsFor).
+    /// (called from `extract_decorators_for`).
     pub(super) fn consider_decorator(&mut self, n: SyntaxNode<'_>, decorated_id: &str) {
         // `marker_annotation` is Java's grammar for arg-less annotations
         // (`@Override`, `@Deprecated`); without including it, every
@@ -97,9 +97,7 @@ impl<'a> TreeSitterExtractor<'a> {
         //    (e.g. `@A class Foo {} @B class Bar {}` would otherwise
         //    attribute @A to Bar).
         //
-        //    Note on identity: matching is by start byte (the TS web
-        //    bindings return fresh wrapper objects from navigation, so
-        //    the original matched on startIndex; kept for parity).
+        //    The declaration is located among its siblings by start byte.
         //
         //    The parent's children come from the per-file sibling index
         //    (`siblings.rs`): walking them per declaration was quadratic.

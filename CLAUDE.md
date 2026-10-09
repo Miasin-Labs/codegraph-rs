@@ -535,6 +535,11 @@ cargo test --workspace
    `NodeKind` now has **27** variants (`Macro` for `macro_rules!` defs,
    `Section` for Markdown headings); `map_node_kind` (analysis bridge) maps
    both to `None` — neither is callable analysis code.
+ - **No TypeScript parity.** Behaviour is Rust's own: no JS-semantics
+   emulation (truthiness, UTF-16 lengths, `parseInt`/`toFixed`, `indexOf`
+   offsets), no fields or shims kept "for parity", no "Ported from x.ts"/"TS:"
+   comments. A comment explains the Rust code; numeric CLI args are typed clap
+   args (garbage is a usage error, out-of-range values clamp).
  - **Shared helpers, not copies.** Epoch milliseconds come from
    `crate::utils::now_ms()`. Installer targets that keep codegraph under a JSON
    `mcpServers` object go through `targets/shared.rs`

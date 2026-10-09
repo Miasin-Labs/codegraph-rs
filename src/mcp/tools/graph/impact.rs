@@ -86,8 +86,7 @@ impl ToolHandler {
 
         for node in &all_matches.nodes {
             let impact = cg.get_impact_radius(&node.id, Some(depth))?;
-            // Subgraph.nodes is a HashMap (the TS Map preserved insertion
-            // order) — impose deterministic ordering. See notes/mcp-tools.md.
+            // Subgraph.nodes is a HashMap — impose deterministic ordering.
             let ordered = ordered_nodes_from_subgraph(&impact);
             for n in ordered.values() {
                 merged_nodes.insert(n.clone());

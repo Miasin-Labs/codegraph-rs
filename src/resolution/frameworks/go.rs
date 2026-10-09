@@ -1,8 +1,6 @@
 //! Go Framework Resolver
 //!
 //! Handles Gin, Echo, Fiber, Chi, and standard library patterns.
-//!
-//! Ported from `src/resolution/frameworks/go.ts`.
 
 use std::sync::LazyLock;
 
@@ -39,7 +37,6 @@ const SERVICE_KINDS: &[NodeKind] = &[NodeKind::Struct, NodeKind::Interface];
 fn extract_go_tail_ident(expr: &str) -> Option<String> {
     static TAIL_RE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?:\.|^)([A-Za-z_][A-Za-z0-9_]*)$").unwrap());
-    // TS: expr.trim().replace(/\s+/g, '').replace(/\(\)$/, '')
     let cleaned: String = expr.trim().chars().filter(|c| !c.is_whitespace()).collect();
     let cleaned = cleaned.strip_suffix("()").unwrap_or(&cleaned);
     TAIL_RE
@@ -98,7 +95,7 @@ fn resolve_by_name_and_kind(
     Some(kind_filtered[0].id.clone())
 }
 
-/// TS `goResolver` (name: `"go"`).
+/// Go framework resolver (name: `"go"`).
 #[derive(Debug, Default)]
 pub struct GoResolver;
 
@@ -114,7 +111,6 @@ impl FrameworkResolver for GoResolver {
     fn detect(&self, context: &dyn ResolutionContext) -> bool {
         // Check for go.mod file (Go modules)
         if let Some(go_mod) = context.read_file("go.mod") {
-            // TS truthiness: empty string is falsy.
             if !go_mod.is_empty() {
                 return true;
             }

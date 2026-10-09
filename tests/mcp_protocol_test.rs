@@ -93,9 +93,7 @@ fn spawn_server(cwd: &Path, args: &[&str], no_daemon: bool) -> ServerProc {
         .env_remove("CODEGRAPH_MCP_TOOLS")
         .env_remove("CODEGRAPH_MCP_DEBUG")
         .env_remove("CODEGRAPH_WATCH_DEBOUNCE_MS")
-        .env_remove("CODEGRAPH_PPID_POLL_MS")
-        .env_remove("NODE_ENV")
-        .env_remove("VITEST");
+        .env_remove("CODEGRAPH_PPID_POLL_MS");
     if no_daemon {
         cmd.env("CODEGRAPH_NO_DAEMON", "1");
     }

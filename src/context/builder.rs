@@ -2,8 +2,6 @@
 //!
 //! Builds rich context for tasks by combining FTS search with graph traversal.
 //! Outputs structured context ready to inject into Claude.
-//!
-//! Ported from `src/context/index.ts`.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -51,14 +49,12 @@ use crate::utils::resolve_existing_path_within_root_real;
 // Symbol extraction from natural-language queries
 // =============================================================================
 
-// JS `\b` is the ASCII word boundary — `(?-u:\b)` in the regex crate.
+// `(?-u:\b)` is the ASCII word boundary: any non-ASCII char ends a word.
 static CAMEL_CASE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?-u:\b)([A-Z][a-z]+(?:[A-Z][a-z]*)*|[a-z]+(?:[A-Z][a-z]*)+)(?-u:\b)").unwrap()
 });
-static SNAKE_CASE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    // The TS pattern has the /i flag.
-    Regex::new(r"(?-u:\b)((?i:[a-z][a-z0-9]*(?:_[a-z0-9]+)+))(?-u:\b)").unwrap()
-});
+static SNAKE_CASE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?-u:\b)((?i:[a-z][a-z0-9]*(?:_[a-z0-9]+)+))(?-u:\b)").unwrap());
 static SCREAMING_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?-u:\b)([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?-u:\b)").unwrap());
 static ACRONYM_RE: LazyLock<Regex> =
@@ -247,7 +243,7 @@ fn extract_symbols_from_query(query: &str) -> Vec<String> {
     // Extract CamelCase identifiers (2+ chars, starts with letter)
     for m in CAMEL_CASE_RE.captures_iter(query) {
         let s = &m[1];
-        if s.encode_utf16().count() >= 2 {
+        if s.chars().count() >= 2 {
             add(&mut symbols, &mut seen, s);
         }
     }
@@ -255,7 +251,7 @@ fn extract_symbols_from_query(query: &str) -> Vec<String> {
     // Extract snake_case identifiers
     for m in SNAKE_CASE_RE.captures_iter(query) {
         let s = &m[1];
-        if s.encode_utf16().count() >= 3 {
+        if s.chars().count() >= 3 {
             add(&mut symbols, &mut seen, s);
         }
     }
@@ -275,7 +271,7 @@ fn extract_symbols_from_query(query: &str) -> Vec<String> {
         let full = m[1].to_string();
         add(&mut symbols, &mut seen, &full);
         for part in full.split('.') {
-            if part.encode_utf16().count() >= 2 {
+            if part.chars().count() >= 2 {
                 add(&mut symbols, &mut seen, part);
             }
         }
@@ -377,30 +373,10 @@ fn resolve_find_options(options: &FindRelevantContextOptions) -> ResolvedFindOpt
 }
 
 // =============================================================================
-// Small helpers (JS semantics)
+// Small helpers
 // =============================================================================
 
-/// JS `String.prototype.length` (UTF-16 code units).
-fn utf16_len(s: &str) -> usize {
-    s.encode_utf16().count()
-}
-
-/// JS `str.slice(0, n)` over UTF-16 units, clamped to a char boundary.
-fn utf16_slice_prefix(s: &str, n: usize) -> String {
-    let mut out = String::new();
-    let mut units = 0usize;
-    for c in s.chars() {
-        let len = c.len_utf16();
-        if units + len > n {
-            break;
-        }
-        units += len;
-        out.push(c);
-    }
-    out
-}
-
-/// `sym.charAt(0).toUpperCase() + sym.slice(1).toLowerCase()`
+/// First char uppercased, the rest lowercased.
 fn title_case(s: &str) -> String {
     let mut chars = s.chars();
     match chars.next() {
@@ -413,7 +389,7 @@ fn title_case(s: &str) -> String {
     }
 }
 
-/// Node.js `path.dirname` for the forward-slash paths stored in the DB.
+/// Posix dirname for the forward-slash paths stored in the DB.
 fn posix_dirname(p: &str) -> &str {
     match p.rfind('/') {
         None => ".",
@@ -422,29 +398,14 @@ fn posix_dirname(p: &str) -> &str {
     }
 }
 
-/// JS truthiness for a JSON value (used for edge metadata checks).
-fn js_truthy(v: Option<&serde_json::Value>) -> bool {
-    match v {
-        None | Some(serde_json::Value::Null) => false,
-        Some(serde_json::Value::Bool(b)) => *b,
-        Some(serde_json::Value::String(s)) => !s.is_empty(),
-        Some(serde_json::Value::Number(n)) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
-        Some(_) => true, // arrays/objects are truthy
-    }
+/// A non-empty string value from edge metadata.
+fn meta_str<'a>(m: &'a serde_json::Map<String, serde_json::Value>, key: &str) -> Option<&'a str> {
+    m.get(key)
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.is_empty())
 }
 
-/// JS `String(value)` for the JSON values that appear in edge metadata.
-fn js_string(v: &serde_json::Value) -> String {
-    match v {
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Null => "null".to_string(),
-        serde_json::Value::Bool(b) => b.to_string(),
-        serde_json::Value::Number(n) => n.to_string(),
-        other => other.to_string(),
-    }
-}
-
-/// Stable descending sort by score (JS `sort((a, b) => b.score - a.score)`).
+/// Stable descending sort by score.
 fn sort_by_score_desc(results: &mut [SearchResult]) {
     results.sort_by(|a, b| {
         b.score
@@ -459,9 +420,8 @@ fn edge_exists(edges: &[Edge], edge: &Edge) -> bool {
         .any(|e| e.source == edge.source && e.target == edge.target && e.kind == edge.kind)
 }
 
-/// Insertion-ordered node map — stands in for the TS `Map<string, Node>`,
-/// whose insertion order the algorithm depends on (`Subgraph.nodes` is a
-/// plain `HashMap` and cannot carry it).
+/// Insertion-ordered node map. The algorithm depends on insertion order,
+/// which `Subgraph.nodes` (a plain `HashMap`) cannot carry.
 #[derive(Default)]
 struct OrderedNodes {
     map: HashMap<String, Node>,
@@ -506,7 +466,7 @@ impl OrderedNodes {
 }
 
 /// Reconstruct a deterministic insertion order for a `Subgraph` returned by
-/// the graph layer (whose `nodes` HashMap dropped the TS Map order): roots
+/// the graph layer (whose `nodes` HashMap has no order): roots
 /// first, then edge endpoints in edge order (BFS discovery order), then any
 /// stragglers sorted deterministically.
 fn ordered_ids_from_subgraph(subgraph: &Subgraph) -> Vec<String> {
@@ -577,8 +537,7 @@ impl ContextBuilder {
     /// 5. Format output for Claude
     ///
     /// Returns the formatted string (markdown or JSON, per
-    /// `options.format`; default markdown). The TS `TaskContext` raw-object
-    /// return path is unreachable with the two-variant format enum — use
+    /// `options.format`; default markdown). Use
     /// [`ContextBuilder::build_task_context`] for the structured form.
     pub fn build_context(
         &self,
@@ -602,9 +561,7 @@ impl ContextBuilder {
         }
     }
 
-    /// Structured (unformatted) variant of [`ContextBuilder::build_context`]
-    /// — the TS `buildContext` returns the raw `TaskContext` when no format
-    /// is given; Rust callers that want the struct use this.
+    /// Structured (unformatted) variant of [`ContextBuilder::build_context`].
     pub fn build_task_context(
         &self,
         input: &TaskInput,
@@ -619,7 +576,7 @@ impl ContextBuilder {
         input: &TaskInput,
         opts: &ResolvedBuildOptions,
     ) -> Result<(TaskContext, Vec<String>)> {
-        // Parse input (JS: `${title}${description ? `: ${description}` : ''}`)
+        // Query text: `title` or `title: description`
         let query = match input {
             TaskInput::Text(s) => s.clone(),
             TaskInput::Titled { title, description } => match description.as_deref() {
@@ -668,7 +625,7 @@ impl ContextBuilder {
             edge_count: subgraph.edges.len(),
             file_count: related_files.len(),
             code_block_count: code_blocks.len(),
-            total_code_size: code_blocks.iter().map(|b| utf16_len(&b.content)).sum(),
+            total_code_size: code_blocks.iter().map(|b| b.content.chars().count()).sum(),
         };
 
         let context = TaskContext {
@@ -738,7 +695,7 @@ impl ContextBuilder {
     /// Chains stop where the static call graph ends (e.g. dynamic dispatch) — that
     /// truncation is honest, and the agent can codegraph_node the last hop to bridge.
     fn build_call_paths_section(&self, subgraph: &Subgraph) -> String {
-        // Adjacency (insertion-ordered, mirrors the TS Map)
+        // Adjacency (insertion-ordered)
         let mut adj_order: Vec<&str> = Vec::new();
         let mut adj: HashMap<&str, Vec<&str>> = HashMap::new();
         for e in &subgraph.edges {
@@ -868,46 +825,30 @@ impl ContextBuilder {
             let Some(m) = e.metadata.as_ref() else {
                 continue;
             };
-            if !js_truthy(m.get("synthesizedBy")) {
+            let Some(synthesized_by) = meta_str(m, "synthesizedBy") else {
                 continue;
-            }
+            };
             let at = match m.get("registeredAt") {
                 Some(serde_json::Value::String(s)) => format!(" @{s}"),
                 _ => String::new(),
             };
-            let synthesized_by = m.get("synthesizedBy").and_then(|v| v.as_str());
             let label = match synthesized_by {
-                Some("callback") => {
-                    let via = if js_truthy(m.get("via")) {
-                        format!("`{}`", js_string(m.get("via").unwrap()))
-                    } else {
-                        "registrar".to_string()
-                    };
+                "callback" => {
+                    let via =
+                        meta_str(m, "via").map_or("registrar".to_string(), |v| format!("`{v}`"));
                     format!("callback via {via}{at}")
                 }
-                Some("react-render") => format!("React re-render via setState{at}"),
-                Some("jsx-render") => {
-                    let via = if js_truthy(m.get("via")) {
-                        js_string(m.get("via").unwrap())
-                    } else {
-                        "child".to_string()
-                    };
+                "react-render" => format!("React re-render via setState{at}"),
+                "jsx-render" => {
+                    let via = meta_str(m, "via").unwrap_or("child");
                     format!("renders <{via}>")
                 }
-                Some("vue-handler") => {
-                    let event = if js_truthy(m.get("event")) {
-                        js_string(m.get("event").unwrap())
-                    } else {
-                        "event".to_string()
-                    };
+                "vue-handler" => {
+                    let event = meta_str(m, "event").unwrap_or("event");
                     format!("Vue @{event} handler")
                 }
                 _ => {
-                    let event = if js_truthy(m.get("event")) {
-                        format!("`{}`", js_string(m.get("event").unwrap()))
-                    } else {
-                        String::new()
-                    };
+                    let event = meta_str(m, "event").map_or(String::new(), |e| format!("`{e}`"));
                     format!("event {event}{at}")
                 }
             };
@@ -1123,7 +1064,8 @@ impl ContextBuilder {
                         // "AllocationBalancingRoundMetrics" (31 chars). Core classes tend
                         // to have concise names; test/helper classes are verbose.
                         let brevity_bonus = (10.0
-                            - (utf16_len(&r.node.name) as f64 - utf16_len(&title_cased) as f64)
+                            - (r.node.name.chars().count() as f64
+                                - title_cased.chars().count() as f64)
                                 / 3.0)
                             .max(0.0);
                         matched.push(SearchResult {
@@ -1331,7 +1273,7 @@ impl ContextBuilder {
             // multi-term boosts to symbols matching one root word multiple times.
             let mut term_groups: Vec<Vec<String>> = Vec::new();
             let mut sorted = query_terms_for_boost.clone();
-            sorted.sort_by_key(|t| std::cmp::Reverse(utf16_len(t)));
+            sorted.sort_by_key(|t| std::cmp::Reverse(t.chars().count()));
             let mut assigned: HashSet<String> = HashSet::new();
             for term in &sorted {
                 crate::graph::cancel::check()?;
@@ -1433,7 +1375,7 @@ impl ContextBuilder {
             for sym in &symbols_from_query {
                 crate::graph::cancel::check()?;
                 let title_cased = title_case(sym);
-                if utf16_len(&title_cased) < 3 {
+                if title_cased.chars().count() < 3 {
                     continue;
                 }
                 let term_key = title_cased.to_lowercase();
@@ -1479,7 +1421,7 @@ impl ContextBuilder {
 
                     let path_score = score_path_relevance(&r.node.file_path, query) as f64;
                     let brevity_bonus = (6.0
-                        - (utf16_len(name) as f64 - utf16_len(&title_cased) as f64) / 4.0)
+                        - (name.chars().count() as f64 - title_cased.chars().count() as f64) / 4.0)
                         .max(0.0);
                     term_candidates.push(SearchResult {
                         node: r.node,
@@ -1546,7 +1488,7 @@ impl ContextBuilder {
                 for sym in &symbols_from_query {
                     crate::graph::cancel::check()?;
                     let title_cased = title_case(sym);
-                    if utf16_len(&title_cased) < 3 {
+                    if title_cased.chars().count() < 3 {
                         continue;
                     }
 
@@ -1589,7 +1531,8 @@ impl ContextBuilder {
                     if let Some((node, terms)) = compound_term_map.remove(id) {
                         if terms.len() >= 2 {
                             let path_score = score_path_relevance(&node.file_path, query) as f64;
-                            let brevity_bonus = (6.0 - utf16_len(&node.name) as f64 / 8.0).max(0.0);
+                            let brevity_bonus =
+                                (6.0 - node.name.chars().count() as f64 / 8.0).max(0.0);
                             compound_results.push(SearchResult {
                                 score: 10.0
                                     + (terms.len() as f64 - 1.0) * 20.0
@@ -1645,7 +1588,7 @@ impl ContextBuilder {
         let mut confidence = Confidence::High;
         let conf_terms: Vec<String> = extract_search_terms_opts(query, false)
             .into_iter()
-            .filter(|t| utf16_len(t) >= 3)
+            .filter(|t| t.chars().count() >= 3)
             .collect();
         if conf_terms.len() >= 2 && !filtered_results.is_empty() {
             let distinctive: HashSet<String> = symbols_from_query
@@ -1708,7 +1651,7 @@ impl ContextBuilder {
             if type_hierarchy_kinds.contains(&result.node.kind) {
                 let hierarchy = self.traverser.get_type_hierarchy(&result.node.id)?;
                 for id in ordered_ids_from_subgraph(&hierarchy) {
-                    if !nodes.contains(&id) {
+                    if !nodes.contains(&id) && hierarchy_nodes_added < max_hierarchy_nodes {
                         if let Some(node) = hierarchy.nodes.get(&id) {
                             nodes.insert(node.clone());
                             hierarchy_nodes_added += 1;
@@ -1716,7 +1659,10 @@ impl ContextBuilder {
                     }
                 }
                 for edge in &hierarchy.edges {
-                    if !edge_exists(&edges, edge) {
+                    if nodes.contains(&edge.source)
+                        && nodes.contains(&edge.target)
+                        && !edge_exists(&edges, edge)
+                    {
                         edges.push(edge.clone());
                     }
                 }
@@ -1986,7 +1932,6 @@ impl ContextBuilder {
                 let end_idx = (node.end_line as usize).min(lines.len());
 
                 if start_idx >= end_idx {
-                    // JS `lines.slice(start, end)` with start >= end → []
                     return Some(String::new());
                 }
                 Some(lines[start_idx..end_idx].join("\n"))
@@ -2066,16 +2011,16 @@ impl ContextBuilder {
                 continue;
             };
             if code.is_empty() {
-                continue; // JS truthiness: '' is skipped
+                continue;
             }
 
             // Truncate if too long. Language-neutral marker (no `//` — not a
             // comment in Python, Ruby, etc.); this renders inside a fenced
             // source block whose language varies.
-            let truncated = if utf16_len(&code) > max_block_size {
+            let truncated = if code.chars().count() > max_block_size {
                 format!(
                     "{}\n... (truncated) ...",
-                    utf16_slice_prefix(&code, max_block_size)
+                    code.chars().take(max_block_size).collect::<String>()
                 )
             } else {
                 code

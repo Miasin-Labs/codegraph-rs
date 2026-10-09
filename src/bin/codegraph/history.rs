@@ -17,17 +17,7 @@ use codegraph::history::{
 };
 use codegraph::utils::now_ms;
 
-use super::{
-    HistoryCommands,
-    PathBuf,
-    bold,
-    dim,
-    error_msg,
-    format_number,
-    parse_int_js,
-    print_json,
-    process,
-};
+use super::{HistoryCommands, PathBuf, bold, dim, error_msg, format_number, print_json, process};
 
 /// Hard deadline of a CLI recall (the MCP tool uses the same bound).
 const RECALL_DEADLINE: Duration = Duration::from_millis(250);
@@ -73,7 +63,7 @@ pub(crate) fn cmd_history(command: HistoryCommands) {
             project,
             top,
             json,
-        } => cmd_history_show(db.as_deref(), project.as_deref(), &top, json),
+        } => cmd_history_show(db.as_deref(), project.as_deref(), top, json),
         HistoryCommands::Recall {
             about,
             since,
@@ -229,9 +219,8 @@ fn print_ingest_report(report: &IncrementalReport, db_path: &std::path::Path) {
     );
 }
 
-pub(crate) fn cmd_history_show(db: Option<&str>, project: Option<&str>, top_arg: &str, json: bool) {
+pub(crate) fn cmd_history_show(db: Option<&str>, project: Option<&str>, top: usize, json: bool) {
     let db_path = db.map(PathBuf::from).unwrap_or_else(default_history_path);
-    let top = parse_int_js(top_arg).unwrap_or(20).max(1) as usize;
 
     let body = || -> Result<(), String> {
         // Read-only: `show` must never create or migrate the store.

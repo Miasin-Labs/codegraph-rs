@@ -12,7 +12,7 @@ use crate::types::{Language, Node, NodeKind};
 /// net that still bounds worst-case work.
 const REEXPORT_MAX_DEPTH: u32 = 8;
 
-/// What [`find_exported_symbol`] is looking for (TS inline `want` object).
+/// What [`find_exported_symbol`] is looking for.
 pub(super) struct WantedSymbol {
     pub(super) is_default: bool,
     pub(super) is_namespace: bool,
@@ -67,8 +67,7 @@ pub(super) fn find_exported_symbol(
             return Some(direct.clone());
         }
     } else if want.is_namespace && want.member_name.as_deref().is_some_and(|m| !m.is_empty()) {
-        // (TS `want.memberName` truthiness — an empty string falls through
-        // to the exported-name branch below.)
+        // An empty member name falls through to the exported-name branch below.
         let member_name = want.member_name.as_deref().unwrap_or("");
         let direct = context
             .get_nodes_in_file_named(file_path, member_name)
@@ -86,8 +85,8 @@ pub(super) fn find_exported_symbol(
             return direct;
         }
         // Local export clause: `export { realImpl as alias }` (no `from`).
-        // `extractReExports` only models the `export ... from './other'` form,
-        // so the exported name matches no `isExported` declaration - the
+        // `extract_re_exports` only models the `export ... from './other'` form,
+        // so the exported name matches no `is_exported` declaration - the
         // extractor never flagged the bare declaration exported. Bind the
         // clause's exported name to its local declaration so an importer asking
         // for the renamed name gets the real symbol instead of falling through

@@ -1,8 +1,6 @@
 //! Graph Query Functions
 //!
 //! Higher-level query functions built on top of traversal algorithms.
-//!
-//! Ported from `src/graph/queries.ts`.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -15,8 +13,7 @@ use crate::error::{CodeGraphError, Result};
 use crate::graph::traversal::GraphTraverser;
 use crate::types::{Context, Edge, EdgeKind, Node, NodeKind, NodeRef, Subgraph};
 
-/// Complexity metrics for a node (mirrors the inline return type of
-/// `getNodeMetrics` in TS; camelCase serde keeps JSON wire parity).
+/// Complexity metrics for a node (camelCase keys on the JSON wire).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeMetrics {
@@ -47,8 +44,7 @@ impl GraphQueryManager {
     ///
     /// * `node_id` - ID of the focal node
     ///
-    /// Errors with `Node not found: <id>` when the node doesn't exist
-    /// (mirrors the TS `throw`).
+    /// Errors with `Node not found: <id>` when the node doesn't exist.
     pub fn get_context(&self, node_id: &str) -> Result<Context> {
         let focal = self
             .queries
@@ -141,7 +137,7 @@ impl GraphQueryManager {
             return Ok(Vec::new());
         };
 
-        // Insertion-ordered set (TS `Set` preserves insertion order).
+        // Insertion-ordered set.
         let mut dependencies: Vec<String> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
         let import_edges =
@@ -184,7 +180,7 @@ impl GraphQueryManager {
     ///
     /// * `pattern` - Pattern to match (supports `*` wildcard)
     pub fn find_by_qualified_name(&self, pattern: &str) -> Result<Vec<Node>> {
-        // Convert glob pattern to regex (same escape set as the TS implementation)
+        // Convert glob pattern to regex
         let mut regex_pattern = String::with_capacity(pattern.len() * 2);
         for ch in pattern.chars() {
             match ch {
@@ -228,15 +224,14 @@ impl GraphQueryManager {
 
     /// Get the module/package structure.
     ///
-    /// Returns a map of directory paths to contained files.
-    /// (TS returns an insertion-ordered `Map`; this `HashMap` is unordered —
-    /// the per-directory file lists keep their order.)
+    /// Returns a map of directory paths to contained files. The map is
+    /// unordered; each directory's file list keeps database order.
     pub fn get_module_structure(&self) -> Result<HashMap<String, Vec<String>>> {
         let files = self.queries.get_all_files()?;
         let mut structure: HashMap<String, Vec<String>> = HashMap::new();
 
         for file in files {
-            // TS: parts.slice(0, -1).join('/') || '.'
+            // Parent directory, or "." for top-level files.
             let dir = match file.path.rsplit_once('/') {
                 Some((dir, _)) if !dir.is_empty() => dir.to_string(),
                 _ => ".".to_string(),
@@ -272,7 +267,7 @@ impl GraphQueryManager {
         Ok(cycles)
     }
 
-    /// Recursive cycle-detection helper (the inline `dfs` closure in TS).
+    /// Recursive cycle-detection helper.
     fn dfs_cycles(
         &self,
         file_path: &str,
@@ -395,7 +390,6 @@ impl GraphQueryManager {
     ///
     /// * `filter` - Filter function to select nodes
     /// * `include_edges` - Whether to include edges between matching nodes
-    ///   (TS default: `true`)
     pub fn get_filtered_subgraph<F>(&self, filter: F, include_edges: bool) -> Result<Subgraph>
     where
         F: Fn(&Node) -> bool,

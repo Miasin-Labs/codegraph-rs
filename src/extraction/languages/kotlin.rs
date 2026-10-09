@@ -1,6 +1,4 @@
 //! Kotlin language extraction config.
-//!
-//! Ported from `src/extraction/languages/kotlin.ts`.
 
 use super::{find_named_child, named_children};
 use crate::extraction::tree_sitter_helpers::get_node_text;
@@ -89,10 +87,7 @@ impl LanguageExtractor for KotlinExtractor {
         &["type_alias"]
     }
     fn import_types(&self) -> &[&str] {
-        // TS (fwcd grammar): `import_header`. The native tree-sitter-kotlin-ng
-        // grammar names the node `import`; both are listed so the config stays
-        // a superset of the TS one.
-        &["import_header", "import"]
+        &["import"]
     }
     fn call_types(&self) -> &[&str] {
         &["call_expression"]
@@ -274,7 +269,7 @@ impl LanguageExtractor for KotlinExtractor {
     }
 
     fn resolve_body<'t>(&self, node: SyntaxNode<'t>, _body_field: &str) -> Option<SyntaxNode<'t>> {
-        // Kotlin's tree-sitter grammar doesn't use field names, so getChildByField fails.
+        // Kotlin's tree-sitter grammar doesn't use field names, so `get_child_by_field` fails.
         // Find body by type: function_body for functions/methods, class_body for classes,
         // enum_class_body for enums.
         //
@@ -309,9 +304,8 @@ impl LanguageExtractor for KotlinExtractor {
         //   interface Foo { }       → has 'interface' keyword child
         //   enum class Level { }    → has 'enum' keyword child
         //   class / data class / abstract class → default 'class'
-        // The native tree-sitter-kotlin-ng grammar nests the `enum` keyword
-        // inside `modifiers > class_modifier` (the fwcd grammar the TS code
-        // targeted made it a direct child), so modifiers are scanned too.
+        // tree-sitter-kotlin-ng nests the `enum` keyword inside
+        // `modifiers > class_modifier`, so modifiers are scanned too.
         for i in 0..node.child_count() as u32 {
             let Some(child) = node.child(i) else {
                 continue;
@@ -370,10 +364,9 @@ impl LanguageExtractor for KotlinExtractor {
     fn get_signature(&self, node: SyntaxNode<'_>, source: &str) -> Option<String> {
         // Kotlin function signature: fun name(params): ReturnType
         //
-        // tree-sitter-kotlin exposes no field names, so `getChildByField`
-        // always returns undefined here. Mirror `get_receiver_type` /
-        // `extractKotlinReturnType` and locate nodes positionally by their
-        // `kind`: the params are the `function_value_parameters` named child,
+        // tree-sitter-kotlin exposes no field names, so `get_child_by_field`
+        // always returns `None` here. Like `get_receiver_type`, locate nodes
+        // positionally by their `kind`: the params are the `function_value_parameters` named child,
         // and the declared return type is the first `user_type` / `nullable_type`
         // that FOLLOWS the params (an extension receiver's type sits before the
         // params, so it is never mistaken for the return). If the body or a
@@ -443,11 +436,10 @@ impl LanguageExtractor for KotlinExtractor {
 
     fn extract_import(&self, node: SyntaxNode<'_>, source: &str) -> ImportOutcome {
         let import_text = get_node_text(node, source).trim();
-        // tree-sitter-kotlin-ng wraps the dotted path in `qualified_identifier`
-        // (the fwcd grammar used a single dotted `identifier`); an aliased
-        // import's alias is a separate trailing `identifier`, so the qualified
-        // path is preferred. Produces the same module names the TS suite
-        // asserts (`java.io.IOException`, alias/wildcard stripped).
+        // tree-sitter-kotlin-ng wraps the dotted path in `qualified_identifier`;
+        // an aliased import's alias is a separate trailing `identifier`, so the
+        // qualified path is preferred (`java.io.IOException`, alias/wildcard
+        // stripped).
         if let Some(qualified) = find_named_child(node, "qualified_identifier") {
             return ImportOutcome::Info(ImportInfo::new(
                 get_node_text(qualified, source),

@@ -1,8 +1,7 @@
 //! CodeGraph Type Definitions
 //!
 //! Core types for the semantic knowledge graph system.
-//! Ported from `src/types.ts`. Serde renames keep JSON output camelCase
-//! so MCP/CLI JSON responses stay wire-compatible with the TS implementation.
+//! Serde renames keep MCP/CLI JSON output camelCase.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -56,7 +55,7 @@ pub enum NodeKind {
     Section,
 }
 
-/// Runtime-iterable list of all node kinds (mirrors `NODE_KINDS` in TS).
+/// Runtime-iterable list of all node kinds.
 pub const NODE_KINDS: [NodeKind; 27] = [
     NodeKind::File,
     NodeKind::Module,
@@ -295,7 +294,7 @@ pub enum Language {
     Unknown,
 }
 
-/// Runtime-iterable list of all languages (mirrors `LANGUAGES` in TS).
+/// Runtime-iterable list of all languages.
 pub const LANGUAGES: [Language; 57] = [
     Language::Typescript,
     Language::Javascript,

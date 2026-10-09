@@ -38,8 +38,6 @@
 //!   reachability (which is the bridge's main value) is already complete.
 //! - `View { ... }` blocks expose JSX prop bindings; that overlaps with
 //!   Fabric (Phase 6) and is left to that phase.
-//!
-//! Ported from `src/resolution/frameworks/expo-modules.ts`.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -166,7 +164,7 @@ fn extract_expo_methods(file_path: &str, source: &str, language: Language) -> Ve
     nodes
 }
 
-/// `expoModulesResolver` — unit struct implementing [`FrameworkResolver`].
+/// Expo Modules framework resolver.
 pub struct ExpoModulesResolver;
 
 const EXPO_LANGUAGES: [Language; 2] = [Language::Swift, Language::Kotlin];

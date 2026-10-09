@@ -513,18 +513,20 @@ fn returns_type_hierarchy_for_a_class() {
 }
 
 #[test]
-fn type_hierarchy_preserves_ts_quirk_descendants_not_traversed() {
+fn type_hierarchy_includes_descendants() {
     let fx = build_fixture();
     let traverser = fx.traverser();
 
-    // Faithful-port quirk: in the TS source, getTypeAncestors and
-    // getTypeDescendants share one `visited` set and ancestors runs first,
-    // marking the focal node visited — so the descendants walk returns
-    // immediately and incoming extends/implements edges are never followed.
-    // DerivedClass (which extends BaseClass) is therefore NOT included.
+    // DerivedClass extends BaseClass, so it is a descendant of BaseClass.
     let hierarchy = traverser.get_type_hierarchy(BASE_CLASS).unwrap();
     assert!(hierarchy.nodes.contains_key(BASE_CLASS));
-    assert!(!hierarchy.nodes.contains_key(DERIVED_CLASS));
+    assert!(hierarchy.nodes.contains_key(DERIVED_CLASS));
+    assert!(
+        hierarchy
+            .edges
+            .iter()
+            .any(|e| e.source == DERIVED_CLASS && e.target == BASE_CLASS)
+    );
 }
 
 #[test]

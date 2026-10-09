@@ -102,7 +102,7 @@ fn languages(conn: &Connection) -> rusqlite::Result<Vec<LanguageCount>> {
     rows.collect()
 }
 
-/// `MAX(files.indexed_at)`, lenient about REAL timestamps (TS-written DBs).
+/// `MAX(files.indexed_at)`; a REAL value is truncated to an integer.
 fn last_indexed(conn: &Connection) -> Option<i64> {
     conn.query_row("SELECT MAX(indexed_at) FROM files", [], |r| {
         use rusqlite::types::ValueRef;

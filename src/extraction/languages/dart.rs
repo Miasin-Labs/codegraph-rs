@@ -1,6 +1,4 @@
 //! Dart language extraction config.
-//!
-//! Ported from `src/extraction/languages/dart.ts`.
 
 use super::{find_named_child, named_children};
 use crate::extraction::tree_sitter_helpers::get_node_text;
@@ -21,10 +19,7 @@ impl LanguageExtractor for DartExtractor {
         &["function_signature"]
     }
     fn class_types(&self) -> &[&str] {
-        // TS (older wasm grammar): `class_definition`. The native
-        // tree-sitter-dart 0.2 grammar names the node `class_declaration`;
-        // both are listed so the config stays a superset of the TS one.
-        &["class_definition", "class_declaration"]
+        &["class_declaration"]
     }
     fn method_types(&self) -> &[&str] {
         &["method_signature"]
@@ -48,11 +43,6 @@ impl LanguageExtractor for DartExtractor {
         &["import_or_export"]
     }
     fn call_types(&self) -> &[&str] {
-        // TS (older wasm grammar): [] — calls were identifier+selector pairs,
-        // handled via extract_bare_call. The native tree-sitter-dart 0.2
-        // grammar emits real `call_expression` nodes, so they are claimed here
-        // to keep capturing Dart calls; the selector-based extract_bare_call
-        // logic is retained for grammar shapes that still use it.
         &["call_expression"]
     }
     fn variable_types(&self) -> &[&str] {
@@ -78,7 +68,6 @@ impl LanguageExtractor for DartExtractor {
         "name"
     }
     fn body_field(&self) -> &str {
-        // class_definition uses 'body' field
         "body"
     }
     fn params_field(&self) -> &str {
@@ -238,57 +227,6 @@ impl LanguageExtractor for DartExtractor {
     }
 
     fn extract_bare_call(&self, node: SyntaxNode<'_>, source: &str) -> Option<String> {
-        // Dart calls are: identifier + selector(argument_part), not a dedicated call node.
-        // Match on selector nodes that contain argument_part.
-        if node.kind() == "selector" {
-            let has_arg_part = named_children(node)
-                .into_iter()
-                .any(|c| c.kind() == "argument_part");
-            if !has_arg_part {
-                return None;
-            }
-
-            let prev = node.prev_named_sibling()?;
-
-            // Simple function/constructor call: prev is identifier (e.g., runApp(...), MyWidget(...))
-            if prev.kind() == "identifier" {
-                return Some(get_node_text(prev, source).to_string());
-            }
-
-            // Method call: prev is selector with accessor (e.g., obj.method(...), Navigator.push(...))
-            if prev.kind() == "selector" {
-                if let Some(accessor) = named_children(prev).into_iter().find(|c| {
-                    c.kind() == "unconditional_assignable_selector"
-                        || c.kind() == "conditional_assignable_selector"
-                }) {
-                    if let Some(method_id) = find_named_child(accessor, "identifier") {
-                        // Include receiver for first call in chain (receiver is a direct identifier)
-                        if let Some(accessor_prev) = prev.prev_named_sibling() {
-                            if accessor_prev.kind() == "identifier" {
-                                return Some(format!(
-                                    "{}.{}",
-                                    get_node_text(accessor_prev, source),
-                                    get_node_text(method_id, source)
-                                ));
-                            }
-                        }
-                        return Some(get_node_text(method_id, source).to_string());
-                    }
-                }
-            }
-
-            // super.method() / this.method(): prev is bare unconditional_assignable_selector
-            if prev.kind() == "unconditional_assignable_selector"
-                || prev.kind() == "conditional_assignable_selector"
-            {
-                if let Some(method_id) = find_named_child(prev, "identifier") {
-                    return Some(get_node_text(method_id, source).to_string());
-                }
-            }
-
-            return None;
-        }
-
         // new MyWidget() — explicit constructor call
         if node.kind() == "new_expression" {
             if let Some(type_id) = find_named_child(node, "type_identifier") {
@@ -353,7 +291,7 @@ mod tests {
         assert_eq!(notify.kind, NodeKind::Function);
         assert_eq!(notify.visibility, Some(Visibility::Public));
 
-        // call recorded through extract_bare_call (identifier + selector)
+        // `notify()` is a `call_expression`
         assert!(
             result
                 .unresolved_references

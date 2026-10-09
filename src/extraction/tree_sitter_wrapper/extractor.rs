@@ -2,21 +2,11 @@
 //!
 //! Handles parsing source code and extracting structural information.
 //!
-//! Ported from `src/extraction/tree-sitter.ts` (the `TreeSitterExtractor`
-//! class plus its private helpers). The bottom-of-file `extractFromSource`
-//! dispatcher is NOT here — it routes to the standalone extractors
-//! (svelte/vue/liquid/mybatis/dfm/ida) and framework resolvers owned by
-//! other modules; see `notes/extraction-core.md` for the wiring contract.
+//! The `extract_from_source` dispatcher that routes to the standalone
+//! extractors (svelte/vue/liquid/mybatis/dfm/ida) lives in the orchestrator.
 //!
-//! Native deviations from the TS original (web-tree-sitter):
-//! - No WASM memory management: the TS `tree.delete()` / "memory access out
-//!   of bounds" re-throw / `this.source = ''` GC-pressure dance disappears —
-//!   native trees free on drop.
-//! - Positions: tree-sitter rows are 0-based; stored `startLine` is 1-based
-//!   (the `+1` is preserved everywhere the TS applies it — including the one
-//!   place it deliberately does NOT, the anonymous-class `extends` ref).
-//! - Text indices are byte offsets into UTF-8 (TS used UTF-16 code-unit
-//!   indices); identical for ASCII sources.
+//! - Positions: tree-sitter rows are 0-based; stored `startLine` is 1-based.
+//! - Text indices are byte offsets into UTF-8.
 
 use std::collections::HashMap;
 
@@ -68,11 +58,10 @@ pub struct TreeSitterExtractor<'a> {
 
 impl<'a> TreeSitterExtractor<'a> {
     /// Create an extractor. `language: None` detects from the file path +
-    /// source (TS constructor's `language || detectLanguage(...)`).
+    /// source.
     ///
-    /// `extractor` is the per-language config — the TS constructor looked it
-    /// up in `EXTRACTORS[language]`; here the caller passes it in (typically
-    /// `languages::extractor_for(language)`), keeping this module a leaf.
+    /// `extractor` is the per-language config (typically
+    /// `languages::extractor_for(language)`).
     pub fn new(
         file_path: impl Into<String>,
         source: &'a str,

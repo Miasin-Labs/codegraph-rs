@@ -1,6 +1,4 @@
 //! Solidity language extraction config.
-//!
-//! Ported from `src/extraction/languages/solidity.ts`.
 
 use std::collections::VecDeque;
 

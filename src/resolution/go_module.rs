@@ -2,13 +2,12 @@
 //!
 //! A Go monorepo's cross-package calls (`pkga.FuncX(...)`) only resolve when
 //! the resolver knows the project's module path (the `module ...` directive
-//! in `go.mod`). Without it, `isExternalImport` treats every in-module import
+//! in `go.mod`). Without it, `is_external_import` treats every in-module import
 //! — `github.com/example/myproject/pkga` — as a third-party package, so
 //! resolution falls through to name-matching with path proximity and returns
 //! a tiny fraction of the real call sites. See issue #388.
 //!
-//! Ported from `src/resolution/go-module.ts`. The `GoModule` data type is
-//! defined in [`super::types`] (see `notes/resolution-types.md`); this file
+//! The `GoModule` data type is defined in [`super::types`]; this file
 //! re-exports it and implements only the loader.
 
 use std::path::Path;
@@ -157,14 +156,14 @@ fn path_depth(path: &str) -> usize {
         .count()
 }
 
-/// TS: `content.replace(/\/\/[^\n]*/g, '')`.
+/// Remove `//` line comments.
 fn strip_line_comments(content: &str) -> String {
     static LINE_COMMENT_RE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"//[^\n]*").expect("valid regex"));
     LINE_COMMENT_RE.replace_all(content, "").into_owned()
 }
 
-/// TS: `.replace(/^["']|["']$/g, '')` — removes at most one leading and one
+/// Removes at most one leading and one
 /// trailing quote character (either kind, independently).
 fn strip_outer_quotes(s: &str) -> &str {
     let s = s.strip_prefix(['"', '\'']).unwrap_or(s);

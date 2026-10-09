@@ -68,7 +68,7 @@ impl QueryBuilder {
             params.push(Value::Integer(offset as i64));
         }
 
-        // FTS query failed → return empty (TS try/catch parity)
+        // A query FTS5 rejects yields no matches rather than an error.
         let run = || -> Result<Vec<SearchResult>> {
             let mut stmt = self.db.conn().prepare(&sql)?;
             let rows = stmt.query_map(params_from_iter(params), |row| {

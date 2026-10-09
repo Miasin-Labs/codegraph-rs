@@ -1,4 +1,4 @@
-//! CodeGraph installer (port of `src/installer/`).
+//! CodeGraph installer.
 //!
 //! Multi-target: writes MCP server config + permissions for the agents
 //! the user picks.

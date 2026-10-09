@@ -1,7 +1,5 @@
 //! Play Framework (Scala/Java) resolver.
 //!
-//! Ported from `src/resolution/frameworks/play.ts`.
-//!
 //! Play declares HTTP routes in a dedicated `conf/routes` file (and included
 //! `conf/*.routes`), Rails-style:
 //!
@@ -47,7 +45,7 @@ static HANDLER_RE: LazyLock<Regex> =
 const METHOD_KINDS: &[NodeKind] = &[NodeKind::Method, NodeKind::Function];
 const CLASS_KINDS: &[NodeKind] = &[NodeKind::Class];
 
-/// Play framework resolver (TS `playResolver`).
+/// Play framework resolver.
 pub struct PlayResolver;
 
 impl FrameworkResolver for PlayResolver {

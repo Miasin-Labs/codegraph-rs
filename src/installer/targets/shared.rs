@@ -1,7 +1,7 @@
 //! Helpers shared across `AgentTarget` implementations.
 //!
-//! Lifted from the original `config-writer.ts` so each target can
-//! compose them without inheritance. Kept deliberately small — the
+//! Free functions so each target can compose them without
+//! inheritance. Kept deliberately small — the
 //! targets are different enough (JSON vs TOML vs Markdown, varying
 //! idempotency markers) that a base class would force the awkward
 //! shape onto everyone.
@@ -20,9 +20,9 @@ use crate::installer::instructions_template::{
     CODEGRAPH_SECTION_START,
 };
 
-/// Node `os.homedir()` parity: `$HOME` first on POSIX (`%USERPROFILE%`
-/// on Windows), falling back to the OS account database. The test
-/// suite redirects home via these env vars, same as the TS suite.
+/// `$HOME` first on POSIX (`%USERPROFILE%` on Windows), falling back to
+/// the OS account database. The test suite redirects home via these env
+/// vars.
 pub(crate) fn home_dir() -> PathBuf {
     #[cfg(windows)]
     {
@@ -43,7 +43,7 @@ pub(crate) fn home_dir() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Node `process.cwd()` parity.
+/// The current directory, or `.` when it cannot be read.
 pub(crate) fn cwd() -> PathBuf {
     env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
@@ -55,7 +55,8 @@ pub(crate) fn nonblank_env_path(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// JS truthiness for a JSON value (`!!config.mcpServers?.codegraph`).
+/// Whether a JSON value counts as set: anything but `null`, `false`, `0`
+/// and `""`.
 pub(crate) fn is_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -202,9 +203,8 @@ pub fn read_json_file(file_path: &Path) -> Map<String, Value> {
     };
     match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(map)) => map,
-        // Valid JSON that isn't an object — treat as empty config (the
-        // TS code would misbehave here too; nothing downstream supports
-        // a non-object root).
+        // Valid JSON that isn't an object — treat as empty config
+        // (nothing downstream supports a non-object root).
         Ok(_) => Map::new(),
         Err(err) => {
             warn_unparseable(file_path, &err.to_string());
@@ -248,7 +248,7 @@ pub fn atomic_write_file_sync(file_path: &Path, content: &str) -> std::io::Resul
 
 /// Atomic JSON write. Trailing newline matches the convention every
 /// existing target had — preserves diff-friendly file shape.
-/// 2-space indent — `JSON.stringify(data, null, 2)` parity.
+/// 2-space indent.
 pub fn write_json_file(file_path: &Path, data: &Map<String, Value>) {
     let body = serde_json::to_string_pretty(&Value::Object(data.clone()))
         .unwrap_or_else(|_| "{}".to_string());

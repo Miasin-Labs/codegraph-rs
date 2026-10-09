@@ -15,10 +15,6 @@
 //! an absolute-path hash under the OS temp dir. The pidfile always stays in
 //! the project (it doesn't have a length limit) — and acts as the
 //! authoritative pointer to the socket path the daemon chose.
-//!
-//! Cross-implementation parity: the sha256-based `project_hash` (first 16 hex
-//! chars of the resolved project root) is identical to the TS implementation
-//! so TS and Rust daemons rendezvous on the same socket/pipe paths.
 
 use std::path::{Path, PathBuf};
 
@@ -32,16 +28,13 @@ const POSIX_SOCKET_PATH_LIMIT: usize = 100;
 
 /// Env var carrying the *host* PID (the relauncher's own parent) across a
 /// re-exec, so the PPID watchdog can poll the real MCP host directly even when
-/// an intermediate process sits between them. Same name as the TS constant
-/// (`HOST_PPID_ENV` in `src/extraction/wasm-runtime-flags.ts`) — the wasm
-/// runtime relaunch itself is Node-only and was dropped in the Rust port, but
-/// the env var contract lives on here (#277).
+/// an intermediate process sits between them (#277).
 pub const HOST_PPID_ENV: &str = "CODEGRAPH_HOST_PPID";
 
 /// Short stable identifier for a project root — used in tmpdir/pipe names.
 ///
-/// Mirrors TS: `sha256(path.resolve(projectRoot)).slice(0, 16)`. The resolve
-/// is lexical (no symlink resolution), exactly like Node's `path.resolve`.
+/// First 16 hex chars of the sha256 of the resolved project root. The resolve
+/// is lexical (no symlink resolution).
 fn project_hash(project_root: &Path) -> String {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
     let resolved = lexical_resolve(&cwd, &project_root.to_string_lossy());
@@ -76,8 +69,7 @@ pub fn get_daemon_pid_path(project_root: &Path) -> PathBuf {
 
 /// Structured contents of the pid lockfile.
 ///
-/// Serialized as camelCase JSON — byte-shape-identical to the TS pidfile so
-/// TS and Rust daemons can arbitrate against each other's lockfiles.
+/// Serialized as camelCase JSON.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonLockInfo {
@@ -89,8 +81,7 @@ pub struct DaemonLockInfo {
 
 /// Serialize a [`DaemonLockInfo`] for writing to the pidfile. JSON for human
 /// readability — operators occasionally `cat` this when debugging.
-///
-/// Matches TS `JSON.stringify(info, null, 2) + '\n'` byte for byte.
+/// Pretty-printed with two-space indent and a trailing newline.
 pub fn encode_lock_info(info: &DaemonLockInfo) -> String {
     let mut body = serde_json::to_string_pretty(info).unwrap_or_else(|_| "{}".to_string());
     body.push('\n');
@@ -112,55 +103,24 @@ fn pid_in_valid_range(pid: f64) -> bool {
     pid.is_finite() && pid.fract() == 0.0 && pid > 1.0 && pid <= MAX_DAEMON_PID
 }
 
-/// Parse a pidfile body. Tolerant of old-format pidfiles (plain pid that fails
-/// JSON parsing, e.g. a leading-zero decimal) so a 0.10.x daemon doesn't trip
-/// over a 0.9.x lockfile if that ever happens — we treat such a lockfile as
-/// "process is unknown version, refuse to share."
-///
-/// Faithful-port note: like the TS original, the legacy plain-pid branch is
-/// reached only when JSON parsing *fails*. A bare decimal such as `12345` IS
-/// valid JSON (a number), so it takes the JSON branch, fails the field checks,
-/// and decodes to `None` — same as TS.
+/// Parse a pidfile body: a JSON object with numeric `pid`/`startedAt` and
+/// string `version`/`socketPath`. Anything else decodes to `None`.
 pub fn decode_lock_info(raw: &str) -> Option<DaemonLockInfo> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    let parsed = serde_json::from_str::<serde_json::Value>(raw.trim()).ok()?;
+    let pid = parsed.get("pid")?.as_f64()?;
+    let version = parsed.get("version")?.as_str()?;
+    let socket_path = parsed.get("socketPath")?.as_str()?;
+    let started_at = parsed.get("startedAt")?.as_f64()?;
+    // Reject pids that cannot be signalled safely on this platform.
+    if !pid_in_valid_range(pid) {
         return None;
     }
-    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
-        // Mirror the TS runtime type checks exactly: pid + startedAt must be
-        // JSON numbers, version + socketPath must be strings.
-        let pid = parsed.get("pid").and_then(|v| v.as_f64());
-        let version = parsed.get("version").and_then(|v| v.as_str());
-        let socket_path = parsed.get("socketPath").and_then(|v| v.as_str());
-        let started_at = parsed.get("startedAt").and_then(|v| v.as_f64());
-        if let (Some(pid), Some(version), Some(socket_path), Some(started_at)) =
-            (pid, version, socket_path, started_at)
-        {
-            // Reject pids that cannot be signalled safely on this platform.
-            if !pid_in_valid_range(pid) {
-                return None;
-            }
-            return Some(DaemonLockInfo {
-                pid: pid as i64,
-                version: version.to_string(),
-                socket_path: socket_path.to_string(),
-                started_at: started_at as i64,
-            });
-        }
-        return None;
-    }
-    // Fall through to legacy plain-pid handling (TS: `Number(trimmed)`).
-    if let Ok(pid) = trimmed.parse::<f64>() {
-        if pid_in_valid_range(pid) {
-            return Some(DaemonLockInfo {
-                pid: pid as i64,
-                version: "unknown".to_string(),
-                socket_path: String::new(),
-                started_at: 0,
-            });
-        }
-    }
-    None
+    Some(DaemonLockInfo {
+        pid: pid as i64,
+        version: version.to_string(),
+        socket_path: socket_path.to_string(),
+        started_at: started_at as i64,
+    })
 }
 
 #[cfg(test)]
@@ -257,21 +217,11 @@ mod tests {
             decode_lock_info(&json("4294967295")).map(|i| i.pid),
             Some(u32::MAX as i64)
         );
-        // Legacy plain-pid branch gets the same range guard.
-        assert_eq!(decode_lock_info("-00123"), None);
-        assert_eq!(decode_lock_info("04294967296"), None);
     }
 
     #[test]
-    fn decode_matches_ts_legacy_semantics() {
-        // Bare decimal is valid JSON → JSON branch → field checks fail → None
-        // (same as TS — the legacy branch only fires when JSON.parse throws).
+    fn decode_rejects_a_plain_pid_body() {
         assert_eq!(decode_lock_info("12345"), None);
-        // Leading zero is NOT valid JSON → legacy Number() branch.
-        let legacy = decode_lock_info("00123").expect("legacy pid decodes");
-        assert_eq!(legacy.pid, 123);
-        assert_eq!(legacy.version, "unknown");
-        assert_eq!(legacy.socket_path, "");
-        assert_eq!(legacy.started_at, 0);
+        assert_eq!(decode_lock_info("00123"), None);
     }
 }

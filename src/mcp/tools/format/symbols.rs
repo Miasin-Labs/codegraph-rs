@@ -56,8 +56,7 @@ pub(in crate::mcp::tools) fn number_source_lines(slice: &str, first_line_number:
         .join("\n")
 }
 
-/// `Number.prototype.toLocaleString()` parity for non-negative integers
-/// (en-US grouping: `12345` → `"12,345"`).
+/// en-US thousands grouping for non-negative integers: `12345` → `"12,345"`.
 pub(in crate::mcp::tools) fn to_locale_string(n: u64) -> String {
     let s = n.to_string();
     let bytes = s.as_bytes();
@@ -97,7 +96,7 @@ pub(in crate::mcp::tools) fn truthy_meta_string(v: Option<&Value>) -> Option<Str
 }
 
 /// Symbol-ish tokens extracted from an explore query (shared by the flow
-/// builder and named-symbol seeding — identical pipeline in TS).
+/// builder and named-symbol seeding).
 pub(in crate::mcp::tools) fn extract_symbol_tokens(query: &str) -> Vec<String> {
     let mut seen: HashSet<String> = HashSet::new();
     let mut out: Vec<String> = Vec::new();
@@ -124,20 +123,20 @@ pub(in crate::mcp::tools) fn is_low_value(p: &str) -> bool {
     LOW_VALUE_RES.iter().any(|re| re.is_match(&lp))
 }
 
-/// `path.resolve(p)` parity for project-root comparisons.
+/// Lexically resolve `p` against the cwd for project-root comparisons.
 pub(in crate::mcp::tools) fn resolve_path(p: &Path) -> PathBuf {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
     lexical_resolve(&cwd, &p.to_string_lossy())
 }
 
-/// `localeCompare` approximation: case-insensitive primary, byte-order tiebreak.
+/// Case-insensitive primary order, byte-order tiebreak.
 pub(in crate::mcp::tools) fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     a.to_lowercase()
         .cmp(&b.to_lowercase())
         .then_with(|| a.cmp(b))
 }
 
-/// TS `fileLines.slice(start - 1, end).join('\n')` with clamped bounds.
+/// Join the 1-based inclusive line range `start..=end`, clamped to `lines`.
 pub(in crate::mcp::tools) fn slice_lines(
     lines: &[&str],
     start_1based: i64,
@@ -152,20 +151,15 @@ pub(in crate::mcp::tools) fn slice_lines(
     }
 }
 
-/// JS `Number(x) || default` (also used where TS does `(x as number) || d`).
+/// Numeric argument `key` (a JSON number or a numeric string), or `default`
+/// when it is absent or not a finite number. Callers clamp the result.
 pub(in crate::mcp::tools) fn num_or(args: &Map<String, Value>, key: &str, default: f64) -> f64 {
-    match args.get(key) {
-        Some(Value::Number(n)) => {
-            let v = n.as_f64().unwrap_or(f64::NAN);
-            if v != 0.0 && !v.is_nan() { v } else { default }
-        }
-        Some(Value::String(s)) => match s.trim().parse::<f64>() {
-            Ok(v) if v != 0.0 => v,
-            _ => default,
-        },
-        Some(Value::Bool(true)) => 1.0,
-        _ => default,
-    }
+    let v = match args.get(key) {
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(Value::String(s)) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    };
+    v.filter(|v| v.is_finite()).unwrap_or(default)
 }
 
 // =============================================================================

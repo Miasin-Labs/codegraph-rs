@@ -23,13 +23,11 @@
 //! dispatch that has no statically-resolvable name; a Tauri command/event name
 //! IS statically joinable, so it belongs on the resolver path.)
 //!
-//! Ported from `src/resolution/frameworks/tauri.ts` (upstream #878, issue #1543).
+//! Upstream #878, issue #1543.
 //!
-//! Rust-port deviation: the TS file cached the built index in a per-context
-//! `WeakMap`; here the cache lives on the resolver instance
-//! (`Mutex<Option<TauriIndex>>`). Construct a fresh [`TauriBridgeResolver`] per
-//! resolution run/context (the TS registry effectively did the same -- one
-//! context per resolver lifetime).
+//! The built index is cached on the resolver instance
+//! (`Mutex<Option<TauriIndex>>`), so construct a fresh [`TauriBridgeResolver`]
+//! per resolution run/context.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -287,8 +285,7 @@ const TS_LANGUAGES: [Language; 5] = [
     Language::Svelte,
 ];
 
-/// `tauriBridgeResolver` -- struct implementing [`FrameworkResolver`] with a
-/// per-instance lazy index cache (the TS per-context `WeakMap`).
+/// Tauri IPC bridge resolver with a per-instance lazy index cache.
 #[derive(Default)]
 pub struct TauriBridgeResolver {
     cache: Mutex<Option<TauriIndex>>,

@@ -1,10 +1,7 @@
 //! Search module — field-qualified FTS query parsing plus shared term
 //! extraction / scoring helpers.
 //!
-//! Mirrors `src/search/` in the TS source (`query-parser.ts`,
-//! `query-utils.ts`). There is no `index.ts` in the TS module; consumers
-//! (db queries, context builder, MCP tools) import the files directly, so
-//! everything public is re-exported here for convenience.
+//! Everything public is re-exported here for convenience.
 
 pub mod identifier_segments;
 pub mod query_parser;

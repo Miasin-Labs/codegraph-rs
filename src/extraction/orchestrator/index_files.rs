@@ -17,7 +17,6 @@ use super::progress::{FileStats, IndexResult};
 use crate::error::{CodeGraphError, Result, log_warn};
 use crate::extraction::grammars::{
     detect_language_with_overrides,
-    init_grammars,
     is_file_level_only_language,
     is_language_supported,
 };
@@ -42,7 +41,6 @@ impl<'a> ExtractionOrchestrator<'a> {
         file_paths: &[String],
         signal: Option<&AtomicBool>,
     ) -> Result<IndexResult> {
-        init_grammars();
         self.reset_detected_frameworks();
         let framework_names = self.ensure_detected_frameworks(Some(file_paths));
         let mut result = self
@@ -154,7 +152,7 @@ impl<'a> ExtractionOrchestrator<'a> {
             ));
         }
 
-        // Honour MAX_FILE_SIZE (TS parity) — skip oversized inputs with a
+        // Honour MAX_FILE_SIZE — skip oversized inputs with a
         // `size_exceeded` warning. `content` is already in memory here, so the
         // guard bounds only extraction work, not I/O.
         let size_cap = max_file_size();

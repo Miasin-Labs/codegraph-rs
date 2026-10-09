@@ -5,10 +5,8 @@
 //! resolver to resolve `use crate_name::...` references that point
 //! into workspace member crates.
 //!
-//! Ported from `src/resolution/frameworks/cargo-workspace.ts`. The TS
-//! glob matching used `picomatch`; here it is `globset` with
-//! `literal_separator(true)` so `*` does not cross `/` (picomatch's
-//! default). See `notes/frameworks-systems.md` for the deviation notes.
+//! Member globs are matched with `globset` and `literal_separator(true)`, so
+//! `*` does not cross `/`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -37,7 +35,6 @@ fn get_section(content: &str, section_name: &str) -> Option<String> {
             continue;
         }
 
-        // TS: /^\[[^\]]+\]$/
         if is_table_header(trimmed) {
             break;
         }
@@ -51,7 +48,7 @@ fn get_section(content: &str, section_name: &str) -> Option<String> {
     Some(section_lines.join("\n"))
 }
 
-/// TS `/^\[[^\]]+\]$/` — a whole-line `[...]` header with a non-empty,
+/// A whole-line `[...]` header with a non-empty,
 /// `]`-free body.
 fn is_table_header(trimmed: &str) -> bool {
     trimmed.len() > 2
@@ -214,7 +211,7 @@ fn add_crate_alias(map: &mut HashMap<String, String>, crate_name: &str, member_p
 
 fn clean_path(member_path: &str) -> String {
     let replaced = member_path.replace('\\', "/");
-    // TS replace(/\/$/, '') — strips ONE trailing slash.
+    // Strips ONE trailing slash.
     replaced
         .strip_suffix('/')
         .map(|s| s.to_string())
@@ -222,12 +219,8 @@ fn clean_path(member_path: &str) -> String {
 }
 
 fn expand_glob_member(member: &str, context: &dyn ResolutionContext) -> Vec<String> {
-    // TS guarded on `context.listDirectories` being present; in Rust the
-    // trait method always exists (default returns an empty Vec), which
-    // yields the same observable no-matches result.
-
     let first_glob_idx = member.find(GLOB_CHARS).unwrap_or(member.len());
-    // TS: member.slice(0, idx).replace(/[^/]*$/, '').replace(/\/$/, '')
+    // The directory part of the text before the first glob char.
     let prefix = &member[..first_glob_idx];
     let static_prefix = match prefix.rfind('/') {
         Some(i) => &prefix[..i],
@@ -308,7 +301,6 @@ fn expand_members(members: &[String], context: &dyn ResolutionContext) -> Vec<St
 pub fn get_cargo_workspace_crate_map(context: &dyn ResolutionContext) -> HashMap<String, String> {
     let mut result: HashMap<String, String> = HashMap::new();
     let root_cargo_toml = match context.read_file("Cargo.toml") {
-        // TS truthiness: empty string is falsy.
         Some(s) if !s.is_empty() => s,
         _ => return result,
     };

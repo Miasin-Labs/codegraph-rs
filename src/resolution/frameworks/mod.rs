@@ -1,19 +1,13 @@
 //! Framework Resolver Registry
 //!
 //! Manages framework-specific resolvers.
-//! Ported from `src/resolution/frameworks/index.ts`.
 //!
-//! Deviation from TS (documented in `notes/resolution-stitch.md`): the TS
-//! module held a single mutable module-level `FRAMEWORK_RESOLVERS` array of
-//! shared singletons. Several Rust resolvers carry interior-mutability
-//! caches (`RefCell`/`Mutex`) keyed by project root, and the framework port
-//! notes require a FRESH instance per resolver lifetime — so the registry
-//! here is a constructor function: every call to
+//! Several resolvers carry interior-mutability caches (`RefCell`/`Mutex`)
+//! keyed by project root and need a FRESH instance per resolver lifetime, so
+//! the registry is a constructor function: every call to
 //! [`get_all_framework_resolvers`] / [`detect_frameworks`] builds new
-//! instances in the exact TS registration order. `registerFrameworkResolver`
-//! (global mutation, unused anywhere in the TS codebase or tests) has no
-//! Rust equivalent; custom resolvers can be appended to the `Vec` a caller
-//! owns.
+//! instances in registration order. Custom resolvers can be appended to the
+//! `Vec` a caller owns.
 
 use crate::resolution::types::{FrameworkResolver, ResolutionContext};
 use crate::types::Language;
@@ -45,8 +39,7 @@ pub mod tauri;
 pub mod terraform;
 pub mod vue;
 
-// Re-export framework resolvers (mirrors the TS `export { fooResolver }`
-// re-exports at the bottom of frameworks/index.ts).
+// Re-export framework resolvers.
 pub use astro::AstroResolver;
 pub use cics::CicsResolver;
 pub use csharp::AspnetResolver;
@@ -73,9 +66,8 @@ pub use tauri::TauriBridgeResolver;
 pub use terraform::TerraformResolver;
 pub use vue::VueResolver;
 
-/// All registered framework resolvers, in the exact TS
-/// `FRAMEWORK_RESOLVERS` registration order. Fresh instances per call —
-/// see module docs.
+/// All registered framework resolvers, in registration order. Fresh
+/// instances per call — see module docs.
 fn build_framework_resolvers() -> Vec<Box<dyn FrameworkResolver>> {
     vec![
         // PHP
@@ -140,8 +132,7 @@ pub fn get_framework_resolver(name: &str) -> Option<Box<dyn FrameworkResolver>> 
 
 /// Detect which frameworks are used in a project.
 ///
-/// TS wrapped each `detect()` in try/catch → false; Rust resolvers signal
-/// failure by returning `false` rather than throwing, so the call is direct.
+/// Resolvers signal detection failure by returning `false`.
 pub fn detect_frameworks(context: &dyn ResolutionContext) -> Vec<Box<dyn FrameworkResolver>> {
     build_framework_resolvers()
         .into_iter()

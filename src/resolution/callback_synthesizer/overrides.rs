@@ -45,7 +45,7 @@ pub(super) fn cpp_override_edges(queries: &QueryBuilder) -> Result<Vec<Edge>> {
             if base.language != Language::Cpp || base.id == cls.id {
                 continue;
             }
-            // JS `new Map(...)` semantics: a later same-name method overwrites.
+            // A later same-name (overloaded) method overwrites an earlier one.
             let mut base_methods: HashMap<String, Node> = HashMap::new();
             for bm in methods_of(queries, &base.id)? {
                 base_methods.insert(bm.name.clone(), bm);
@@ -93,7 +93,7 @@ pub(super) fn cpp_override_edges(queries: &QueryBuilder) -> Result<Vec<Edge>> {
 /// and are included; their concrete-side nodes can be a `struct` (Swift)
 /// or an `object` (Scala) so the loop also iterates those kinds.
 fn is_iface_override_lang(lang: Language) -> bool {
-    // Mirrors TS `IFACE_OVERRIDE_LANGS`. Go is included so an interface-method
+    // Go is included so an interface-method
     // call bridges to the concrete struct's override (paired with the
     // `go-implements` method-set pass), closing caller -> interface -> impl for
     // the package-accessor chain (#1640).
@@ -125,7 +125,7 @@ pub(super) fn interface_override_edges(queries: &QueryBuilder) -> Result<Vec<Edg
     let mut edges: Vec<Edge> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     // Concrete-side kinds vary by language: `class` covers Java / Kotlin /
-    // C# / TS / Swift-classes / Scala-classes; `struct` covers Swift value
+    // C# / TypeScript / Swift-classes / Scala-classes; `struct` covers Swift value
     // types that conform to protocols; a Rust `enum` implements traits like
     // a struct does.
     let concrete_kinds = [

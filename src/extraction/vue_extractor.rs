@@ -1,4 +1,4 @@
-//! VueExtractor — port of `src/extraction/vue-extractor.ts`.
+//! VueExtractor — extracts Vue component files.
 
 use std::sync::LazyLock;
 
@@ -51,25 +51,18 @@ fn count_newlines(s: &str) -> usize {
     s.bytes().filter(|&b| b == b'\n').count()
 }
 
-/// TS: `/<script(\s[^>]*)?>(?<content>[\s\S]*?)<\/script>/g`
 static SCRIPT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)<script(\s[^>]*)?>(?P<content>.*?)</script>").unwrap());
 
-/// TS: `/lang\s*=\s*["'](ts|typescript)["']/`
 static LANG_TS_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"lang\s*=\s*["'](ts|typescript)["']"#).unwrap());
 
-/// TS: `/\bsetup\b/`
-static SETUP_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?-u:\b)setup(?-u:\b)").unwrap());
-
-/// TS: `/<(script|style)(\s[^>]*)?>[\s\S]*?<\/\1>/g` — the backreference is
-/// expanded into an equivalent two-branch alternation (the `regex` crate has
-/// no backreferences; with only two alternatives this is exactly equivalent).
+/// A whole `<script>` or `<style>` block. The `regex` crate has no
+/// backreferences, so the closing tag is matched by a two-branch alternation.
 static SCRIPT_STYLE_BLOCK_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?s)<script(\s[^>]*)?>.*?</script>|<style(\s[^>]*)?>.*?</style>").unwrap()
 });
 
-/// TS: `/<([A-Za-z][A-Za-z0-9_-]*)\b/g`
 static TAG_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<([A-Za-z][A-Za-z0-9_-]*)(?-u:\b)").unwrap());
 
@@ -81,9 +74,6 @@ struct ScriptBlock<'a> {
     /// Byte offset of `content` within the full `.vue` source. Used to
     /// remap the inner extraction's byte ranges back to whole-file offsets.
     start_byte: u32,
-    /// Computed for parity with TS, which stores but never reads it.
-    #[allow(dead_code)]
-    is_setup: bool,
     is_typescript: bool,
 }
 
@@ -158,7 +148,7 @@ impl<'a> VueExtractor<'a> {
             .rsplit(['/', '\\'])
             .next()
             .unwrap_or_default();
-        // TS: `split(/[/\\]/).pop() || this.filePath` — "" is falsy.
+        // A path ending in a separator has no last segment: use the whole path.
         let file_name = if last_segment.is_empty() {
             self.file_path.as_str()
         } else {
@@ -211,9 +201,6 @@ impl<'a> VueExtractor<'a> {
             // Detect TypeScript from lang attribute
             let is_typescript = LANG_TS_RE.is_match(attrs);
 
-            // Detect <script setup>
-            let is_setup = SETUP_RE.is_match(attrs);
-
             // Calculate start line of the script content (line after <script>)
             let full = caps.get(0).unwrap();
             let before_script = &self.source[..full.start()];
@@ -228,7 +215,6 @@ impl<'a> VueExtractor<'a> {
                 content,
                 start_line: content_start_line as u32,
                 start_byte: caps.name("content").map(|m| m.start() as u32).unwrap_or(0),
-                is_setup,
                 is_typescript,
             });
         }
@@ -291,7 +277,7 @@ impl<'a> VueExtractor<'a> {
 
         // Offset edges (they reference line numbers)
         for mut edge in result.edges {
-            // TS: `if (edge.line)` — 0 is falsy and stays untouched.
+            // Line 0 means "unknown" and is not offset.
             if let Some(line) = edge.line {
                 if line != 0 {
                     edge.line = Some(line + block.start_line);
@@ -310,7 +296,7 @@ impl<'a> VueExtractor<'a> {
 
         // Carry over errors
         for mut error in result.errors {
-            // TS: `if (error.line)` — 0 is falsy and stays untouched.
+            // Line 0 means "unknown" and is not offset.
             if let Some(line) = error.line {
                 if line != 0 {
                     error.line = Some(line + block.start_line);
@@ -387,13 +373,13 @@ impl<'a> VueExtractor<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extraction::svelte_extractor::test_support::test_lookup;
+    use crate::extraction::languages::extractor_for;
 
     fn extract(file_path: &str, source: &str) -> ExtractionResult {
-        VueExtractor::new(file_path, source, test_lookup).extract()
+        VueExtractor::new(file_path, source, extractor_for).extract()
     }
 
-    /// Mirrors extraction.test.ts "should extract component node from a Vue SFC".
+    /// Should extract component node from a Vue SFC.
     #[test]
     fn extracts_component_node_from_vue_sfc() {
         let source = "<template>\n  <div>{{ message }}</div>\n</template>\n\n<script>\nexport default {\n  data() {\n    return { message: 'Hello' };\n  }\n}\n</script>\n";
@@ -410,7 +396,7 @@ mod tests {
         assert_eq!(component.qualified_name, "HelloWorld.vue::HelloWorld");
     }
 
-    /// Mirrors "should extract functions from <script> block" (plain JS).
+    /// Extracts functions from a plain-JS <script> block.
     #[test]
     fn extracts_functions_from_script_block() {
         let source = "<template>\n  <button @click=\"handleClick\">Click</button>\n</template>\n\n<script>\nfunction handleClick() {\n  console.log('clicked');\n}\n\nconst count = 0;\n</script>\n";
@@ -431,8 +417,8 @@ mod tests {
         assert_eq!(func.language, Language::Vue);
     }
 
-    /// Mirrors "should extract from <script setup lang=\"ts\"> block":
-    /// all nodes are marked as vue language.
+    /// Extracts from a <script setup lang="ts"> block; all nodes are marked
+    /// as vue language.
     #[test]
     fn extracts_from_script_setup_ts_block() {
         let source = "<template>\n  <div>{{ count }}</div>\n</template>\n\n<script setup lang=\"ts\">\nimport { ref } from 'vue';\n\nconst count = ref(0);\n\nfunction increment(): void {\n  count.value++;\n}\n</script>\n";
@@ -457,9 +443,8 @@ mod tests {
         }
     }
 
-    /// Mirrors "should extract component usages from the Vue template
-    /// (PascalCase + kebab, skipping built-ins) (#629)". Line/column and node
-    /// offsets are parity vectors probed from the TS implementation.
+    /// Extracts component usages from the Vue template (PascalCase + kebab,
+    /// skipping built-ins) (#629), with line/column and node offsets.
     #[test]
     fn extracts_template_component_usages_629() {
         let source = "<template>\n  <div class=\"wrap\">\n    <UserCard :user=\"u\" />\n    <my-button>Click</my-button>\n    <Transition><span>x</span></Transition>\n  </div>\n</template>\n\n<script setup lang=\"ts\">\nimport UserCard from './UserCard.vue';\nfunction increment(): void {\n  count.value++;\n}\n</script>\n";
@@ -484,7 +469,7 @@ mod tests {
         assert!(!names.contains(&"Span"));
         assert!(!names.contains(&"Template"));
 
-        // Script-block node offsets back to .vue positions (TS parity).
+        // Script-block node offsets back to .vue positions.
         let summary: Vec<String> = result
             .nodes
             .iter()
@@ -535,7 +520,7 @@ mod tests {
         assert!(names.contains(&"UserCard"));
     }
 
-    /// Mirrors "should extract from both <script> and <script setup> blocks".
+    /// Extracts from both <script> and <script setup> blocks.
     #[test]
     fn extracts_from_both_script_and_script_setup_blocks() {
         let source = "<template>\n  <div>{{ msg }}</div>\n</template>\n\n<script>\nexport default {\n  name: 'DualScript'\n}\n</script>\n\n<script setup>\nconst msg = 'hello';\n\nfunction greet() {\n  return msg;\n}\n</script>\n";
@@ -543,7 +528,7 @@ mod tests {
 
         assert!(result.nodes.iter().any(|n| n.kind == NodeKind::Component));
 
-        // TS-parity node summary, incl. one file node per script block.
+        // Node summary, incl. one file node per script block.
         let summary: Vec<String> = result
             .nodes
             .iter()
@@ -569,7 +554,7 @@ mod tests {
         );
     }
 
-    /// Mirrors "should create component node for template-only Vue file".
+    /// Creates a component node for a template-only Vue file.
     #[test]
     fn creates_component_node_for_template_only_file() {
         let source = "<template>\n  <div>Static content</div>\n</template>\n";
@@ -588,7 +573,7 @@ mod tests {
         assert!(result.unresolved_references.is_empty());
     }
 
-    /// Mirrors "should create containment edges from component to script nodes".
+    /// Creates containment edges from the component to script nodes.
     #[test]
     fn creates_containment_edges_from_component_to_script_nodes() {
         let source = "<template>\n  <div>{{ value }}</div>\n</template>\n\n<script setup lang=\"ts\">\nconst value = 42;\n</script>\n";

@@ -1,9 +1,4 @@
 //! CodeGraph Utilities
-//!
-//! Ported from `src/utils.ts`. Concurrency helpers that exist only to paper
-//! over Node's single-threaded event loop (Mutex-as-class, processInBatches,
-//! debounce/throttle, MemoryMonitor) are intentionally NOT ported — Rust code
-//! uses `std::sync` primitives, work-stealing, and the watcher's own debounce instead.
 
 use std::collections::HashMap;
 use std::fs;
@@ -18,7 +13,7 @@ pub fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// Check whether a process is alive (mirrors `isProcessAlive`).
+/// Check whether a process is alive.
 ///
 /// On Linux additionally treats zombie processes as dead, since `kill(pid, 0)`
 /// succeeds for zombies (matters for daemon liveness checks in containers).
@@ -91,7 +86,7 @@ pub const SENSITIVE_PATHS: [&str; 18] = [
     "c:\\windows\\system32",
 ];
 
-/// Resolve a path like Node's `path.resolve` — join onto base and normalize
+/// Join `rel` onto `base` (an absolute `rel` replaces it) and normalize
 /// `.`/`..` components lexically (without hitting the filesystem).
 pub fn lexical_resolve(base: &Path, rel: &str) -> PathBuf {
     let joined = if Path::new(rel).is_absolute() {

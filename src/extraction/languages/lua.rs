@@ -1,10 +1,7 @@
 //! Lua language extraction config.
 //!
-//! Ported from `src/extraction/languages/lua.ts`.
-//!
 //! Node names follow the ABI-15 grammar (`tree-sitter-lua` 0.5 /
-//! @tree-sitter-grammars/tree-sitter-lua), NOT the older tree-sitter-wasms
-//! build — see grammars.rs.
+//! @tree-sitter-grammars/tree-sitter-lua).
 
 use super::named_children;
 use crate::extraction::tree_sitter_helpers::{get_child_by_field, get_node_text};
@@ -60,7 +57,7 @@ pub(super) fn require_module(call_node: SyntaxNode<'_>, source: &str) -> Option<
         };
     }
     if let Some(str_node) = find_descendant(args, "string") {
-        // TS: trim, strip leading `[[`, trailing `]]`, leading quote, trailing quote
+        // trim, strip leading `[[`, trailing `]]`, leading quote, trailing quote
         let module = get_node_text(str_node, source).trim();
         let module = module.strip_prefix("[[").unwrap_or(module);
         let module = module.strip_suffix("]]").unwrap_or(module);
@@ -169,7 +166,7 @@ impl LanguageExtractor for LuaExtractor {
         &["function_call"]
     }
     fn variable_types(&self) -> &[&str] {
-        // see the `lua` branch in extractVariable
+        // see the `lua` branch in the core variable extraction
         &["variable_declaration"]
     }
     fn name_field(&self) -> &str {
@@ -293,7 +290,7 @@ fn target_name_and_receiver(target: SyntaxNode<'_>, source: &str) -> (String, Op
 /// Emit a function/method node for a `function_definition` bound to `name`, then
 /// walk its body so its calls/instantiations attribute to the new node instead of
 /// the enclosing file. A receiver makes it a method with a `receiver::name`
-/// qualified name (parity with `function t.f()`).
+/// qualified name (the same shape `function t.f()` produces).
 fn emit_function_binding(
     func_def: SyntaxNode<'_>,
     name: &str,

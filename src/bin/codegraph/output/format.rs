@@ -10,13 +10,6 @@ pub(crate) fn format_number(n: u64) -> String {
     out
 }
 
-/// JS `Number.prototype.toFixed` approximation (round half away from zero).
-pub(crate) fn js_to_fixed(value: f64, digits: u32) -> String {
-    let factor = 10f64.powi(digits as i32);
-    let rounded = (value * factor).round() / factor;
-    format!("{:.*}", digits as usize, rounded)
-}
-
 /// Format duration in milliseconds to human readable.
 pub(crate) fn format_duration(ms: i64) -> String {
     if ms < 1000 {
@@ -24,29 +17,11 @@ pub(crate) fn format_duration(ms: i64) -> String {
     }
     let seconds = ms as f64 / 1000.0;
     if seconds < 60.0 {
-        return format!("{}s", js_to_fixed(seconds, 1));
+        return format!("{seconds:.1}s");
     }
     let minutes = (seconds / 60.0).floor() as i64;
     let remaining_seconds = seconds % 60.0;
-    format!("{minutes}m {}s", js_to_fixed(remaining_seconds, 0))
-}
-
-/// `parseInt(s, 10)` parity: optional sign + leading digit run; None == NaN.
-pub(crate) fn parse_int_js(s: &str) -> Option<i64> {
-    let t = s.trim_start();
-    let (negative, rest) = match t.as_bytes().first() {
-        Some(b'-') => (true, &t[1..]),
-        Some(b'+') => (false, &t[1..]),
-        _ => (false, t),
-    };
-    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if digits.is_empty() {
-        return None;
-    }
-    digits
-        .parse::<i64>()
-        .ok()
-        .map(|v| if negative { -v } else { v })
+    format!("{minutes}m {remaining_seconds:.0}s")
 }
 
 /// Howard Hinnant's `civil_from_days` — days since 1970-01-01 → (y, m, d).
@@ -63,7 +38,7 @@ pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-/// `new Date(ms).toISOString()` parity: `YYYY-MM-DDTHH:MM:SS.mmmZ` (UTC).
+/// UTC timestamp as `YYYY-MM-DDTHH:MM:SS.mmmZ`.
 pub(crate) fn iso_from_epoch_ms(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
     let millis = ms.rem_euclid(1000);

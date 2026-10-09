@@ -21,7 +21,7 @@ impl<'a> TreeSitterExtractor<'a> {
         self.visit_for_calls_and_structure(body);
     }
 
-    /// The TS `visitForCallsAndStructure` inner closure.
+    /// Walk a function body for calls and nested structure.
     ///
     /// Recursion guard: this is a second walker independent of `visit_node` —
     /// it descends whole function bodies, whose statement nesting is exactly

@@ -21,7 +21,7 @@ export function multiply(a: number, b: number): number {
 
     let (_conn, queries) = open_graph(temp_dir.path());
     let orch = ExtractionOrchestrator::new(temp_dir.path(), &queries);
-    let result = orch.index_all(None, None, false).await.expect("index_all");
+    let result = orch.index_all(None, None).await.expect("index_all");
 
     assert!(result.success);
     assert_eq!(result.files_indexed, 1);
@@ -53,7 +53,7 @@ async fn full_indexing_indexes_multiple_files() {
 
     let (_conn, queries) = open_graph(temp_dir.path());
     let orch = ExtractionOrchestrator::new(temp_dir.path(), &queries);
-    let result = orch.index_all(None, None, false).await.expect("index_all");
+    let result = orch.index_all(None, None).await.expect("index_all");
 
     assert!(result.success);
     assert_eq!(result.files_indexed, 2);
@@ -79,7 +79,7 @@ async fn full_indexing_tracks_file_hashes_for_incremental_updates() {
 
     let (_conn, queries) = open_graph(temp_dir.path());
     let orch = ExtractionOrchestrator::new(temp_dir.path(), &queries);
-    orch.index_all(None, None, false).await.expect("index_all");
+    orch.index_all(None, None).await.expect("index_all");
 
     let file = queries.get_file_by_path("src/main.ts").unwrap();
     let file = file.expect("tracked file");
@@ -104,7 +104,7 @@ async fn full_indexing_syncs_and_detects_changes() {
 
     let (_conn, queries) = open_graph(temp_dir.path());
     let orch = ExtractionOrchestrator::new(temp_dir.path(), &queries);
-    orch.index_all(None, None, false).await.expect("index_all");
+    orch.index_all(None, None).await.expect("index_all");
 
     let initial_nodes = queries.get_nodes_by_file("src/main.ts").unwrap();
     assert!(initial_nodes.iter().any(|n| n.name == "original"));
@@ -134,7 +134,7 @@ async fn full_indexing_sync_refreshes_metadata_when_content_hash_is_unchanged() 
 
     let (_conn, queries) = open_graph(temp_dir.path());
     let orch = ExtractionOrchestrator::new(temp_dir.path(), &queries);
-    orch.index_all(None, None, false).await.expect("index_all");
+    orch.index_all(None, None).await.expect("index_all");
 
     let before = queries
         .get_file_by_path("src/main.ts")

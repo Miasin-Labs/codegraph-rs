@@ -1,7 +1,6 @@
 //! Database Migrations
 //!
 //! Schema versioning and migration support.
-//! Ported from `src/db/migrations.ts`.
 
 use std::path::Path;
 

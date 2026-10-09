@@ -3,7 +3,7 @@
 //! A local-first code intelligence system that builds a semantic
 //! knowledge graph from any codebase.
 //!
-//! Port of `src/index.ts` — the `CodeGraph` facade that wires every layer:
+//! The `CodeGraph` facade wires every layer:
 //! extraction → resolution → graph → context, plus lifecycle (init/open/close),
 //! cross-process file locking, and the auto-sync file watcher.
 
@@ -18,10 +18,9 @@ use tokio::sync::{Mutex, MutexGuard};
 
 use crate::context::{ContextBuilder, create_context_builder};
 // =============================================================================
-// Re-exports for consumers (mirrors the `export { … }` block of src/index.ts;
-// lib.rs surfaces these at the crate root via `pub use codegraph::*`).
-// `export * from './types'` and the core error types are already re-exported
-// by lib.rs.
+// Re-exports for consumers (lib.rs surfaces these at the crate root via
+// `pub use codegraph::*`). The types module and the core error types are
+// re-exported by lib.rs directly.
 // =============================================================================
 
 // Storage building blocks for embedded/SDK consumers that drive the graph
@@ -57,17 +56,12 @@ pub use crate::extraction::{
     SyncResult,
     detect_language,
     get_supported_languages,
-    init_grammars,
     is_grammar_loaded,
     is_language_supported,
-    load_all_grammars,
-    load_grammars_for_languages,
 };
 use crate::extraction::{ExtractionOrchestrator, IndexPhase, extract_from_source};
 use crate::graph::{GraphQueryManager, GraphTraverser};
 pub use crate::graph::{NodeMetrics, PathStep};
-// TS `export { MCPServer } from './mcp'` — added by the MCP-server wave (the
-// codegraph-api notes left this re-export to the MCP owner).
 pub use crate::mcp::MCPServer;
 pub use crate::resolution::ResolutionResult;
 use crate::resolution::external::{
@@ -145,8 +139,6 @@ pub struct InitOptions<'a> {
 pub struct OpenOptions {
     /// Whether to run sync if files have changed
     pub sync: bool,
-    /// Whether to run in read-only mode (declared in TS but unused there too)
-    pub read_only: bool,
 }
 
 /// Options for indexing.
@@ -154,7 +146,7 @@ pub struct OpenOptions {
 pub struct IndexOptions<'a> {
     /// Progress callback
     pub on_progress: Option<&'a dyn Fn(&IndexProgress)>,
-    /// Abort flag for cancellation (TS `AbortSignal` → `true` = aborted)
+    /// Abort flag for cancellation (`true` = aborted)
     pub signal: Option<&'a AtomicBool>,
     /// Enable verbose logging (worker lifecycle, memory, timeouts)
     pub verbose: bool,
@@ -232,15 +224,15 @@ pub struct IndexBuildInfo {
 // Helpers
 // =============================================================================
 
-/// `path.resolve(projectRoot)` parity: resolve against the current working
-/// directory, collapsing `.`/`..` lexically.
+/// Resolve the project root against the current working directory,
+/// collapsing `.`/`..` lexically.
 fn resolve_root(project_root: &Path) -> PathBuf {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
     crate::utils::lexical_resolve(&cwd, &project_root.to_string_lossy())
 }
 
-/// The exact TS lock-failure result shape `indexAll`/`indexFiles` return when
-/// the cross-process file lock cannot be acquired.
+/// The result `index_all`/`index_files` return when the cross-process file
+/// lock cannot be acquired.
 fn lock_failure_index_result() -> IndexResult {
     IndexResult {
         success: false,
@@ -264,7 +256,7 @@ fn lock_failure_index_result() -> IndexResult {
     }
 }
 
-/// The exact TS zero-shape `sync()` returns when the file lock cannot be
+/// The all-zero result `sync()` returns when the file lock cannot be
 /// acquired. The watcher detects this shape to keep pending files (#449):
 /// a real empty sync always has `files_checked > 0`.
 fn lock_failure_sync_result() -> SyncResult {
@@ -280,7 +272,7 @@ fn lock_failure_sync_result() -> SyncResult {
     }
 }
 
-/// Emit a `resolving`-phase progress event (TS `{ phase: 'resolving', current, total }`).
+/// Emit a `resolving`-phase progress event.
 fn emit_resolving(on_progress: Option<&dyn Fn(&IndexProgress)>, current: usize, total: usize) {
     if let Some(cb) = on_progress {
         cb(&IndexProgress {
@@ -292,9 +284,8 @@ fn emit_resolving(on_progress: Option<&dyn Fn(&IndexProgress)>, current: usize, 
     }
 }
 
-/// TS `new Map([...byFile, ...byName].map((ref) => [key, ref])).values()`:
-/// dedupe by `fromNodeId\0referenceName\0referenceKind`, keeping the FIRST
-/// occurrence's position but the LAST occurrence's value.
+/// Dedupe by (from node, reference name, kind, line, column), keeping the
+/// FIRST occurrence's position but the LAST occurrence's value.
 fn dedupe_unresolved_refs(
     by_file: Vec<UnresolvedReference>,
     by_name: Vec<UnresolvedReference>,
@@ -343,8 +334,8 @@ pub struct CodeGraph {
     context_builder: ContextBuilder,
 
     /// Mutex for preventing concurrent indexing operations (in-process).
-    /// TS used an async `Mutex`; the instance is `!Sync`, so this mostly
-    /// powers `is_indexing()` (observable from progress callbacks).
+    /// The instance is `!Sync`, so this mostly powers `is_indexing()`
+    /// (observable from progress callbacks).
     index_mutex: Mutex<()>,
 
     /// File lock for preventing concurrent writes across processes
@@ -451,7 +442,6 @@ impl CodeGraph {
         project_root: impl AsRef<Path>,
         options: &InitOptions<'_>,
     ) -> Result<CodeGraph> {
-        init_grammars();
         let resolved_root = resolve_root(project_root.as_ref());
 
         // Check if already initialized
@@ -510,7 +500,6 @@ impl CodeGraph {
         project_root: impl AsRef<Path>,
         options: &OpenOptions,
     ) -> Result<CodeGraph> {
-        init_grammars();
         let resolved_root = resolve_root(project_root.as_ref());
 
         // Check if initialized
@@ -554,7 +543,6 @@ impl CodeGraph {
                 "OpenOptions::sync requires CodeGraph::open_async",
             ));
         }
-        init_grammars();
         Self::open_sync(project_root)
     }
 
@@ -618,7 +606,6 @@ impl CodeGraph {
         source_root: impl AsRef<Path>,
         data_dir: impl AsRef<Path>,
     ) -> Result<CodeGraph> {
-        init_grammars();
         let source_root = resolve_root(source_root.as_ref());
         let data_dir = resolve_root(data_dir.as_ref());
         let db = DatabaseConnection::open(data_dir.join(crate::db::DATABASE_FILENAME))?;
@@ -649,11 +636,10 @@ impl CodeGraph {
     // =========================================================================
 
     /// Construct the extraction orchestrator over this instance's
-    /// QueryBuilder. The TS class kept one orchestrator for its lifetime;
-    /// Rust constructs one per operation because `ExtractionOrchestrator<'a>`
-    /// borrows the QueryBuilder (self-referential storage otherwise). The
-    /// only per-instance state — the lazily-detected framework-name cache —
-    /// is therefore re-detected per operation (equal or fresher than TS).
+    /// QueryBuilder. One is constructed per operation because
+    /// `ExtractionOrchestrator<'a>` borrows the QueryBuilder (self-referential
+    /// storage otherwise). Its only state — the lazily-detected framework-name
+    /// cache — is therefore re-detected per operation.
     fn orchestrator(&self) -> ExtractionOrchestrator<'_> {
         ExtractionOrchestrator::new(self.project_root.clone(), self.queries.as_ref())
     }
@@ -782,7 +768,7 @@ impl CodeGraph {
         let before = self.queries.get_node_and_edge_count()?;
         let orchestrator = self.orchestrator();
         let result = orchestrator
-            .index_all(options.on_progress, options.signal, options.verbose)
+            .index_all(options.on_progress, options.signal)
             .await?;
         let reconcile_removed = if result.success {
             orchestrator.reconcile_removed_files()?.files_removed
@@ -1430,8 +1416,8 @@ impl CodeGraph {
     /// debounced sync to complete (issue #403).
     ///
     /// Returns an empty list when the watcher isn't active, or no events have
-    /// arrived. Each entry includes `firstSeenMs` and `lastSeenMs` (wall-clock
-    /// `Date.now()` values) so callers can render "edited Nms ago", plus an
+    /// arrived. Each entry includes `first_seen_ms` and `last_seen_ms`
+    /// (wall-clock epoch ms) so callers can render "edited Nms ago", plus an
     /// `indexing` flag indicating whether the in-flight sync (if any) will
     /// absorb that file.
     pub fn get_pending_files(&self) -> Vec<PendingFile> {
@@ -1814,7 +1800,7 @@ impl CodeGraph {
     ///
     /// Returns both callers (functions that call this function) and
     /// callees (functions called by this function) up to the specified depth.
-    /// `depth: None` = TS default 2.
+    /// `depth: None` = 2.
     pub fn get_call_graph(&self, node_id: &str, depth: Option<u32>) -> Result<Subgraph> {
         self.traverser.get_call_graph(node_id, depth.unwrap_or(2))
     }
@@ -1835,12 +1821,12 @@ impl CodeGraph {
         self.traverser.find_usages(node_id)
     }
 
-    /// Get callers of a function/method. `max_depth: None` = TS default 1.
+    /// Get callers of a function/method. `max_depth: None` = 1.
     pub fn get_callers(&self, node_id: &str, max_depth: Option<u32>) -> Result<Vec<NodeRef>> {
         self.traverser.get_callers(node_id, max_depth.unwrap_or(1))
     }
 
-    /// Get callees of a function/method. `max_depth: None` = TS default 1.
+    /// Get callees of a function/method. `max_depth: None` = 1.
     pub fn get_callees(&self, node_id: &str, max_depth: Option<u32>) -> Result<Vec<NodeRef>> {
         self.traverser.get_callees(node_id, max_depth.unwrap_or(1))
     }
@@ -1876,7 +1862,7 @@ impl CodeGraph {
     /// Calculate the impact radius of a node.
     ///
     /// Returns all nodes that could be affected by changes to this node.
-    /// `max_depth: None` = TS default 3.
+    /// `max_depth: None` = 3.
     pub fn get_impact_radius(&self, node_id: &str, max_depth: Option<u32>) -> Result<Subgraph> {
         self.traverser
             .get_impact_radius(node_id, max_depth.unwrap_or(3))
@@ -1884,7 +1870,7 @@ impl CodeGraph {
 
     /// Find the shortest path between two nodes.
     ///
-    /// `edge_kinds: None` (TS default `[]`) considers all edge types.
+    /// `edge_kinds: None` (or empty) considers all edge types.
     /// Returns `None` if no path exists.
     pub fn find_path(
         &self,
@@ -1925,7 +1911,7 @@ impl CodeGraph {
 
     /// Find dead code (unreferenced symbols).
     ///
-    /// `kinds: None` = TS default (functions, methods, classes).
+    /// `kinds: None` = functions, methods, classes.
     pub fn find_dead_code(&self, kinds: Option<&[NodeKind]>) -> Result<Vec<Node>> {
         self.graph_manager.find_dead_code(kinds)
     }
@@ -1971,7 +1957,7 @@ impl CodeGraph {
     ///
     /// Returns the formatted string (markdown by default, or JSON via
     /// `options.format`). Use [`CodeGraph::build_task_context`] for the
-    /// structured `TaskContext` (the TS `TaskContext | string` raw path).
+    /// structured `TaskContext`.
     pub fn build_context(
         &self,
         input: &TaskInput,
@@ -2034,9 +2020,8 @@ impl std::fmt::Debug for CodeGraph {
 
 impl Drop for CodeGraph {
     fn drop(&mut self) {
-        // TS relied on explicit close(); Drop makes the watcher worker stop
-        // and the file lock release deterministic for Rust consumers that
-        // forget. close() is idempotent.
+        // Stop the watcher worker and release the file lock for callers that
+        // never call close(). close() is idempotent.
         self.close();
     }
 }

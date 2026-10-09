@@ -5,8 +5,7 @@ use crate::resolution::frameworks::get_all_framework_resolvers;
 
 #[test]
 fn hash_content_is_sha256_hex() {
-    // sha256("") and sha256("hello") — well-known vectors, identical to
-    // Node's crypto.createHash('sha256').update(s).digest('hex').
+    // sha256("") and sha256("hello") — well-known vectors.
     assert_eq!(
         hash_content(""),
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -80,8 +79,7 @@ fn framework_registry_matches_ts_order_and_names() {
         .iter()
         .map(|r| r.name().to_string())
         .collect();
-    // 28 TS-parity resolvers + the Tauri IPC bridge (upstream #1543 / PR #878,
-    // a Rust-side addition not yet in TS main).
+    // 28 framework resolvers + the Tauri IPC bridge (upstream #1543 / PR #878).
     assert_eq!(names.len(), 29);
     assert_eq!(names[0], "laravel");
     assert!(names.contains(&"express".to_string()));

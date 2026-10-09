@@ -2,21 +2,12 @@
 //!
 //! Defines the [`LanguageExtractor`] trait and related types used by
 //! the core `TreeSitterExtractor` and per-language extraction configs.
-//! Extracted to a leaf module to avoid circular imports.
 //!
-//! Ported from `src/extraction/tree-sitter-types.ts`. The TS
-//! `LanguageExtractor` interface (a config object with arrays + optional
-//! hooks) becomes a trait: the array/scalar config properties are required
-//! methods, the optional hooks are default-implemented methods returning
-//! "absent" values (`None` / `false` / empty slices), so a per-language
-//! extractor only overrides what it actually provides — exactly mirroring
-//! which keys the TS object literal sets.
-//!
-//! Deviation from TS (documented in `notes/extraction-core.md`): hooks that
-//! in TS take only `(node)` — `getVisibility`, `isAsync`, `isStatic`,
-//! `isConst`, `classifyClassNode` — also receive `source: &str` here,
-//! because native tree-sitter nodes cannot produce text without the source
-//! (web-tree-sitter's `node.text` carried it implicitly).
+//! The array/scalar config properties are required methods; the optional
+//! hooks are default-implemented methods returning "absent" values (`None` /
+//! `false` / empty slices), so a per-language extractor only overrides what
+//! it actually provides. Hooks receive `source: &str` alongside the node
+//! because tree-sitter nodes cannot produce their text without it.
 
 use std::borrow::Cow;
 
@@ -29,8 +20,7 @@ use crate::types::{
     dropped_receiver_metadata,
 };
 
-/// Alias matching the TS sources' `SyntaxNode` import from web-tree-sitter.
-/// Per-language extractors should use this name for parity with the TS files.
+/// The tree-sitter node type used throughout extraction.
 pub type SyntaxNode<'tree> = tree_sitter::Node<'tree>;
 
 /// Conservative cross-language normalization for a declared return type.
@@ -82,8 +72,7 @@ pub struct ImportInfo {
     pub module_name: String,
     /// Full import statement text for display
     pub signature: String,
-    /// If true, the hook already created unresolved references itself
-    /// (TS optional `handledRefs` — defaults to false).
+    /// If true, the hook already created unresolved references itself.
     pub handled_refs: bool,
 }
 
@@ -99,17 +88,15 @@ impl ImportInfo {
 
 /// Tri-state result of [`LanguageExtractor::extract_import`].
 ///
-/// The TS core distinguishes hook *presence* from a hook returning `null`:
-/// a present hook that returns `null` ("I didn't handle this") suppresses
-/// the generic fallback import node, while a language without the hook gets
-/// the generic fallback. Rust traits can't observe overriding, so the
-/// distinction is made explicit:
+/// A hook that declines a node ("I didn't handle this") suppresses the
+/// generic fallback import node, while a language without the hook gets the
+/// generic fallback:
 ///
 /// - [`ImportOutcome::NotHandled`] — the default: language has no
 ///   `extract_import` hook. Multi-import inline handlers AND the generic
 ///   fallback may run.
 /// - [`ImportOutcome::Declined`] — hook exists but declined this node
-///   (TS hook returned `null`). Multi-import inline handlers may run, but
+///   Multi-import inline handlers may run, but
 ///   the generic fallback must NOT.
 /// - [`ImportOutcome::Info`] — hook produced import info.
 #[derive(Debug, Clone, Default)]
@@ -198,8 +185,7 @@ impl TokenCall {
     }
 }
 
-/// Classification returned by [`LanguageExtractor::classify_class_node`]
-/// (TS string-literal union `'class' | 'struct' | 'enum' | 'interface' | 'trait'`).
+/// Classification returned by [`LanguageExtractor::classify_class_node`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ClassLikeKind {
     #[default]
@@ -218,9 +204,8 @@ pub enum ClassMemberKind {
     Property,
 }
 
-/// Optional per-node attributes passed to `create_node` — the Rust shape of
-/// the TS `extra?: Partial<Node>` parameter. `None` fields are left unset on
-/// the created node (TS spread of `undefined` values).
+/// Optional per-node attributes passed to `create_node`. `None` fields are
+/// left unset on the created node.
 #[derive(Debug, Clone, Default)]
 pub struct NodeExtra {
     pub docstring: Option<String>,
@@ -233,8 +218,7 @@ pub struct NodeExtra {
     pub is_abstract: Option<bool>,
     pub decorators: Option<Vec<String>>,
     /// Overrides the qualified name built from the scope stack
-    /// (TS `extra.qualifiedName`, used for receiver methods and
-    /// type-alias members).
+    /// (used for receiver methods and type-alias members).
     pub qualified_name: Option<String>,
 }
 
@@ -360,7 +344,7 @@ pub trait LanguageExtractor: Send + Sync {
         None
     }
     /// Check if node is exported. `None` means the language has no notion
-    /// of exports (TS hook absent) — the node's `isExported` stays unset.
+    /// of exports — the node's `is_exported` stays unset.
     fn is_exported(&self, _node: SyntaxNode<'_>, _source: &str) -> Option<bool> {
         None
     }
@@ -453,7 +437,7 @@ pub trait LanguageExtractor: Send + Sync {
     }
 
     /// Extract import information from an import node. See [`ImportOutcome`]
-    /// for the tri-state semantics replacing the TS hook-presence check.
+    /// for the tri-state semantics.
     fn extract_import(&self, _node: SyntaxNode<'_>, _source: &str) -> ImportOutcome {
         ImportOutcome::NotHandled
     }

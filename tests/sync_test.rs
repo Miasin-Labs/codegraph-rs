@@ -19,8 +19,8 @@
 //! (the unit under test). The end-to-end tests at the bottom run the genuine
 //! native (notify) watcher against real file writes, with generous timeouts.
 //!
-//! Env-var discipline: tests that MUTATE process env (CODEGRAPH_NO_WATCH,
-//! NODE_ENV) take the ENV_LOCK write lock; every test that calls
+//! Env-var discipline: tests that MUTATE process env (CODEGRAPH_NO_WATCH)
+//! take the ENV_LOCK write lock; every test that calls
 //! `FileWatcher::start()` (which reads those vars) takes the read lock.
 
 use std::fs;
@@ -756,15 +756,14 @@ fn reports_setup_failure_when_no_watch_can_be_installed() {
 }
 
 // =============================================================================
-// emit_watch_event_for_tests registry (TS: __emitWatchEventForTests)
+// emit_watch_event_for_tests registry
 // =============================================================================
 
 #[test]
-fn registry_routes_synthetic_events_only_under_a_test_runtime() {
-    let _env = ENV_LOCK.write().unwrap(); // mutates process env
+fn registry_routes_synthetic_events_to_a_live_watcher() {
+    let _env = ENV_LOCK.read().unwrap();
     let dir = test_project();
     let root = dir.path().to_string_lossy().to_string();
-    std::env::set_var("NODE_ENV", "test");
 
     let (sync_fn, _count) = counting_sync(WatchSyncResult {
         files_changed: 1,
@@ -786,7 +785,6 @@ fn registry_routes_synthetic_events_only_under_a_test_runtime() {
     assert!(!emit_watch_event_for_tests("/no/such/project", "src/x.ts"));
 
     watcher.stop();
-    std::env::remove_var("NODE_ENV");
 
     // Deregistered on stop → false.
     assert!(!emit_watch_event_for_tests(&root, "src/seam.ts"));

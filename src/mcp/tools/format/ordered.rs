@@ -45,11 +45,9 @@ impl OrderedNodeMap {
     }
 }
 
-/// Deterministic ordering for a `Subgraph`'s nodes. TS Maps preserve the
-/// builder's insertion order; Rust's `Subgraph.nodes` is a `HashMap`, so we
-/// impose roots-first (in `roots` order) then (filePath, startLine, name, id).
-/// Tie ordering downstream may differ from TS in unpinned cases — see
-/// notes/mcp-tools.md.
+/// Deterministic ordering for a `Subgraph`'s nodes. `Subgraph.nodes` is a
+/// `HashMap`, so impose roots-first (in `roots` order) then (filePath,
+/// startLine, name, id).
 pub(in crate::mcp::tools) fn ordered_nodes_from_subgraph(
     sg: &crate::types::Subgraph,
 ) -> OrderedNodeMap {

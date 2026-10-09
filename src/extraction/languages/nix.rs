@@ -1,6 +1,4 @@
 //! Nix language extraction config.
-//!
-//! Ported from `src/extraction/languages/nix.ts`.
 
 use super::named_children;
 use crate::extraction::tree_sitter_helpers::get_node_text;

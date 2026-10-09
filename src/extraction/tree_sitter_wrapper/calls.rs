@@ -608,7 +608,7 @@ impl<'a> TreeSitterExtractor<'a> {
 /// Walk a Go file's import declarations and collect the package identifiers it
 /// binds — the alias when one is given, otherwise the import path's last
 /// segment. Only descends `source_file` / `import_declaration` /
-/// `import_spec_list`, matching the TS `goImportedPackages` walk.
+/// `import_spec_list`.
 fn collect_go_imported_packages(
     node: SyntaxNode<'_>,
     source: &str,

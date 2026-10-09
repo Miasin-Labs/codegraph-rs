@@ -1,5 +1,4 @@
 //! Per-language comment stripper for framework route extractors.
-//! Port of `src/resolution/strip-comments.ts`.
 //!
 //! Replaces comment characters and string-literal contents that hide
 //! routing-shaped text with spaces (NOT removal) so that source offsets
@@ -22,16 +21,16 @@
 //! `path(...)`, `Route::get(...)`, `app.get(...)` style patterns that
 //! framework extractors scan for.
 //!
-//! Rust port note: the scanner works on BYTES, not chars. Every delimiter
-//! it cares about (quotes, `/`, `*`, `#`, `=`, `\n`, `\\`) is ASCII, and
-//! UTF-8 guarantees multi-byte sequences never contain ASCII bytes, so the
-//! byte walk is exactly equivalent to the TS UTF-16 walk for this grammar.
+//! The scanner works on BYTES, not chars. Every delimiter it cares about
+//! (quotes, `/`, `*`, `#`, `=`, `\n`, `\\`) is ASCII, and UTF-8 guarantees
+//! multi-byte sequences never contain ASCII bytes, so a byte walk sees the
+//! same delimiters a char walk would.
 //! Blanking replaces each non-newline BYTE with a space, so the output has
 //! the identical BYTE length as the input — `regex` match offsets (bytes)
 //! stay valid against the original source. Blanked ranges always start and
 //! end on ASCII delimiters, so the output is always valid UTF-8.
 
-/// Languages with distinct comment/string grammars (TS `CommentLang` union).
+/// Languages with distinct comment/string grammars.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommentLang {
     Python,
@@ -70,8 +69,7 @@ fn blank_range(out: &mut [u8], src: &[u8], start: usize, end: usize) {
     }
 }
 
-/// `src.as_bytes()[i + offset]` with the TS `src[i + k] ?? ''` semantics:
-/// out-of-bounds compares unequal to any delimiter byte (0 is not a
+/// `src[i]`, or 0 when out of bounds: out-of-bounds compares unequal to any delimiter byte (0 is not a
 /// delimiter we test for).
 #[inline]
 fn at(src: &[u8], i: usize) -> u8 {
@@ -556,7 +554,6 @@ fn strip_rust(source: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! Port of `__tests__/strip-comments.test.ts` (every case).
     use super::*;
 
     #[test]
@@ -697,7 +694,7 @@ mod tests {
         assert_eq!(out.len(), src.len());
     }
 
-    // Rust-port-specific: multi-byte UTF-8 inside a stripped region must
+    // Multi-byte UTF-8 inside a stripped region must
     // blank to the same BYTE length (regex offsets are byte offsets) and
     // stay valid UTF-8.
     #[test]

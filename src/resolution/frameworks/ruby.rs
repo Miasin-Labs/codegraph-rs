@@ -1,7 +1,6 @@
 //! Ruby Framework Resolver
 //!
 //! Handles Ruby on Rails patterns.
-//! Ported from `src/resolution/frameworks/ruby.ts`.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -43,7 +42,7 @@ static ONLY_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"only:\s*\[([^\]]
 static EXCEPT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"except:\s*\[([^\]]*)\]").unwrap());
 
-/// Rails framework resolver (TS `railsResolver`).
+/// Rails framework resolver.
 pub struct RailsResolver;
 
 impl FrameworkResolver for RailsResolver {
@@ -318,19 +317,30 @@ fn camelize(s: &str) -> String {
         .join("")
 }
 
-/// CamelCase -> snake_case.rb (TS `name.replace(/([A-Z])/g, '_$1').toLowerCase().slice(1)`).
-fn rails_snake_case(name: &str) -> String {
-    let mut s = String::new();
-    for ch in name.chars() {
-        if ch.is_ascii_uppercase() {
-            s.push('_');
+/// ActiveSupport `underscore` without acronym inflections: `HTMLParser` →
+/// `html_parser`, `Admin::UsersController` → `admin/users_controller`.
+fn underscore(name: &str) -> String {
+    let word = name.replace("::", "/");
+    let chars: Vec<char> = word.chars().collect();
+    let mut out = String::with_capacity(word.len() + 4);
+    for (i, &c) in chars.iter().enumerate() {
+        if c.is_ascii_uppercase() && i > 0 {
+            let prev = chars[i - 1];
+            let next_lower = chars.get(i + 1).is_some_and(char::is_ascii_lowercase);
+            if prev.is_ascii_lowercase()
+                || prev.is_ascii_digit()
+                || (prev.is_ascii_uppercase() && next_lower)
+            {
+                out.push('_');
+            }
         }
-        s.push(ch);
+        out.push(if c == '-' {
+            '_'
+        } else {
+            c.to_ascii_lowercase()
+        });
     }
-    let lower = s.to_lowercase();
-    let mut chars = lower.chars();
-    chars.next(); // TS .slice(1)
-    chars.as_str().to_string()
+    out
 }
 
 /// Resolve a `controller#action` route ref to the action method in that controller.
@@ -370,7 +380,7 @@ fn resolve_controller_action(
 
 fn resolve_model(name: &str, context: &dyn ResolutionContext) -> Option<String> {
     // Try direct file path lookup first (Rails convention: CamelCase -> snake_case.rb)
-    let snake_name = rails_snake_case(name);
+    let snake_name = underscore(name);
     let possible_paths = [
         format!("app/models/{snake_name}.rb"),
         format!("app/models/concerns/{snake_name}.rb"),
@@ -402,7 +412,7 @@ fn resolve_model(name: &str, context: &dyn ResolutionContext) -> Option<String> 
 
 fn resolve_controller(name: &str, context: &dyn ResolutionContext) -> Option<String> {
     // Try direct file path lookup first
-    let snake_name = rails_snake_case(name);
+    let snake_name = underscore(name);
     let possible_paths = [
         format!("app/controllers/{snake_name}.rb"),
         format!("app/controllers/api/{snake_name}.rb"),
@@ -434,7 +444,7 @@ fn resolve_controller(name: &str, context: &dyn ResolutionContext) -> Option<Str
 }
 
 fn resolve_helper(name: &str, context: &dyn ResolutionContext) -> Option<String> {
-    let snake_name = rails_snake_case(name);
+    let snake_name = underscore(name);
     let helper_path = format!("app/helpers/{snake_name}.rb");
 
     if context.file_exists(&helper_path) {
@@ -451,7 +461,7 @@ fn resolve_helper(name: &str, context: &dyn ResolutionContext) -> Option<String>
 }
 
 fn resolve_service(name: &str, context: &dyn ResolutionContext) -> Option<String> {
-    let snake_name = rails_snake_case(name);
+    let snake_name = underscore(name);
     let possible_paths = [
         format!("app/services/{snake_name}.rb"),
         format!("app/jobs/{snake_name}.rb"),
@@ -471,4 +481,22 @@ fn resolve_service(name: &str, context: &dyn ResolutionContext) -> Option<String
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::underscore;
+
+    #[test]
+    fn underscore_follows_active_support() {
+        assert_eq!(underscore("User"), "user");
+        assert_eq!(underscore("UsersController"), "users_controller");
+        assert_eq!(underscore("HTMLParser"), "html_parser");
+        assert_eq!(underscore("OAuth2Service"), "o_auth2_service");
+        assert_eq!(
+            underscore("Admin::UsersController"),
+            "admin/users_controller"
+        );
+        assert_eq!(underscore("user"), "user");
+    }
 }

@@ -17,7 +17,6 @@ use super::{
     error_msg,
     info,
     is_initialized,
-    parse_int_js,
     process,
     resolve_project_path,
     white,
@@ -71,8 +70,7 @@ pub(crate) struct DefinitionGroup {
 }
 
 /// Group matched nodes into DISTINCT DEFINITIONS — one group per
-/// `(filePath, qualifiedName)` — mirroring the MCP `groupDefinitions` helper so
-/// the two surfaces answer the same question the same way. Optionally narrow to
+/// `(file_path, qualified_name)`. Optionally narrow to
 /// a `file` path/suffix first; if the filter matches nothing, keep all groups
 /// and report it via the returned `filtered_out` flag.
 pub(crate) fn group_definitions(
@@ -99,7 +97,7 @@ pub(crate) fn group_definitions(
         }
     }
 
-    // Preserve first-seen order (TS keyed a `Map`, which is insertion-ordered).
+    // Preserve first-seen order.
     let mut order: Vec<String> = Vec::new();
     let mut groups: std::collections::HashMap<String, DefinitionGroup> =
         std::collections::HashMap::new();
@@ -135,7 +133,7 @@ pub(crate) fn cmd_call_graph(
     symbol: &str,
     path_arg: Option<&str>,
     file_arg: Option<&str>,
-    limit_arg: &str,
+    limit: usize,
     json: bool,
 ) {
     let project_path = resolve_project_path(path_arg);
@@ -151,8 +149,6 @@ pub(crate) fn cmd_call_graph(
 
         let cg =
             CodeGraph::open(&project_path, &OpenOptions::default()).map_err(|e| e.to_string())?;
-        let limit = parse_int_js(limit_arg).unwrap_or(20).max(0) as usize;
-
         let matches = cg
             .search_nodes(
                 symbol,

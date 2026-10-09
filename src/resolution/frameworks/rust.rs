@@ -7,11 +7,8 @@
 //! and the compiler agreed with 28–34% of those edges. The name matcher's
 //! `use`-aware lookup (`name_matcher/rust_path/bare.rs`) decides them.
 //!
-//! Ported from `src/resolution/frameworks/rust.ts`. The TS per-context
-//! `WeakMap` cache for the cargo workspace crate map becomes a
-//! per-instance `Mutex` cache keyed by project root (object identity
-//! doesn't exist for `&dyn ResolutionContext`); see
-//! `notes/frameworks-systems.md`.
+//! The cargo workspace crate map is cached per instance in a `Mutex`, keyed
+//! by project root.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -113,11 +110,10 @@ struct ModuleResolution {
     from_workspace: bool,
 }
 
-/// TS `rustResolver` (name: `"rust"`).
+/// Rust framework resolver (name: `"rust"`).
 ///
-/// Holds the cached cargo-workspace crate map (TS used a module-level
-/// `WeakMap<ResolutionContext, Map>`; here it's per-instance, keyed by
-/// project root so multiple projects sharing a process don't bleed maps).
+/// Holds the cached cargo-workspace crate map, keyed by project root so
+/// multiple projects sharing a process don't bleed maps.
 #[derive(Debug, Default)]
 pub struct RustResolver {
     workspace_cache: Mutex<HashMap<String, HashMap<String, String>>>,
@@ -466,7 +462,7 @@ impl FrameworkResolver for RustResolver {
             // Bound the resource's method chain at the next resource() to avoid bleed.
             let next_res = safe[after..].find("web::resource").map(|i| i + after);
             let mut end = std::cmp::min(after + 500, next_res.unwrap_or(safe.len()));
-            // (Rust deviation: clamp to a char boundary — TS sliced UTF-16 units.)
+            // Clamp to a char boundary.
             while !safe.is_char_boundary(end) {
                 end -= 1;
             }

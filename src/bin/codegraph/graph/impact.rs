@@ -14,7 +14,6 @@ use super::{
     info,
     is_exact_symbol_match,
     is_initialized,
-    parse_int_js,
     process,
     resolve_project_path,
 };
@@ -63,8 +62,8 @@ fn impact_of(
             }
         }
     }
-    // The TS Map preserved BFS insertion order; the subgraph's HashMap loses
-    // it, so emit a deterministic (filePath, startLine, name) order.
+    // The subgraph's HashMap has no stable order, so emit a deterministic
+    // (file_path, start_line, name) order.
     let mut affected: Vec<ImpactNode> = merged_nodes.into_values().collect();
     affected.sort_by(|a, b| a.2.cmp(&b.2).then(a.3.cmp(&b.3)).then(a.0.cmp(&b.0)));
     Ok((affected, edge_count, changed.into_values().collect()))
@@ -105,7 +104,7 @@ pub(crate) fn cmd_impact(
     symbol: &str,
     path_arg: Option<&str>,
     file_arg: Option<&str>,
-    depth_arg: &str,
+    depth: u32,
     json: bool,
 ) {
     let project_path = resolve_project_path(path_arg);
@@ -121,8 +120,6 @@ pub(crate) fn cmd_impact(
 
         let cg =
             CodeGraph::open(&project_path, &OpenOptions::default()).map_err(|e| e.to_string())?;
-        let depth = parse_int_js(depth_arg).unwrap_or(2).clamp(1, 10) as u32;
-
         let matches = cg
             .search_nodes(
                 symbol,

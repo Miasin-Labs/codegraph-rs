@@ -10,7 +10,7 @@ pub(crate) fn write_error_log(project_path: &Path, errors: &[ExtractionError]) {
 
     let log_path = cg_dir.join("errors.log");
 
-    // Group errors by file path (insertion order, TS `Map`).
+    // Group errors by file path, in first-seen order.
     let mut errors_by_file: Vec<(String, Vec<String>)> = Vec::new();
     let mut no_file_errors: Vec<String> = Vec::new();
 

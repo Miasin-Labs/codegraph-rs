@@ -74,9 +74,6 @@ drupal `hook_*`/FQCN/`Class::?method`, rails `controller#action`, spring
   scheme as TS `generateNodeId` — IDs match across implementations).
 - **composer.json parsing** uses `serde_json::Value`; malformed JSON falls
   through to the `*.info.yml` fallback exactly like the TS try/catch.
-- **rails_snake_case** reproduces the TS quirk
-  `replace(/([A-Z])/g,'_$1').toLowerCase().slice(1)` including the
-  unconditional first-char drop.
 - **Spring YAML/properties mini-parsers** ported line-for-line (escaped-sep
   scan in .properties, quote-aware colon scan + indent stack in YAML,
   `strip_wrapping_quotes` = TS `replace(/^["']|["']$/g,'')`). One

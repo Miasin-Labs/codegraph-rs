@@ -1,5 +1,5 @@
 // =============================================================================
-// ANSI Color Helpers (avoid chalk ESM issues — TS kept raw escapes; so do we)
+// ANSI Color Helpers
 // =============================================================================
 
 pub(crate) const RESET: &str = "\x1b[0m";

@@ -11,8 +11,6 @@ use super::{
     error_msg,
     format_number,
     info,
-    js_to_fixed,
-    parse_int_js,
     print_report_json,
     process,
     resolve_analysis_symbol,
@@ -34,8 +32,8 @@ pub(crate) fn cmd_analyze_taint(
     value_level: bool,
     source_annotated: bool,
     path_arg: Option<&str>,
-    max_nodes_arg: &str,
-    top_arg: &str,
+    max_nodes: usize,
+    top: usize,
     no_cache: bool,
     json: bool,
 ) {
@@ -66,7 +64,6 @@ pub(crate) fn cmd_analyze_taint(
         }
         let body = || -> Result<(), String> {
             let bridged = bridge_project(&project_path, no_cache, json)?;
-            let top = parse_int_js(top_arg).unwrap_or(20).max(1) as usize;
             let report = analysis_reports::taint_suggest_report(&bridged.graph, top);
 
             if json {
@@ -96,9 +93,8 @@ pub(crate) fn cmd_analyze_taint(
                         "  {} {}",
                         white(&candidate.symbol.name),
                         dim(&format!(
-                            "{} (score {})",
-                            candidate.symbol.file,
-                            js_to_fixed(candidate.score, 2)
+                            "{} (score {:.2})",
+                            candidate.symbol.file, candidate.score
                         ))
                     );
                 }
@@ -111,9 +107,8 @@ pub(crate) fn cmd_analyze_taint(
                         "  {} {}",
                         white(&candidate.symbol.name),
                         dim(&format!(
-                            "{} (score {})",
-                            candidate.symbol.file,
-                            js_to_fixed(candidate.score, 2)
+                            "{} (score {:.2})",
+                            candidate.symbol.file, candidate.score
                         ))
                     );
                 }
@@ -127,7 +122,7 @@ pub(crate) fn cmd_analyze_taint(
                         white(&pair.source.name),
                         dim("->"),
                         white(&pair.sink.name),
-                        dim(&format!("(priority {})", js_to_fixed(pair.priority, 2)))
+                        dim(&format!("(priority {:.2})", pair.priority))
                     );
                 }
                 println!();
@@ -196,7 +191,6 @@ pub(crate) fn cmd_analyze_taint(
             return Ok(());
         };
 
-        let max_nodes = parse_int_js(max_nodes_arg).unwrap_or(6).clamp(0, 32) as usize;
         let report = if value_level {
             analyze_ir::value_taint_report(
                 &bridged.graph,

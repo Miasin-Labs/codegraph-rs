@@ -1,9 +1,8 @@
-//! Small insertion-ordered collections for JS Map/Set parity.
+//! Small insertion-ordered collections.
 
 use std::collections::{HashMap, HashSet};
 
-/// Insertion-ordered string-keyed map (JS `Map` parity: `set` on an existing
-/// key updates the value but keeps the original position; iteration follows
+/// Insertion-ordered string-keyed map (`set` on an existing key updates the value but keeps the original position; iteration follows
 /// first-insertion order).
 pub(super) struct OrderedMap<V> {
     keys: Vec<String>,
@@ -58,7 +57,7 @@ impl<V> OrderedMap<V> {
     }
 }
 
-/// Insertion-ordered string set (JS `Set` parity).
+/// Insertion-ordered string set.
 #[derive(Default)]
 pub(super) struct OrderedSet {
     items: Vec<String>,

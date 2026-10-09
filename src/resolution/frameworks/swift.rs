@@ -1,8 +1,6 @@
 //! Swift Framework Resolver
 //!
 //! Handles SwiftUI, UIKit, and Vapor (server-side Swift) patterns.
-//!
-//! Ported from `src/resolution/frameworks/swift.ts`.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -110,7 +108,7 @@ fn resolve_by_name_and_kind(
 // SwiftUI
 // =============================================================================
 
-/// TS `swiftUIResolver` (name: `"swiftui"`).
+/// SwiftUI framework resolver (name: `"swiftui"`).
 #[derive(Debug, Default)]
 pub struct SwiftUIResolver;
 
@@ -264,7 +262,7 @@ impl FrameworkResolver for SwiftUIResolver {
 // UIKit
 // =============================================================================
 
-/// TS `uikitResolver` (name: `"uikit"`).
+/// UIKit framework resolver (name: `"uikit"`).
 #[derive(Debug, Default)]
 pub struct UIKitResolver;
 
@@ -416,7 +414,7 @@ impl FrameworkResolver for UIKitResolver {
 // Vapor
 // =============================================================================
 
-/// TS `vaporResolver` (name: `"vapor"`).
+/// Vapor framework resolver (name: `"vapor"`).
 #[derive(Debug, Default)]
 pub struct VaporResolver;
 
@@ -571,7 +569,7 @@ impl FrameworkResolver for VaporResolver {
             let handler_expr = caps.get(4).unwrap().as_str();
             let line = line_starts.line_of(whole.start());
             let upper = method.to_uppercase();
-            // TS: (groupPrefix.get(receiver) ?? '') + segJoin('', segsStr) || '/'
+            // Group prefix + joined segments; an empty path is the root `/`.
             let mut route_path = format!(
                 "{}{}",
                 group_prefix.get(receiver).cloned().unwrap_or_default(),
@@ -597,7 +595,7 @@ impl FrameworkResolver for VaporResolver {
             nodes.push(route_node);
 
             // Last segment of a dotted handler (self.list / UserController.list -> list)
-            // (TS `if (handlerName)` — empty string is falsy, so skip it.)
+            // An empty last segment has no handler to link.
             let handler_name = handler_expr
                 .split('.')
                 .next_back()

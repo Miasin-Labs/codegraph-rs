@@ -1,6 +1,4 @@
 //! C and C++ language extraction configs.
-//!
-//! Ported from `src/extraction/languages/c-cpp.ts`.
 
 use std::borrow::Cow;
 use std::collections::{HashSet, VecDeque};
@@ -24,17 +22,15 @@ use crate::types::{NodeKind, Visibility};
 
 /// One-pass, memoized C/C++ access-specifier resolution.
 ///
-/// Returns the parent's first `access_specifier` (TS `getVisibility` parity:
-/// the TS loop returns on the first specifier it finds and applies it to every
-/// member). The naive port scanned the parent's children *per member*, and
-/// `Node::child(i)` re-walks the child list from the start each call, so a
-/// class/struct body was O(members^2). On a macro-confused parse or a giant
-/// generated aggregate (tens of thousands of siblings under one node) that
-/// quadratic blows up into minutes of pure-CPU spin — the codegraph indexing
-/// hang. Here the parent's verdict is computed once via a single O(children)
-/// cursor pass and memoized per parent in a thread-local, so the first member
-/// pays O(children) and the rest are O(1). Measured ~20,000x faster than the
-/// per-member scan on a 25k-member aggregate.
+/// A member's visibility is the nearest `access_specifier` that precedes it in
+/// the same body; members before any specifier get `None`. Scanning the
+/// parent's children per member with `Node::child(i)` (which re-walks the child
+/// list from the start each call) made a class/struct body O(members^2). On a
+/// macro-confused parse or a giant generated aggregate (tens of thousands of
+/// siblings under one node) that quadratic blows up into minutes of pure-CPU
+/// spin — the codegraph indexing hang. Here the parent's specifiers are
+/// collected once via a single O(children) cursor pass and memoized per parent
+/// in a thread-local; each member then binary-searches them by start byte.
 ///
 /// Correctness: `Node::id()` is a pointer, unique only within one live tree, so
 /// the memo is scoped to the current tree. Extraction runs one tree at a time
@@ -42,18 +38,21 @@ use crate::types::{NodeKind, Visibility};
 /// sequentially in its blocking task), so a change in the tree's root id means
 /// a new file — the memo is dropped and rebuilt, preventing any cross-file id
 /// collision.
+/// Start byte and visibility of each access specifier in a body, in source order.
+type Specifiers = Vec<(usize, Visibility)>;
+
 fn cpp_visibility_for(
     parent: SyntaxNode<'_>,
-    _node: SyntaxNode<'_>,
+    node: SyntaxNode<'_>,
     source: &str,
 ) -> Option<Visibility> {
     thread_local! {
-        // (current tree root id, parent id -> first-access-specifier verdict).
-        // `None` verdict is cached too, so a specifier-less aggregate is not
-        // rescanned once per member.
+        // (current tree root id, parent id -> (start byte, visibility) of each
+        // access specifier in source order). An empty list is cached too, so a
+        // specifier-less aggregate is not rescanned once per member.
         static VISIBILITY_CACHE: std::cell::RefCell<(
             usize,
-            std::collections::HashMap<usize, Option<Visibility>>,
+            std::collections::HashMap<usize, Specifiers>,
         )> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
     }
 
@@ -66,44 +65,34 @@ fn cpp_visibility_for(
     let parent_id = parent.id();
 
     VISIBILITY_CACHE.with(|cell| {
-        {
-            let borrowed = cell.borrow();
-            if borrowed.0 == root_id {
-                if let Some(verdict) = borrowed.1.get(&parent_id) {
-                    return *verdict;
-                }
-            }
-        }
-
-        // Single O(children) pass: the first `access_specifier` wins (TS parity).
-        let mut verdict: Option<Visibility> = None;
-        let mut cursor = parent.walk();
-        for child in parent.children(&mut cursor) {
-            if child.kind() == "access_specifier" {
-                let text = get_node_text(child, source);
-                if text.contains("public") {
-                    verdict = Some(Visibility::Public);
-                    break;
-                }
-                if text.contains("private") {
-                    verdict = Some(Visibility::Private);
-                    break;
-                }
-                if text.contains("protected") {
-                    verdict = Some(Visibility::Protected);
-                    break;
-                }
-            }
-        }
-
         let mut borrowed = cell.borrow_mut();
         if borrowed.0 != root_id {
             // New tree (new file) on this worker thread — drop stale entries.
             borrowed.0 = root_id;
             borrowed.1.clear();
         }
-        borrowed.1.insert(parent_id, verdict);
-        verdict
+        let specifiers = borrowed.1.entry(parent_id).or_insert_with(|| {
+            let mut cursor = parent.walk();
+            parent
+                .children(&mut cursor)
+                .filter(|child| child.kind() == "access_specifier")
+                .filter_map(|child| {
+                    let text = get_node_text(child, source);
+                    let visibility = if text.contains("public") {
+                        Visibility::Public
+                    } else if text.contains("private") {
+                        Visibility::Private
+                    } else if text.contains("protected") {
+                        Visibility::Protected
+                    } else {
+                        return None;
+                    };
+                    Some((child.start_byte(), visibility))
+                })
+                .collect()
+        });
+        let preceding = specifiers.partition_point(|(start, _)| *start < node.start_byte());
+        preceding.checked_sub(1).map(|i| specifiers[i].1)
     })
 }
 
@@ -437,7 +426,7 @@ fn looks_like_cuda_source(source: &str) -> bool {
         .any(|marker| source.contains(marker))
 }
 
-/// Shared `extractImport` body for C / C++ / (also reused by ObjC in TS shape):
+/// Shared `extract_import` body for C / C++:
 /// `#include <stdio.h>` / `#include "myheader.h"`.
 fn extract_include_import(node: SyntaxNode<'_>, source: &str) -> ImportOutcome {
     let import_text = get_node_text(node, source).trim();
@@ -445,7 +434,6 @@ fn extract_include_import(node: SyntaxNode<'_>, source: &str) -> ImportOutcome {
         .into_iter()
         .find(|c| c.kind() == "system_lib_string")
     {
-        // TS: .replace(/^<|>$/g, '')
         let text = get_node_text(system_lib, source);
         let text = text.strip_prefix('<').unwrap_or(text);
         let text = text.strip_suffix('>').unwrap_or(text);
@@ -635,11 +623,6 @@ impl LanguageExtractor for CppExtractor {
     }
 
     fn get_visibility(&self, node: SyntaxNode<'_>, source: &str) -> Option<Visibility> {
-        // Delegates to the memoized one-pass resolver. The naive port scanned
-        // the parent's children per member with `parent.child(i)` (which
-        // re-walks from child 0 each call), making a class/struct body
-        // O(members^2) and hanging the indexer on huge/misparsed aggregates.
-        // See `cpp_visibility_for` for the O(children)-per-parent fix.
         let parent = node.parent()?;
         cpp_visibility_for(parent, node, source)
     }
@@ -701,15 +684,49 @@ public:
             .iter()
             .find(|n| n.name == "hide")
             .expect("hide method extracted");
-        // TS parity: the first access specifier applies to every member.
         assert_eq!(hide.visibility, Some(Visibility::Public));
     }
 
     #[test]
+    fn cpp_visibility_follows_nearest_preceding_specifier() {
+        let source = "class Widget {
+    void before();
+public:
+    void show();
+private:
+    void secret();
+protected:
+    void hook();
+public:
+    void again();
+};
+";
+        let result = TreeSitterExtractor::new(
+            "src/widget.cpp",
+            source,
+            Some(Language::Cpp),
+            Some(&CppExtractor),
+        )
+        .extract();
+        assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
+        let visibility = |name: &str| {
+            result
+                .nodes
+                .iter()
+                .find(|n| n.name == name)
+                .unwrap_or_else(|| panic!("{name} extracted"))
+                .visibility
+        };
+        assert_eq!(visibility("before"), None);
+        assert_eq!(visibility("show"), Some(Visibility::Public));
+        assert_eq!(visibility("secret"), Some(Visibility::Private));
+        assert_eq!(visibility("hook"), Some(Visibility::Protected));
+        assert_eq!(visibility("again"), Some(Visibility::Public));
+    }
+
+    #[test]
     fn cpp_visibility_none_without_specifier() {
-        // A struct body with no access specifier yields no explicit visibility
-        // (matches the TS getVisibility which returns undefined). This is the
-        // path that used to run the full O(n^2) scan.
+        // A struct body with no access specifier yields no explicit visibility.
         let source = "struct Bag {
     int a();
     int b();
@@ -1125,7 +1142,7 @@ union Value {
 
     #[test]
     fn cpp_multi_arg_defining_macro_still_recovers_first_arg() {
-        // #1172 parity: a multi-arg defining macro recovers the first arg as
+        // #1172: a multi-arg defining macro recovers the first arg as
         // the name and treats the rest as real parameters.
         let source =
             "#define DEFINE_KERNEL(name, T) void name(T x)\nDEFINE_KERNEL(run_kernel, int) { }\n";

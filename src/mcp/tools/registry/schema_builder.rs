@@ -17,7 +17,7 @@ pub(in crate::mcp::tools::registry) fn read_only_annotations() -> Option<ToolAnn
 }
 
 /// Build a `{ type, description }` property schema map (ordered keys:
-/// type, description, enum?, default? — matching the TS literal order).
+/// type, description, enum?, default?).
 pub(in crate::mcp::tools::registry) fn prop_map(
     prop_type: &str,
     description: &str,
