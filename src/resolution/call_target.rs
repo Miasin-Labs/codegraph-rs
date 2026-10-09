@@ -37,19 +37,6 @@ pub(crate) fn admits(reference: &UnresolvedRef, target: &Node, resolved_by: Reso
             reference.reference_name.contains('.')
                 || receiver_was_dropped(reference.metadata.as_ref())
         }
-        // `a.b().m()` runs a method: JS/TS and Go have no nested namespaces
-        // a function could be reached through.
-        NodeKind::Function => {
-            !(receiver_was_dropped(reference.metadata.as_ref())
-                && matches!(
-                    reference.language,
-                    Language::Typescript
-                        | Language::Tsx
-                        | Language::Javascript
-                        | Language::Jsx
-                        | Language::Go
-                ))
-        }
         _ => true,
     };
     kind_admitted && share_runtime(reference.language, target.language)
