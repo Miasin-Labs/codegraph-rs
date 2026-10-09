@@ -13,12 +13,20 @@
 //! Eloquent call it forwards; nothing else is guessed. An untyped one is
 //! left to the name rules.
 
+mod access;
 mod chain;
 mod facts;
 
+pub(crate) use access::match_access;
 use chain::{Chain, Head, Link};
 use facts::{Binding, FileTypes, Member, ScopeKind, Written, file_types};
 
+use crate::resolution::frameworks::laravel::auth::{
+    is_auth_facade,
+    is_request,
+    is_request_class,
+    user_model,
+};
 use crate::resolution::frameworks::laravel::eloquent::{
     self,
     FactoryCall,
@@ -42,6 +50,7 @@ use crate::resolution::php_classes::{
     find_declared,
     find_method,
     lineage,
+    qualified_name,
 };
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::types::{EdgeKind, Language, Node, NodeKind, is_php_function_call};
@@ -63,6 +72,10 @@ enum PhpType {
     Many(Node),
     /// The model's factory; `many` after `count(n)`.
     Factory { model: Node, many: bool },
+    /// Laravel's auth guard (`auth()`, the `Auth` facade).
+    Guard,
+    /// Laravel's current request.
+    Request,
 }
 
 /// What a variable name stands for in a scope.
@@ -138,12 +151,26 @@ impl Infer<'_> {
             Head::This => PhpType::Object(enclosing_class(at.file, at.line, self.context)?),
             Head::Var(name) => self.variable(name, at, depth)?,
             Head::Static { class, method } => {
-                let class = class_named(class, at.file, at.line, self.context)?;
-                self.static_call(class, method)?
+                match class_named(class, at.file, at.line, self.context) {
+                    Some(class) => self.static_call(class, method)?,
+                    None if is_auth_facade(&qualified_name(
+                        class,
+                        at.file,
+                        at.line,
+                        self.context,
+                    )) =>
+                    {
+                        self.returns(&PhpType::Guard, method)?
+                    }
+                    None => return None,
+                }
             }
             Head::New(class) => {
                 PhpType::Object(class_named(class, at.file, at.line, self.context)?)
             }
+            Head::Function("auth") => PhpType::Guard,
+            Head::Function("request") => PhpType::Request,
+            Head::Function(_) => return None,
         };
         self.links(ty, &chain.links, depth)
     }
@@ -275,9 +302,13 @@ impl Infer<'_> {
                         }
                     }
                 }
-                Member::Class(name) => {
-                    class_named(name, file, written.line, self.context).map(PhpType::Object)
-                }
+                Member::Class(name) => match class_named(name, file, written.line, self.context) {
+                    Some(class) => Some(PhpType::Object(class)),
+                    None => {
+                        is_request_class(&qualified_name(name, file, written.line, self.context))
+                            .then_some(PhpType::Request)
+                    }
+                },
                 Member::Each(name) => {
                     class_named(name, file, written.line, self.context).map(PhpType::Many)
                 }
@@ -401,6 +432,9 @@ impl Infer<'_> {
                 if let Some(found) = find_declared(&lineage, method, self.context) {
                     return self.method_returns(&found, class);
                 }
+                if is_request(&lineage) {
+                    return self.returns(&PhpType::Request, method);
+                }
                 if !is_model(&lineage) {
                     return None;
                 }
@@ -434,6 +468,11 @@ impl Infer<'_> {
                 }
             }
             PhpType::Many(model) => Some(of_model(collection_returns(method)?, model.clone())),
+            PhpType::Guard if method == "guard" => Some(PhpType::Guard),
+            PhpType::Guard | PhpType::Request if method == "user" => {
+                user_model(self.context).map(PhpType::Object)
+            }
+            PhpType::Guard | PhpType::Request => None,
             PhpType::Factory { model, many } => Some(match factory_call(method) {
                 FactoryCall::Build if *many => PhpType::Many(model.clone()),
                 FactoryCall::Build => PhpType::Object(model.clone()),
@@ -512,7 +551,7 @@ impl Infer<'_> {
                 };
                 Some(eloquent::edge(reference, &target, method, over, &scopes))
             }
-            PhpType::Many(_) => None,
+            PhpType::Many(_) | PhpType::Guard | PhpType::Request => None,
             PhpType::Factory { model, .. } => {
                 let factory = class_named(
                     &factory_class_name(&model),

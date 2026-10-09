@@ -163,6 +163,7 @@ impl<'a> TreeSitterExtractor<'a> {
         if ext.visit_node(node, self) {
             return;
         }
+        self.record_accesses(node);
 
         // Pascal-specific AST handling
         if self.language == Language::Pascal && self.visit_pascal_node(node) {
