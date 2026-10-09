@@ -67,6 +67,9 @@ impl ReferenceResolver {
             imp.local_name == r.reference_name
                 || r.reference_name
                     .starts_with(&format!("{}.", imp.local_name))
+                || (r.language == Language::Php
+                    && r.reference_name
+                        .starts_with(&format!("{}::", imp.local_name)))
         })
     }
 

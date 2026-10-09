@@ -226,7 +226,7 @@ impl ResolutionContext for SnapshotContext {
         leaves
     }
 
-    fn get_rust_file_derived(
+    fn get_file_derived(
         &self,
         file_path: &str,
         kind: &'static str,
@@ -234,7 +234,7 @@ impl ResolutionContext for SnapshotContext {
     ) -> Arc<dyn std::any::Any + Send + Sync> {
         let key = (file_path.to_string(), kind);
         if let Some(cached) = self
-            .rust_derived_cache
+            .file_derived_cache
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(&key)
@@ -243,7 +243,7 @@ impl ResolutionContext for SnapshotContext {
         }
         // Derived without the lock held: deriving reads other caches.
         let derived = derive();
-        self.rust_derived_cache
+        self.file_derived_cache
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(key, Arc::clone(&derived));

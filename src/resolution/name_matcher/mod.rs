@@ -57,7 +57,8 @@ pub use rust_path::{
 };
 
 use crate::resolution::call_target;
-use crate::resolution::types::{ResolutionContext, ResolvedRef, UnresolvedRef};
+use crate::resolution::php_classes::{self, StaticCall};
+use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::types::Node;
 
 /// Match all strategies in order of confidence
@@ -118,6 +119,20 @@ pub fn match_reference_full_hints(
         && reference.reference_name.starts_with('.')
     {
         return arkui::match_attribute_helper(reference, context);
+    }
+
+    // PHP `Class::m()`: the method of that project class or of what it
+    // inherits, never a namesake on another class.
+    if let Some(call) = php_classes::static_call(reference, context) {
+        let StaticCall::Method(method) = call else {
+            return None;
+        };
+        return Some(ResolvedRef {
+            original: reference.clone(),
+            target_node_id: method.id,
+            confidence: 0.95,
+            resolved_by: ResolvedBy::QualifiedName,
+        });
     }
 
     let admitted = |result: Option<ResolvedRef>| {

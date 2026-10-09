@@ -7,7 +7,7 @@
 //! (`fn f<T>`, `impl<R: Read>`, `struct S<W>`, `trait Tr<A>`, `enum`,
 //! `union`, `type`) are read from its text once, with the lines each item
 //! spans, and kept per file by the resolution context
-//! ([`ResolutionContext::get_rust_file_derived`]).
+//! ([`ResolutionContext::get_file_derived`]).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -91,7 +91,7 @@ pub(in crate::resolution::name_matcher) fn supertraits(
     file: &str,
     context: &dyn ResolutionContext,
 ) -> Vec<String> {
-    let derived = context.get_rust_file_derived(file, "rust-supertraits", &mut || {
+    let derived = context.get_file_derived(file, "rust-supertraits", &mut || {
         let found = context
             .read_file_arc(file)
             .map(|source| scan_supertraits(&source))
@@ -173,7 +173,7 @@ fn scan_supertraits(source: &str) -> HashMap<String, Vec<String>> {
 /// The file's generic scopes, scanned once per file and kept by the
 /// resolution context.
 fn file_scopes(file: &str, context: &dyn ResolutionContext) -> FileDerived {
-    context.get_rust_file_derived(file, "rust-generic-scopes", &mut || {
+    context.get_file_derived(file, "rust-generic-scopes", &mut || {
         let scopes = context
             .read_file_arc(file)
             .map(|source| scan(&source))

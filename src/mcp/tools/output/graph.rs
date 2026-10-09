@@ -94,9 +94,10 @@ pub(in crate::mcp::tools) fn group_by_file<'a>(
 /// unrelated same-named definitions read as one list. `dispatch` says the
 /// hop is not a static call: `dynamic` (a call on `dyn Trait`), `generic`
 /// (on a `T: Trait`), `implementation` (a trait method to an
-/// implementation of it, which such calls may run). When `depth` is above 1
-/// each row has its `hop`, and from hop 2 on `via`: the qualified name of
-/// the previous hop's row it was reached through.
+/// implementation of it, which such calls may run), `eloquent` (a Laravel
+/// model's static call its query builder runs, `User::find(..)`). When
+/// `depth` is above 1 each row has its `hop`, and from hop 2 on `via`: the
+/// qualified name of the previous hop's row it was reached through.
 #[derive(Debug, Clone, Serialize)]
 pub(in crate::mcp::tools) struct CallRow {
     #[serde(flatten)]
@@ -118,6 +119,7 @@ pub(in crate::mcp::tools) fn dispatch_label(edge: &crate::types::Edge) -> Option
     match metadata.get("dispatch").and_then(serde_json::Value::as_str) {
         Some("dynamic") => Some("dynamic"),
         Some("generic") => Some("generic"),
+        Some("eloquent") => Some("eloquent"),
         _ => (metadata
             .get("synthesizedBy")
             .and_then(serde_json::Value::as_str)
@@ -596,7 +598,7 @@ pub(in crate::mcp::tools) fn calls_output_schema(kind: &str) -> Value {
     let mut call_row = symbol_ref_schema();
     call_row["properties"]["target"] = json!({ "type": "string" });
     call_row["properties"]["dispatch"] =
-        json!({ "enum": ["dynamic", "generic", "implementation"] });
+        json!({ "enum": ["dynamic", "generic", "implementation", "eloquent"] });
     call_row["properties"]["hop"] = json!({ "type": "integer" });
     call_row["properties"]["via"] = json!({ "type": "string" });
     let rows = json!({ "type": "array", "items": call_row });

@@ -426,12 +426,12 @@ pub trait ResolutionContext {
     fn get_rust_use_leaves(&self, file_path: &str) -> Arc<[RustUse]> {
         rust_use_leaves(&self.get_nodes_in_file(file_path)).into()
     }
-    /// Something per-reference Rust resolution derives once from a whole
-    /// file (its generic parameter scopes, the `use`s inside its macro
-    /// calls), under `kind`. The production contexts keep it per file for
+    /// Something per-reference resolution derives once from a whole file
+    /// (a Rust file's generic parameter scopes or the `use`s inside its
+    /// macro calls, a PHP file's namespace and class heads), under `kind`. The production contexts keep it per file for
     /// their lifetime, like [`Self::get_rust_fn_local_uses`]; the default
     /// derives it on every call.
-    fn get_rust_file_derived(
+    fn get_file_derived(
         &self,
         _file_path: &str,
         _kind: &'static str,

@@ -382,8 +382,14 @@ pub fn match_method_call_hinted(
             &methods
         };
 
-        // If only one same-language method with this name exists, use it
-        if target_methods.len() == 1 && target_methods[0].language == reference.language {
+        // If only one same-language method with this name exists, use it.
+        // Not for PHP: there the name is mostly a framework method the
+        // project happens to define once (`$model->save()` on
+        // `UploadFile::save`; ~36% right on two Laravel apps, 2026-10).
+        if target_methods.len() == 1
+            && target_methods[0].language == reference.language
+            && reference.language != Language::Php
+        {
             return Some(ResolvedRef {
                 original: reference.clone(),
                 target_node_id: target_methods[0].id.clone(),

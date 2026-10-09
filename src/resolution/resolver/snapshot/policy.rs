@@ -209,6 +209,10 @@ impl ResolutionPolicy for SnapshotContext {
                 || reference
                     .reference_name
                     .starts_with(&format!("{}.", import.local_name))
+                || (reference.language == Language::Php
+                    && reference
+                        .reference_name
+                        .starts_with(&format!("{}::", import.local_name)))
         })
     }
 }

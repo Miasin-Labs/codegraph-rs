@@ -322,7 +322,7 @@ pub(super) fn macro_level_uses(context: &dyn ResolutionContext, file: &str) -> A
     if locals.is_empty() {
         return Arc::default();
     }
-    let derived = context.get_rust_file_derived(file, "rust-macro-level-uses", &mut || {
+    let derived = context.get_file_derived(file, "rust-macro-level-uses", &mut || {
         let uses: Vec<UseLeaf> = locals
             .iter()
             .filter(|local| {
@@ -432,7 +432,7 @@ fn reexported_module(
     }
     if depth == 0 {
         let key = format!("{}\0{}\0{name}", module.crate_key, module.module.join("::"));
-        let cached = context.get_rust_file_derived(&key, "rust-reexported-module", &mut || {
+        let cached = context.get_file_derived(&key, "rust-reexported-module", &mut || {
             Arc::new(reexported_module_uncached(context, module, name, depth))
         });
         return cached
