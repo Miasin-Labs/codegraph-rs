@@ -280,6 +280,15 @@ cargo test --workspace
   other language 0 (were 886+13 monica, 851+82 foundations2), Rust edges
   identical; known real losses: PyO3 Python→Rust, names only an unfollowed
   workspace re-export binds.
+- **Name guesses are measured against a compiler** (`tools/resolution-precision/`,
+  SCIP from rust-analyzer/scip-typescript/scip-python/scip-go; 2026-10, 10
+  corpora, this repo left out of the Rust figures): typed and scoped
+  strategies are 96–100% right; the guesses are not — receiver-word overlap
+  (`instance-method@0.65`) 27–35% (Go 80%), the best of several same-named
+  (`exact-match@0.40/0.70`) 17–47% (Go 0.70: 98%), the sole same-named
+  (`exact-match@0.90`) 80–97%; most misses are std/dependency methods (`.map`,
+  `.get`, `.append`) landed on a same-named project method. Re-run it before
+  changing a guess.
 - **`new X(…).m()` resolves to `X::m`** (`name_matcher/constructed.rs`;
   Java/Kotlin/C#/JS/TS/PHP): the one method of project class `X`, the
   caller's file first, then the imported class; else nothing (older
@@ -302,6 +311,28 @@ cargo test --workspace
   `instantiates`; MCP rows say `dispatch: "eloquent"`). PHP instance calls
   with an unknown receiver no longer take the sole same-named project
   method (~36% right on monica/foundations2).
+- **PHP `f()` resolves by PHP's function-name rules, never by name guess**
+  (`resolution/php_functions.rs`, run first in `resolver/engine.rs` for refs
+  extraction marks `phpFunction` — `$this->m()` is also named bare `m`, so
+  only the marker says "function call"). `use function A\f [as g]` binds the
+  name alone; else `N\f` in namespace `N`, then global `f`; `\A\f()` is
+  absolute, `A\f()` namespace/import-relative; names compare
+  case-insensitively. Only a PHP `function` node is a target (methods of
+  anonymous classes are methods: `methods_are_top_level`); a built-in or
+  vendor helper (`empty`, `count`, `now`, `request`, `config`) stays
+  unresolved as written, for external resolution. Old-vs-new: bare calls →
+  methods 0 (were 4 monica, 1,053 foundations2, 4,947 laravel/framework, all
+  wrong); project-function edges kept (222 monica), +2,096 laravel/framework.
+- **Laravel routes are read from the syntax tree** (`frameworks/laravel/routes.rs`;
+  framework resolvers get the parsed tree through `FrameworkResolver::extract_parsed`,
+  the others still read text). A route node is `METHOD /full/path` (group
+  `prefix`/`name`/`middleware`/`controller`/`namespace`, chained or array form; resources
+  expand to one node per action, `PUT|PATCH` style), its `decorators` are its middleware
+  as written, outer groups first (`can()` → `can:a,m`); `post_extract` applies the
+  prefix/middleware of files `bootstrap/app.php` (`withRouting`) or a provider
+  (`->group(base_path(..))`) mount, and `require`d route files. Node ids hold the URI as
+  the route call writes it, so mounts never change them. Handlers are `Class@method`,
+  resolved through the route file's imports.
 - **Rust `recv.m()` resolves on the receiver's inferred type, `Type::m()` only
   on a project type named `Type`** (`name_matcher/rust_method.rs`, inference
   in `name_matcher/receiver/rust/`). A type the project doesn't define runs no

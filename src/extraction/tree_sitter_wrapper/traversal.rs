@@ -10,41 +10,54 @@ use crate::extraction::tree_sitter_types::{ClassLikeKind, ClassMemberKind, NodeE
 use crate::types::{ExtractionError, ExtractionResult, Language, Node, NodeKind, Severity};
 
 impl<'a> TreeSitterExtractor<'a> {
-    pub fn extract(mut self) -> ExtractionResult {
+    pub fn extract(self) -> ExtractionResult {
+        self.extract_with_tree().0
+    }
+
+    /// [`Self::extract`], also handing back the syntax tree when it was parsed
+    /// from the source as given (`None` when a language's `pre_parse` rewrote
+    /// it, so the tree's byte offsets would not index `source`).
+    pub fn extract_with_tree(mut self) -> (ExtractionResult, Option<tree_sitter::Tree>) {
         let start_time = now_ms();
 
         if !is_language_supported(self.language) {
-            return ExtractionResult {
-                nodes: vec![],
-                edges: vec![],
-                unresolved_references: vec![],
-                errors: vec![ExtractionError {
-                    message: format!("Unsupported language: {}", self.language),
-                    file_path: Some(self.file_path.clone()),
-                    line: None,
-                    column: None,
-                    severity: Severity::Error,
-                    code: Some("unsupported_language".to_string()),
-                }],
-                duration_ms: (now_ms() - start_time) as f64,
-            };
+            return (
+                ExtractionResult {
+                    nodes: vec![],
+                    edges: vec![],
+                    unresolved_references: vec![],
+                    errors: vec![ExtractionError {
+                        message: format!("Unsupported language: {}", self.language),
+                        file_path: Some(self.file_path.clone()),
+                        line: None,
+                        column: None,
+                        severity: Severity::Error,
+                        code: Some("unsupported_language".to_string()),
+                    }],
+                    duration_ms: (now_ms() - start_time) as f64,
+                },
+                None,
+            );
         }
 
         let Some(mut parser) = create_parser(self.language) else {
-            return ExtractionResult {
-                nodes: vec![],
-                edges: vec![],
-                unresolved_references: vec![],
-                errors: vec![ExtractionError {
-                    message: format!("Failed to get parser for language: {}", self.language),
-                    file_path: Some(self.file_path.clone()),
-                    line: None,
-                    column: None,
-                    severity: Severity::Error,
-                    code: Some("parser_error".to_string()),
-                }],
-                duration_ms: (now_ms() - start_time) as f64,
-            };
+            return (
+                ExtractionResult {
+                    nodes: vec![],
+                    edges: vec![],
+                    unresolved_references: vec![],
+                    errors: vec![ExtractionError {
+                        message: format!("Failed to get parser for language: {}", self.language),
+                        file_path: Some(self.file_path.clone()),
+                        line: None,
+                        column: None,
+                        severity: Severity::Error,
+                        code: Some("parser_error".to_string()),
+                    }],
+                    duration_ms: (now_ms() - start_time) as f64,
+                },
+                None,
+            );
         };
 
         let parsed_source = self
@@ -52,7 +65,8 @@ impl<'a> TreeSitterExtractor<'a> {
             .map(|extractor| extractor.pre_parse(self.source, &self.file_path))
             .unwrap_or_else(|| std::borrow::Cow::Borrowed(self.source));
 
-        match parser.parse(parsed_source.as_ref(), None) {
+        let tree = parser.parse(parsed_source.as_ref(), None);
+        match &tree {
             Some(tree) => {
                 // Create file node representing the source file
                 let file_node = Node {
@@ -118,13 +132,15 @@ impl<'a> TreeSitterExtractor<'a> {
             }
         }
 
-        ExtractionResult {
+        let tree = tree.filter(|_| matches!(parsed_source, std::borrow::Cow::Borrowed(_)));
+        let result = ExtractionResult {
             nodes: self.nodes,
             edges: self.edges,
             unresolved_references: self.unresolved_references,
             errors: self.errors,
             duration_ms: (now_ms() - start_time) as f64,
-        }
+        };
+        (result, tree)
     }
 
     /// Visit a node and extract information.
