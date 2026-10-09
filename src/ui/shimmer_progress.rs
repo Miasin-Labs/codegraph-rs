@@ -1,19 +1,8 @@
 //! Shimmer progress UI — animated phase/progress display during indexing.
 //!
-//! Ported from `src/ui/shimmer-progress.ts` (front-end) and
-//! `src/ui/shimmer-worker.ts` (render worker). The Node `worker_threads`
-//! Worker becomes a `std::thread` fed over a `crossbeam-channel`; the
-//! ANSI escape logic is ported verbatim (the escape strings were already
-//! inlined in the TS worker — no `sisteransi` usage to translate; the
-//! `fast-string-width` dependency in package.json is unused by the UI, so
-//! no string-width calculation is needed here).
-//!
-//! Why a dedicated thread: in Node, `process.stdout` writes from a worker
-//! are proxied through the main thread's event loop — so if the main
-//! thread is blocked (e.g. SQLite), the animation freezes; the TS worker
-//! bypasses that with `fs.writeSync(1, ...)`. In Rust the render thread
-//! writes to stdout directly (a plain syscall), which achieves the same
-//! independence from the indexing thread.
+//! The renderer is a `std::thread` fed over a `crossbeam-channel`. It writes
+//! to stdout directly, so the animation keeps running while the indexing
+//! thread is blocked (e.g. in SQLite).
 
 use std::io::Write;
 use std::thread::JoinHandle;
@@ -24,7 +13,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use super::glyphs::{Glyphs, get_glyphs};
 use super::types::{ShimmerMainMessage, ShimmerWorkerMessage};
 
-/// Phase id → human-readable display name (mirrors `PHASE_NAMES`).
+/// Phase id → human-readable display name.
 const PHASE_NAMES: &[(&str, &str)] = &[
     ("scanning", "Scanning files"),
     ("parsing", "Parsing code"),
@@ -32,10 +21,8 @@ const PHASE_NAMES: &[(&str, &str)] = &[
     ("resolving", "Resolving refs"),
 ];
 
-/// Progress callback payload (mirrors the `IndexProgress` interface
-/// declared in `shimmer-progress.ts`).
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// Progress callback payload.
+#[derive(Debug, Clone)]
 pub struct IndexProgress {
     pub phase: String,
     pub current: u64,
@@ -43,12 +30,12 @@ pub struct IndexProgress {
 }
 
 // ============================================================
-// Worker (port of shimmer-worker.ts)
+// Worker
 // ============================================================
 
 const ANIM_INTERVAL: i64 = 150;
 const FRAMES_PER_GLYPH: i64 = 3;
-/// Render tick — the TS worker re-renders on a 50 ms `setInterval`.
+/// Render tick.
 const TICK_MS: u64 = 50;
 
 const RST: &str = "\x1b[0m";
@@ -56,7 +43,7 @@ const DM: &str = "\x1b[2m";
 const GRN: &str = "\x1b[32m";
 const BOLD: &str = "\x1b[1m";
 
-/// Epoch milliseconds (`Date.now()` parity).
+/// Epoch milliseconds.
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -64,9 +51,7 @@ fn now_ms() -> i64 {
         .as_millis() as i64
 }
 
-/// Write directly to stdout and flush. The TS worker uses
-/// `fs.writeSync(1, ...)` to bypass the main-thread event-loop proxy; a
-/// direct locked write + flush from this thread is the Rust equivalent.
+/// Write directly to stdout and flush.
 fn write_stdout(s: &str) {
     let stdout = std::io::stdout();
     let mut lock = stdout.lock();
@@ -90,8 +75,7 @@ fn shimmer_color(frame: i64) -> String {
     format!("\x1b[38;2;{r};{g};{b}m{BOLD}")
 }
 
-/// `n.toLocaleString()` parity — comma-grouped thousands (en-US style,
-/// which is what Node's default locale renders in the published CLI).
+/// Comma-grouped thousands (`1,234,567`).
 fn format_number(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
@@ -128,7 +112,7 @@ fn render_bar(frame: i64, filled: i64, empty: i64, g: &Glyphs) -> String {
     bar
 }
 
-/// Mutable render state (the TS worker's module-level `let`s).
+/// Mutable render state.
 struct WorkerState {
     current_message: String,
     current_percent: i32,
@@ -193,7 +177,7 @@ fn finish_phase(state: &mut WorkerState, g: &Glyphs) {
 }
 
 /// Render loop — independent of the indexing thread. Re-renders every
-/// 50 ms (the TS `setInterval`) and reacts to channel messages.
+/// `TICK_MS` and reacts to channel messages.
 fn worker_loop(
     start_time: i64,
     rx: Receiver<ShimmerWorkerMessage>,
@@ -212,7 +196,6 @@ fn worker_loop(
         let timeout = next_tick.saturating_duration_since(Instant::now());
         match rx.recv_timeout(timeout) {
             Ok(ShimmerWorkerMessage::Update {
-                phase: _,
                 phase_name,
                 percent,
                 count,
@@ -237,19 +220,17 @@ fn worker_loop(
                     next_tick = now + tick;
                 }
             }
-            // Front-end dropped without stop() — exit quietly
-            // (worker.terminate() equivalent).
+            // Front-end dropped without stop() — exit quietly.
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
 }
 
 // ============================================================
-// Front-end (port of shimmer-progress.ts)
+// Front-end
 // ============================================================
 
-/// Handle to the shimmer progress display (the TS `ShimmerProgress`
-/// object literal with `onProgress`/`stop`).
+/// Handle to the shimmer progress display.
 pub struct ShimmerProgress {
     last_phase: String,
     /// Percent of the last update sent, and when it went.
@@ -262,12 +243,11 @@ pub struct ShimmerProgress {
     handle: Option<JoinHandle<()>>,
 }
 
-/// Spawn the render worker thread and return the progress handle
-/// (mirrors `createShimmerProgress()`).
+/// Spawn the render worker thread and return the progress handle.
 pub fn create_shimmer_progress() -> ShimmerProgress {
     let (tx_worker, rx_worker) = unbounded::<ShimmerWorkerMessage>();
     let (tx_main, rx_main) = unbounded::<ShimmerMainMessage>();
-    let start_time = now_ms(); // workerData.startTime
+    let start_time = now_ms();
 
     let handle = std::thread::Builder::new()
         .name("shimmer-worker".to_string())
@@ -336,17 +316,15 @@ impl ShimmerProgress {
             .map(|(_, name)| (*name).to_string())
             .unwrap_or_else(|| self.last_phase.clone());
         let _ = self.tx.send(ShimmerWorkerMessage::Update {
-            phase: self.last_phase.clone(),
             phase_name,
             percent,
             count,
         });
     }
 
-    /// Stop the renderer: finish the current phase, wait (up to the same
-    /// 2-second timeout as the TS version) for the worker's `stopped`
-    /// acknowledgment, then join. On timeout the thread is detached —
-    /// the closest equivalent of `worker.terminate()`.
+    /// Stop the renderer: finish the current phase, wait up to 2 seconds
+    /// for the worker's `Stopped` acknowledgment, then join. On timeout the
+    /// thread is detached.
     pub fn stop(mut self) {
         self.flush_pending();
         let _ = self.tx.send(ShimmerWorkerMessage::Stop);
@@ -357,7 +335,7 @@ impl ShimmerProgress {
                 }
             }
             Err(_) => {
-                // Timed out or worker gone — detach (terminate-equivalent).
+                // Timed out or worker gone — detach.
                 self.handle.take();
             }
         }
@@ -369,7 +347,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn format_number_groups_thousands_like_to_locale_string() {
+    fn format_number_groups_thousands() {
         assert_eq!(format_number(0), "0");
         assert_eq!(format_number(999), "999");
         assert_eq!(format_number(1000), "1,000");
@@ -377,10 +355,10 @@ mod tests {
     }
 
     #[test]
-    fn lerp_matches_math_round_behavior() {
+    fn lerp_rounds_half_up() {
         assert_eq!(lerp(160, 251, 0.0), 160);
         assert_eq!(lerp(160, 251, 1.0), 251);
-        assert_eq!(lerp(0, 10, 0.55), 6); // 5.5 rounds half-up like Math.round
+        assert_eq!(lerp(0, 10, 0.55), 6); // 5.5 rounds half-up
     }
 
     #[test]
