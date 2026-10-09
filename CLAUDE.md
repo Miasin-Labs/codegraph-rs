@@ -485,6 +485,14 @@ cargo test --workspace
    `NodeKind` now has **27** variants (`Macro` for `macro_rules!` defs,
    `Section` for Markdown headings); `map_node_kind` (analysis bridge) maps
    both to `None` — neither is callable analysis code.
+ - **Shared helpers, not copies.** Epoch milliseconds come from
+   `crate::utils::now_ms()`. Installer targets that keep codegraph under a JSON
+   `mcpServers` object go through `targets/shared.rs`
+   (`write_mcp_servers_entry` / `remove_mcp_servers_entry` /
+   `json_config_snippet`; JSONC files via `upsert_jsonc_entry` /
+   `remove_jsonc_entry`); a target file holds only its paths, entry shape,
+   detection heuristic, and leftovers to clean. `tests/installer_targets_test/golden.txt`
+   pins every target's output byte for byte (`CODEGRAPH_UPDATE_GOLDEN=1`).
 
 ## Markdown documents
 

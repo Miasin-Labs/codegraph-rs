@@ -26,8 +26,6 @@ mod antigravity;
 mod claude;
 #[path = "installer_targets_test/codex.rs"]
 mod codex;
-#[path = "installer_targets_test/config_writer.rs"]
-mod config_writer;
 #[path = "installer_targets_test/contract.rs"]
 mod contract;
 #[path = "installer_targets_test/copilot_cli.rs"]

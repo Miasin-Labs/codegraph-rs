@@ -24,16 +24,16 @@
 use std::fs;
 use std::path::PathBuf;
 
-use serde_json::{Map, Value, json};
-
 use super::shared::{
+    MCP_SERVERS,
+    WhenEmptied,
     cwd,
     get_mcp_server_config,
     home_dir,
-    is_truthy,
-    json_deep_equal,
-    read_json_file,
-    write_json_file,
+    json_config_snippet,
+    mcp_servers_configured,
+    remove_mcp_servers_entry,
+    write_mcp_servers_entry,
 };
 use super::types::{
     AgentTarget,
@@ -82,26 +82,18 @@ impl AgentTarget for KiroTarget {
 
     fn detect(&self, loc: Location) -> DetectionResult {
         let file = mcp_json_path(loc);
-        let config = read_json_file(&file);
-        let already_configured = config
-            .get("mcpServers")
-            .and_then(|m| m.get("codegraph"))
-            .map(is_truthy)
-            .unwrap_or(false);
-        let installed = match loc {
-            Location::Global => config_dir(Location::Global).exists() || file.exists(),
-            Location::Local => file.exists() || config_dir(Location::Local).exists(),
-        };
         DetectionResult {
-            installed,
-            already_configured,
+            installed: config_dir(loc).exists(),
+            already_configured: mcp_servers_configured(&file),
             config_path: Some(file),
         }
     }
 
     fn install(&self, loc: Location, _opts: &InstallOptions) -> WriteResult {
-        let mut files: Vec<FileWrite> = Vec::new();
-        files.push(write_mcp_entry(loc));
+        let mut files = vec![write_mcp_servers_entry(
+            &mcp_json_path(loc),
+            get_mcp_server_config(),
+        )];
 
         // The steering doc is no longer written — the codegraph usage
         // guidance ships in the MCP server's `initialize` response (issue
@@ -127,97 +119,22 @@ impl AgentTarget for KiroTarget {
     }
 
     fn uninstall(&self, loc: Location) -> WriteResult {
-        let mut files: Vec<FileWrite> = Vec::new();
-
-        let file = mcp_json_path(loc);
-        let mut config = read_json_file(&file);
-        let has_codegraph = config
-            .get("mcpServers")
-            .and_then(|m| m.get("codegraph"))
-            .map(is_truthy)
-            .unwrap_or(false);
-        if has_codegraph {
-            if let Some(Value::Object(servers)) = config.get_mut("mcpServers") {
-                servers.remove("codegraph");
-                if servers.is_empty() {
-                    config.remove("mcpServers");
-                }
-            }
-            write_json_file(&file, &config);
-            files.push(FileWrite {
-                path: file,
-                action: FileAction::Removed,
-            });
-        } else {
-            files.push(FileWrite {
-                path: file,
-                action: FileAction::NotFound,
-            });
-        }
-
-        files.push(remove_steering_entry(loc));
-
         WriteResult {
-            files,
+            files: vec![
+                remove_mcp_servers_entry(&mcp_json_path(loc), WhenEmptied::Keep),
+                remove_steering_entry(loc),
+            ],
             notes: Vec::new(),
         }
     }
 
     fn print_config(&self, loc: Location) -> String {
-        let target = mcp_json_path(loc);
-        let snippet = serde_json::to_string_pretty(&json!({
-            "mcpServers": { "codegraph": get_mcp_server_config() }
-        }))
-        .unwrap_or_default();
-        format!("# Add to {}\n\n{}\n", target.display(), snippet)
+        json_config_snippet(&mcp_json_path(loc), MCP_SERVERS, get_mcp_server_config())
     }
 
     fn describe_paths(&self, loc: Location) -> Vec<PathBuf> {
         vec![mcp_json_path(loc), steering_path(loc)]
     }
-}
-
-fn write_mcp_entry(loc: Location) -> FileWrite {
-    let file = mcp_json_path(loc);
-    if let Some(dir) = file.parent() {
-        if !dir.exists() {
-            let _ = fs::create_dir_all(dir);
-        }
-    }
-
-    let mut existing = read_json_file(&file);
-    let before = existing
-        .get("mcpServers")
-        .and_then(|m| m.get("codegraph"))
-        .cloned();
-    let after = get_mcp_server_config();
-
-    if let Some(before_val) = &before {
-        if json_deep_equal(before_val, &after) {
-            return FileWrite {
-                path: file,
-                action: FileAction::Unchanged,
-            };
-        }
-    }
-    // Mirrors the TS chained ternary `before ? 'updated' : (exists ? 'updated'
-    // : 'created')` — the two 'updated' arms are deliberately distinct cases.
-    #[allow(clippy::if_same_then_else)]
-    let action = if before.map(|b| is_truthy(&b)).unwrap_or(false) {
-        FileAction::Updated
-    } else if file.exists() {
-        FileAction::Updated
-    } else {
-        FileAction::Created
-    };
-    if !matches!(existing.get("mcpServers"), Some(Value::Object(_))) {
-        existing.insert("mcpServers".to_string(), Value::Object(Map::new()));
-    }
-    if let Some(Value::Object(servers)) = existing.get_mut("mcpServers") {
-        servers.insert("codegraph".to_string(), after);
-    }
-    write_json_file(&file, &existing);
-    FileWrite { path: file, action }
 }
 
 /// Delete the steering file we own. If a user has hand-edited the file

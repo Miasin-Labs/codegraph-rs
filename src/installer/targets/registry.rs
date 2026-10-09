@@ -16,8 +16,7 @@ use super::gemini::GEMINI_TARGET;
 use super::hermes::HERMES_TARGET;
 use super::kiro::KIRO_TARGET;
 use super::opencode::OPENCODE_TARGET;
-use super::pi::PI_TARGET;
-use super::prime::PRIME_TARGET;
+use super::prime::{PI_TARGET, PRIME_TARGET};
 use super::types::{AgentTarget, DetectionResult, Location, TargetId};
 use crate::error::{CodeGraphError, Result};
 
