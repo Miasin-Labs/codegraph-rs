@@ -1,4 +1,4 @@
-//! CodeGraph Interactive Installer (port of `src/installer/index.ts`).
+//! CodeGraph Interactive Installer.
 //!
 //! Multi-target: writes MCP server config + instructions for the
 //! agents the user picks (Claude Code, Cursor, Codex CLI, opencode,
@@ -6,10 +6,9 @@
 //! Defaults to the Claude-only behavior for backwards compatibility
 //! when no targets are explicitly chosen and nothing else is detected.
 //!
-//! The TS version used `@clack/prompts` for the interactive UI; this
-//! port uses simple stdin/stdout prompts with the same flow and
-//! wording. `run_installer_with_options` is the non-interactive entry
-//! point used by the `--target` / `--print-config` CLI flags.
+//! The interactive UI is plain stdin/stdout prompts.
+//! `run_installer_with_options` is the non-interactive entry point used by
+//! the `--target` / `--print-config` CLI flags.
 
 use std::io::{self, BufRead, Write as IoWrite};
 use std::path::{Path, PathBuf};
@@ -35,7 +34,7 @@ fn get_version() -> &'static str {
 }
 
 // ---------------------------------------------------------------------------
-// Minimal prompt UI (replaces @clack/prompts; same flow & wording)
+// Minimal prompt UI
 // ---------------------------------------------------------------------------
 
 fn log_success(msg: &str) {
@@ -73,7 +72,7 @@ fn cancel(msg: &str) -> ! {
 fn read_line() -> Option<String> {
     let mut line = String::new();
     match io::stdin().lock().read_line(&mut line) {
-        Ok(0) => None, // EOF — treated as cancel, same as clack's isCancel
+        Ok(0) => None, // EOF — treated as cancel
         Ok(_) => Some(line.trim().to_string()),
         Err(_) => None,
     }
@@ -337,7 +336,7 @@ pub fn run_installer_with_options(opts: &RunInstallerOptions) -> Result<()> {
 
     // Step 6: for local install, initialize the project.
     if location == Location::Local {
-        initialize_local_project(use_defaults);
+        initialize_local_project();
     }
 
     if location == Location::Global {
@@ -650,24 +649,14 @@ fn resolve_targets(
         .collect())
 }
 
-/// Initialize CodeGraph in the current project (for local installs).
-///
-/// NOTE (port): the TS version loads the `CodeGraph` public API to
-/// `init()` + `indexAll()` with shimmer progress, then offers the
-/// watch fallback (git sync hooks) when the live watcher is disabled
-/// (`offerWatchFallback` in `src/installer/index.ts`). Those modules
-/// (`CodeGraph` public API, `sync/watch-policy`, `sync/git-hooks`,
-/// `ui/shimmer-progress`) are owned by other port waves — the wiring
-/// task must reconnect this. Until then we point the user at
-/// `codegraph init`, mirroring the TS fallback when native modules
-/// can't load.
-fn initialize_local_project(_use_defaults: bool) {
+/// Local installs: does not index; points the user at `codegraph init`
+/// unless the project is already initialized.
+fn initialize_local_project() {
     let project_path = cwd();
     if crate::directory::is_initialized(&project_path) {
         log_info("CodeGraph already initialized in this project");
         return;
     }
-    // TODO(wiring): CodeGraph::init + index_all + offer_watch_fallback.
     log_info("Skipping project initialization. Run \"codegraph init\" later.");
 }
 
