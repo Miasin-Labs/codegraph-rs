@@ -14,13 +14,15 @@ pub fn match_fuzzy(
     // Use pre-built lowercase index for O(1) lookup instead of scanning all nodes
     let candidates = context.get_nodes_by_lower_name(&lower_name);
 
-    // Filter to callable kinds only (function, method, class)
+    // Callable kinds named in another case only: the exact name was the
+    // exact-name strategy's to take or leave.
     let callable_candidates: Vec<&Node> = candidates
         .iter()
         .filter(|n| {
-            (n.kind == NodeKind::Function
-                || n.kind == NodeKind::Method
-                || n.kind == NodeKind::Class)
+            n.name != reference.reference_name
+                && (n.kind == NodeKind::Function
+                    || n.kind == NodeKind::Method
+                    || n.kind == NodeKind::Class)
                 && call_target::admits(reference, n, ResolvedBy::Fuzzy)
         })
         .collect();

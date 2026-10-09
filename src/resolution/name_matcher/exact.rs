@@ -1,5 +1,6 @@
 //! Exact-name matching strategy.
 
+use super::receiver::{BareCall, bare_call_reaches};
 use super::support::{compute_path_proximity, find_best_match};
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::resolution::{call_target, jvm_scope};
@@ -26,6 +27,9 @@ pub fn match_by_exact_name(
     }
 
     candidates.retain(|n| call_target::admits(reference, n, ResolvedBy::ExactMatch));
+    if BareCall::of(reference, context) == Some(BareCall::Function) {
+        candidates.retain(|n| bare_call_reaches(n, reference, context));
+    }
     if candidates.is_empty() {
         return None;
     }

@@ -4,6 +4,7 @@ mod exact;
 mod file;
 mod fixture;
 mod fuzzy;
+mod guesses;
 mod qualified;
 mod receiver;
 mod rust_call;

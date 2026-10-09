@@ -99,6 +99,11 @@ pub fn match_reference(
         return decided;
     }
 
+    // JS/TS `this.m()`, Python `self.m()`: the enclosing class's lineage.
+    if let Some(decided) = receiver::match_own_instance_call(reference, context) {
+        return decided;
+    }
+
     let admitted = |result: Option<ResolvedRef>| {
         result.filter(|r| call_target::admits_resolved(reference, context, r))
     };

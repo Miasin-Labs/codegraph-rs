@@ -14,7 +14,7 @@
 //! [`share_runtime`]: a `<Divider>` in a Vue template is never a PHP class.
 
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
-use crate::types::{EdgeKind, Language, Node, NodeKind};
+use crate::types::{EdgeKind, Language, Node, NodeKind, receiver_was_dropped};
 
 /// Whether `reference` may resolve to `target` when found by `resolved_by`.
 /// Only calls are constrained.
@@ -30,6 +30,25 @@ pub(crate) fn admits(reference: &UnresolvedRef, target: &Node, resolved_by: Reso
         NodeKind::Field | NodeKind::Property | NodeKind::Constant | NodeKind::Variable => {
             !matches!(reference.language, Language::Php | Language::Java)
                 && (target.file_path == reference.file_path || resolved_by == ResolvedBy::Import)
+        }
+        // Go has no implicit receiver: `check(x)` runs a function or a
+        // closure, never some type's `check` method.
+        NodeKind::Method if reference.language == Language::Go => {
+            reference.reference_name.contains('.')
+                || receiver_was_dropped(reference.metadata.as_ref())
+        }
+        // `a.b().m()` runs a method: JS/TS and Go have no nested namespaces
+        // a function could be reached through.
+        NodeKind::Function => {
+            !(receiver_was_dropped(reference.metadata.as_ref())
+                && matches!(
+                    reference.language,
+                    Language::Typescript
+                        | Language::Tsx
+                        | Language::Javascript
+                        | Language::Jsx
+                        | Language::Go
+                ))
         }
         _ => true,
     };
