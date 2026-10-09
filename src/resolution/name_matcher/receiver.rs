@@ -2,6 +2,7 @@ mod cpp;
 mod go;
 mod jvm;
 mod local;
+mod php;
 mod rust;
 mod typed;
 
@@ -12,6 +13,7 @@ pub(super) use go::match_go_field_chain_call;
 pub(super) use jvm::infer_java_field_receiver_type;
 pub(super) use local::infer_local_receiver_type;
 pub(crate) use local::infer_receiver_type_from_declaration;
+pub(super) use php::match_instance_call as match_php_instance_call;
 pub(super) use rust::{
     Dispatch,
     RustType,

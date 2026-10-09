@@ -3,7 +3,8 @@
 //! Handles Laravel-specific patterns for reference resolution.
 //! Ported from `src/resolution/frameworks/laravel.ts`.
 
-mod eloquent;
+pub(crate) mod eloquent;
+mod eloquent_api;
 
 use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -80,8 +81,12 @@ impl FrameworkResolver for LaravelResolver {
     /// same hook the django ORM / Rails routing work needed. So does an
     /// Eloquent call whose class the pre-filter can't read as a name
     /// (`static::where`, `\App\Models\User::find`).
+    /// So does an instance call, which may be Eloquent's on a typed receiver
+    /// (`$contact->tasks()->findOrFail`, `$query->active()` of `scopeActive`).
     fn claims_reference(&self, name: &str) -> bool {
-        CONTROLLER_AT_CLAIM_RE.is_match(name) || MODEL_CALL_CLAIM_RE.is_match(name)
+        CONTROLLER_AT_CLAIM_RE.is_match(name)
+            || MODEL_CALL_CLAIM_RE.is_match(name)
+            || name.contains('.')
     }
 
     fn resolve(

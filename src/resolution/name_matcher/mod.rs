@@ -134,6 +134,10 @@ pub fn match_reference_full_hints(
             resolved_by: ResolvedBy::QualifiedName,
         });
     }
+    // PHP `$x->m()`: the method of the receiver's type, when it can be typed.
+    if let Some(decided) = receiver::match_php_instance_call(reference, context) {
+        return decided;
+    }
 
     let admitted = |result: Option<ResolvedRef>| {
         result.filter(|r| call_target::admits_resolved(reference, context, r))
