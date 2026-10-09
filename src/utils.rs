@@ -133,7 +133,7 @@ static REAL_ROOT_CACHE: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::n
 /// Canonicalize `project_root`, memoizing the result in [`REAL_ROOT_CACHE`].
 ///
 /// Returns `None` (without caching) when canonicalization fails.
-fn canonicalized_root_cached(project_root: &Path) -> Option<PathBuf> {
+pub(crate) fn canonicalized_root_cached(project_root: &Path) -> Option<PathBuf> {
     let cache = REAL_ROOT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(map) = cache.lock() {
         if let Some(real_root) = map.get(project_root) {
