@@ -11,12 +11,12 @@
 //! the bundle's `<dir>.js`) class member, producing the template → JS edge.
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
 use crate::extraction::tree_sitter_helpers::generate_node_id;
 use crate::types::{EdgeKind, ExtractionResult, Language, Node, NodeKind, UnresolvedReference};
+use crate::utils::now_ms;
 
 /// `{ident}` / `{ident.path}` — LWC binding expressions. Whole-brace match:
 /// anything containing operators, quotes, or spaces inside the braces (CSS,
@@ -24,13 +24,6 @@ use crate::types::{EdgeKind, ExtractionResult, Language, Node, NodeKind, Unresol
 static BINDING_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\{\s*([A-Za-z_$][\w$]*)(?:\.[\w$]+)*\s*\}").expect("valid regex")
 });
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system time before epoch")
-        .as_millis() as i64
-}
 
 pub struct LwcTemplateExtractor<'a> {
     file_path: String,

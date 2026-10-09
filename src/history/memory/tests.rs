@@ -21,7 +21,7 @@ use crate::history::store::{HistoryDb, HistoryError};
 
 /// The sessions ran three days ago (the digest looks back 14–30 days).
 fn base() -> i64 {
-    crate::history::time::now_ms() - 3 * 86_400_000
+    crate::utils::now_ms() - 3 * 86_400_000
 }
 
 /// Replays a fixed event list; remembers the checkpoints it was handed.

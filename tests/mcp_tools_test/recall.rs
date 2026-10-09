@@ -1,13 +1,6 @@
+use codegraph::utils::now_ms;
 use codegraph::history::sources::{RawPrompt, RawSession, SourceEvent, SourceStats, Visit};
-use codegraph::history::{
-    CallResult,
-    EventSource,
-    HistoryDb,
-    HistoryError,
-    IncrementalOptions,
-    RawToolCall,
-    now_ms,
-};
+use codegraph::history::{CallResult, EventSource, HistoryDb, HistoryError, IncrementalOptions, RawToolCall};
 
 /// Replays fixed session events into the history store.
 struct RecallReplay(Vec<SourceEvent>);

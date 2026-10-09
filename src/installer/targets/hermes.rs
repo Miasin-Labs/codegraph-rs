@@ -65,11 +65,7 @@ impl AgentTarget for HermesTarget {
 
     fn detect(&self, loc: Location) -> DetectionResult {
         if loc != Location::Global {
-            return DetectionResult {
-                installed: false,
-                already_configured: false,
-                config_path: None,
-            };
+            return DetectionResult::default();
         }
         let file = config_path();
         let content = read_text(&file);

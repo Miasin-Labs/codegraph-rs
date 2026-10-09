@@ -20,32 +20,29 @@
 //! safe: the marker-based section replacement makes the second write
 //! a byte-identical no-op.
 
-use std::fs;
 use std::path::PathBuf;
 
-use serde_json::{Map, Value, json};
-
 use super::shared::{
+    MCP_SERVERS,
+    WhenEmptied,
     cwd,
     get_mcp_server_config,
     home_dir,
-    is_truthy,
-    json_deep_equal,
-    read_json_file,
-    remove_marked_section,
-    write_json_file,
+    json_config_snippet,
+    mcp_servers_configured,
+    remove_instructions_entry,
+    remove_mcp_servers_entry,
+    write_mcp_servers_entry,
 };
 use super::types::{
     AgentTarget,
     DetectionResult,
     FileAction,
-    FileWrite,
     InstallOptions,
     Location,
     TargetId,
     WriteResult,
 };
-use crate::installer::instructions_template::{CODEGRAPH_SECTION_END, CODEGRAPH_SECTION_START};
 
 fn config_dir(loc: Location) -> PathBuf {
     match loc {
@@ -89,31 +86,23 @@ impl AgentTarget for GeminiTarget {
 
     fn detect(&self, loc: Location) -> DetectionResult {
         let file = settings_json_path(loc);
-        let config = read_json_file(&file);
-        let already_configured = config
-            .get("mcpServers")
-            .and_then(|m| m.get("codegraph"))
-            .map(is_truthy)
-            .unwrap_or(false);
-        let installed = match loc {
-            Location::Global => config_dir(Location::Global).exists() || file.exists(),
-            Location::Local => file.exists() || config_dir(Location::Local).exists(),
-        };
         DetectionResult {
-            installed,
-            already_configured,
+            installed: config_dir(loc).exists(),
+            already_configured: mcp_servers_configured(&file),
             config_path: Some(file),
         }
     }
 
     fn install(&self, loc: Location, _opts: &InstallOptions) -> WriteResult {
-        let mut files: Vec<FileWrite> = Vec::new();
-        files.push(write_mcp_entry(loc));
+        let mut files = vec![write_mcp_servers_entry(
+            &settings_json_path(loc),
+            get_mcp_server_config(),
+        )];
 
         // GEMINI.md is no longer written — the codegraph usage guidance
         // ships in the MCP server's `initialize` response (issue #529).
         // Strip a block a previous install left so an upgrade self-heals.
-        let instr_cleanup = remove_instructions_entry(loc);
+        let instr_cleanup = remove_instructions_entry(&instructions_path(loc));
         if instr_cleanup.action == FileAction::Removed {
             files.push(instr_cleanup);
         }
@@ -125,109 +114,28 @@ impl AgentTarget for GeminiTarget {
     }
 
     fn uninstall(&self, loc: Location) -> WriteResult {
-        let mut files: Vec<FileWrite> = Vec::new();
-
-        let file = settings_json_path(loc);
-        let mut config = read_json_file(&file);
-        let has_codegraph = config
-            .get("mcpServers")
-            .and_then(|m| m.get("codegraph"))
-            .map(is_truthy)
-            .unwrap_or(false);
-        if has_codegraph {
-            if let Some(Value::Object(servers)) = config.get_mut("mcpServers") {
-                servers.remove("codegraph");
-                if servers.is_empty() {
-                    config.remove("mcpServers");
-                }
-            }
-            // If the file is now an empty `{}` we still leave it — other
-            // (top-level) Gemini settings the user might add later can
-            // share the file; deleting it would be surprising.
-            write_json_file(&file, &config);
-            files.push(FileWrite {
-                path: file,
-                action: FileAction::Removed,
-            });
-        } else {
-            files.push(FileWrite {
-                path: file,
-                action: FileAction::NotFound,
-            });
-        }
-
-        files.push(remove_instructions_entry(loc));
-
+        // An emptied settings.json stays: other Gemini settings the user
+        // adds later share the file.
         WriteResult {
-            files,
+            files: vec![
+                remove_mcp_servers_entry(&settings_json_path(loc), WhenEmptied::Keep),
+                remove_instructions_entry(&instructions_path(loc)),
+            ],
             notes: Vec::new(),
         }
     }
 
     fn print_config(&self, loc: Location) -> String {
-        let target = settings_json_path(loc);
-        let snippet = serde_json::to_string_pretty(&json!({
-            "mcpServers": { "codegraph": get_mcp_server_config() }
-        }))
-        .unwrap_or_default();
-        format!("# Add to {}\n\n{}\n", target.display(), snippet)
+        json_config_snippet(
+            &settings_json_path(loc),
+            MCP_SERVERS,
+            get_mcp_server_config(),
+        )
     }
 
     fn describe_paths(&self, loc: Location) -> Vec<PathBuf> {
         vec![settings_json_path(loc), instructions_path(loc)]
     }
-}
-
-fn write_mcp_entry(loc: Location) -> FileWrite {
-    let file = settings_json_path(loc);
-    if let Some(dir) = file.parent() {
-        if !dir.exists() {
-            let _ = fs::create_dir_all(dir);
-        }
-    }
-
-    let mut existing = read_json_file(&file);
-    let before = existing
-        .get("mcpServers")
-        .and_then(|m| m.get("codegraph"))
-        .cloned();
-    let after = get_mcp_server_config();
-
-    if let Some(before_val) = &before {
-        if json_deep_equal(before_val, &after) {
-            return FileWrite {
-                path: file,
-                action: FileAction::Unchanged,
-            };
-        }
-    }
-    // Mirrors the TS chained ternary `before ? 'updated' : (exists ? 'updated'
-    // : 'created')` — the two 'updated' arms are deliberately distinct cases.
-    #[allow(clippy::if_same_then_else)]
-    let action = if before.map(|b| is_truthy(&b)).unwrap_or(false) {
-        FileAction::Updated
-    } else if file.exists() {
-        FileAction::Updated
-    } else {
-        FileAction::Created
-    };
-    if !matches!(existing.get("mcpServers"), Some(Value::Object(_))) {
-        existing.insert("mcpServers".to_string(), Value::Object(Map::new()));
-    }
-    if let Some(Value::Object(servers)) = existing.get_mut("mcpServers") {
-        servers.insert("codegraph".to_string(), after);
-    }
-    write_json_file(&file, &existing);
-    FileWrite { path: file, action }
-}
-
-/// Strip the marker-delimited CodeGraph block from GEMINI.md if a prior
-/// install wrote one. Used by both install (self-heal on upgrade) and
-/// uninstall — see issue #529.
-fn remove_instructions_entry(loc: Location) -> FileWrite {
-    let file = instructions_path(loc);
-    let action = remove_marked_section(&file, CODEGRAPH_SECTION_START, CODEGRAPH_SECTION_END);
-    FileWrite { path: file, action }
 }
 
 pub static GEMINI_TARGET: GeminiTarget = GeminiTarget;

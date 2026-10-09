@@ -71,6 +71,12 @@ impl LanguageExtractor for PhpExtractor {
     fn return_field(&self) -> Option<&str> {
         Some("return_type")
     }
+    /// A `method_declaration` is a method even in an anonymous class
+    /// (`return new class extends Migration { public function up() … }`),
+    /// never a free function a bare `up()` could call.
+    fn methods_are_top_level(&self) -> bool {
+        true
+    }
 
     fn classify_class_node(&self, node: SyntaxNode<'_>, _source: &str) -> ClassLikeKind {
         if node.kind() == "trait_declaration" {

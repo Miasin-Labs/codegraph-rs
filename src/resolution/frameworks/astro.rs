@@ -1,7 +1,6 @@
 //! Astro framework resolver.
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -14,6 +13,7 @@ use crate::resolution::types::{
     UnresolvedRef,
 };
 use crate::types::{EdgeKind, Language, Node, NodeKind};
+use crate::utils::now_ms;
 
 const ASTRO_VIRTUAL_MODULES: &[&str] = &[
     "astro:content",
@@ -31,13 +31,6 @@ static PASCAL_CASE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Z][a-zA-Z0-9]*$").expect("valid Astro component regex"));
 static CONFIG_FILE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\.config\.[a-z]+$").expect("valid Astro config regex"));
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as i64)
-        .unwrap_or(0)
-}
 
 #[derive(Debug, Default)]
 pub struct AstroResolver;

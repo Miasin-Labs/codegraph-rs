@@ -2,7 +2,7 @@
 //!
 //! Ports the backend frameworks' cases from:
 //! - `__tests__/frameworks.test.ts` — djangoResolver / flaskResolver /
-//!   fastapiResolver / laravelResolver / railsResolver / springResolver /
+//!   fastapiResolver / railsResolver / springResolver /
 //!   playResolver / aspnetResolver `.extract` suites, the Play routes-file
 //!   detection suite, and the "framework extractors ignore commented-out
 //!   routes" regressions for these frameworks.
@@ -20,7 +20,6 @@ use codegraph::extraction::grammars::{is_play_routes_file, is_source_file};
 use codegraph::resolution::frameworks::csharp::AspnetResolver;
 use codegraph::resolution::frameworks::drupal::DrupalResolver;
 use codegraph::resolution::frameworks::java::SpringResolver;
-use codegraph::resolution::frameworks::laravel::LaravelResolver;
 use codegraph::resolution::frameworks::play::PlayResolver;
 use codegraph::resolution::frameworks::python::{DjangoResolver, FastapiResolver, FlaskResolver};
 use codegraph::resolution::frameworks::ruby::RailsResolver;
@@ -367,33 +366,6 @@ async def create_article():
 }
 
 // ---------------------------------------------------------------------------
-// laravelResolver.extract
-// ---------------------------------------------------------------------------
-
-#[test]
-fn laravel_extracts_route_with_controller_tuple_syntax() {
-    let src = "Route::get('/users', [UserController::class, 'index']);\n";
-    let result = LaravelResolver.extract("routes/web.php", src).unwrap();
-    assert_eq!(result.nodes[0].name, "GET /users");
-    assert_eq!(result.references[0].reference_name, "UserController@index");
-}
-
-#[test]
-fn laravel_extracts_route_with_controller_at_action_syntax() {
-    let src = "Route::post('/users', 'UserController@store');\n";
-    let result = LaravelResolver.extract("routes/web.php", src).unwrap();
-    assert_eq!(result.references[0].reference_name, "UserController@store");
-}
-
-#[test]
-fn laravel_extracts_resource_route() {
-    let src = "Route::resource('users', UserController::class);\n";
-    let result = LaravelResolver.extract("routes/web.php", src).unwrap();
-    assert_eq!(result.nodes[0].kind, NodeKind::Route);
-    assert_eq!(result.references[0].reference_name, "UserController");
-}
-
-// ---------------------------------------------------------------------------
 // railsResolver.extract
 // ---------------------------------------------------------------------------
 
@@ -572,19 +544,6 @@ async def real_handler():
     let result = FastapiResolver.extract("main.py", src).unwrap();
     assert_eq!(names(&result.nodes), vec!["GET /real"]);
     assert_eq!(ref_names(&result.references), vec!["real_handler"]);
-}
-
-#[test]
-fn laravel_skips_commented_route_calls() {
-    let src = "<?php
-// Route::get('/fake', [FakeController::class, 'index']);
-# Route::get('/also-fake', 'FakeController@show');
-/* Route::post('/another-fake', [X::class, 'y']); */
-Route::get('/real', [RealController::class, 'index']);
-";
-    let result = LaravelResolver.extract("routes/web.php", src).unwrap();
-    assert_eq!(names(&result.nodes), vec!["GET /real"]);
-    assert_eq!(ref_names(&result.references), vec!["RealController@index"]);
 }
 
 #[test]

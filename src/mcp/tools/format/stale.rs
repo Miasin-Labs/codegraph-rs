@@ -1,7 +1,7 @@
 //! Stale-index banner and footer rendering.
 
-use super::now_ms;
 use crate::sync::PendingFile;
+use crate::utils::now_ms;
 
 pub fn format_stale_banner(stale: &[PendingFile]) -> String {
     let now = now_ms();

@@ -17,9 +17,6 @@ plus 9 in-module unit tests pass.
   - `UninstallReport { id: TargetId, display_name: String, status: UninstallStatus, removed_paths: Vec<PathBuf>, notes: Vec<String> }`
   - `UninstallStatus::{Removed, NotConfigured, Unsupported}`
 - `offer_watch_fallback(&Path, yes: bool)` — **stub, see "Deferred" below**
-- config-writer shims: `write_mcp_config(Location)`, `write_permissions(Location)`,
-  `has_mcp_config(Location) -> bool`, `has_permissions(Location) -> bool`,
-  `type InstallLocation = Location`
 
 `crate::installer::targets` re-exports:
 

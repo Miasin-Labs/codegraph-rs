@@ -12,7 +12,6 @@
 //! Ported from `src/extraction/dfm-extractor.ts`.
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -27,6 +26,7 @@ use crate::types::{
     NodeKind,
     UnresolvedReference,
 };
+use crate::utils::now_ms;
 
 /// TS: `/^\s*(object|inherited|inline)\s+(\w+)\s*:\s*(\w+)/`
 static OBJECT_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -49,13 +49,6 @@ static MULTI_LINE_START_RE: LazyLock<Regex> =
 /// TS: `/=\s*<\s*$/`
 static MULTI_LINE_ITEM_START_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"=\s*<\s*$").expect("valid regex"));
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system time before epoch")
-        .as_millis() as i64
-}
 
 /// Custom extractor for Delphi DFM/FMX form files.
 pub struct DfmExtractor<'a> {

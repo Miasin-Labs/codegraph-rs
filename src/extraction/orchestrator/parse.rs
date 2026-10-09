@@ -121,6 +121,7 @@ pub fn extract_from_source(
     // boundaries. Split into per-function units (checked before the IDA
     // single-function path, which these aggregate files would otherwise
     // truncate to their first function).
+    let mut tree = None;
     let mut result = if (detected_language == Language::C || detected_language == Language::Cpp)
         && (unlace_extractor::is_unlace_c(file_path, source)
             || unlace_extractor::is_ida_decompile_many(source))
@@ -174,13 +175,15 @@ pub fn extract_from_source(
         // Use custom extractor for DFM/FMX form files
         DfmExtractor::new(file_path, source).extract()
     } else {
-        TreeSitterExtractor::new(
+        let (result, parsed) = TreeSitterExtractor::new(
             file_path,
             source,
             Some(detected_language),
             languages::extractor_for(detected_language),
         )
-        .extract()
+        .extract_with_tree();
+        tree = parsed;
+        result
     };
 
     // Framework-specific extraction (routes, middleware, etc.)
@@ -192,11 +195,11 @@ pub fn extract_from_source(
                 .collect();
             let applicable = get_applicable_frameworks(&matching, detected_language);
             for fw in applicable {
-                // TS wraps fw.extract in try/catch pushing a
-                // `Framework extractor '{name}' failed: {err}` warning; the Rust
-                // extract hooks are infallible, so the catch arm is unreachable
-                // and was dropped (documented in notes).
-                if let Some(fw_result) = fw.extract(file_path, source) {
+                let extracted = match &tree {
+                    Some(tree) => fw.extract_parsed(file_path, source, tree),
+                    None => fw.extract(file_path, source),
+                };
+                if let Some(fw_result) = extracted {
                     result.nodes.extend(fw_result.nodes);
                     result.unresolved_references.extend(
                         fw_result

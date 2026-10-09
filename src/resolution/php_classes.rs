@@ -168,7 +168,11 @@ fn with_head<T>(
 }
 
 /// The namespace the code at `line` of `file` is in.
-fn namespace_at(file: &str, line: u32, context: &dyn ResolutionContext) -> Option<String> {
+pub(crate) fn namespace_at(
+    file: &str,
+    line: u32,
+    context: &dyn ResolutionContext,
+) -> Option<String> {
     with_facts(file, context, |facts| {
         facts
             .namespaces
