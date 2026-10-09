@@ -116,11 +116,23 @@ impl ResolverSnapshot {
 }
 
 impl SnapshotContext {
+    /// Every lookup returns its nodes in source order — file path, position,
+    /// then id — so a strategy that keeps the first of equally ranked
+    /// candidates picks the same one whatever order parallel extraction
+    /// stored them in.
     pub(super) fn from_nodes(
         project_root: &str,
-        nodes: Vec<Node>,
+        mut nodes: Vec<Node>,
         all_files: Vec<String>,
     ) -> Result<Self> {
+        nodes.sort_unstable_by(|a, b| {
+            (&a.file_path, a.start_line, a.start_column, &a.id).cmp(&(
+                &b.file_path,
+                b.start_line,
+                b.start_column,
+                &b.id,
+            ))
+        });
         let mut nodes_by_id = HashMap::with_capacity(nodes.len());
         let mut nodes_by_file = HashMap::new();
         let mut nodes_by_name = HashMap::new();
@@ -279,6 +291,23 @@ mod tests {
         // The old layout retained six complete `Node` values per symbol.
         // The compact layout retains one Node plus six four-byte indices.
         assert!(std::mem::size_of::<Node>() > 6 * std::mem::size_of::<NodeIndex>());
+    }
+
+    #[test]
+    fn lookups_list_nodes_in_source_order_whatever_the_stored_order() {
+        let a = node("n1", "run", "a::run", "src/a.rs");
+        let b = node("n2", "run", "b::run", "src/b.rs");
+        let ids = |nodes: Vec<Node>| {
+            let context = SnapshotContext::from_nodes("/missing", nodes, Vec::new()).unwrap();
+            context
+                .get_nodes_by_name("run")
+                .into_iter()
+                .map(|node| node.id)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(ids(vec![b.clone(), a.clone()]), ["n1", "n2"]);
+        assert_eq!(ids(vec![a, b]), ["n1", "n2"]);
     }
 
     #[test]

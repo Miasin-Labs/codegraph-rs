@@ -204,32 +204,31 @@ impl QueryBuilder {
         rows.map(|r| r.map_err(Into::into)).collect()
     }
 
-    /// Get nodes by exact name match (uses idx_nodes_name index).
+    /// Get nodes by exact name match (uses idx_nodes_name index), in source
+    /// order, like every name lookup here: callers that keep the first of
+    /// equally good candidates then pick the same one on every index.
     pub fn get_nodes_by_name(&self, name: &str) -> Result<Vec<Node>> {
-        let mut stmt = self
-            .db
-            .conn()
-            .prepare_cached("SELECT * FROM nodes WHERE name = ?")?;
+        let mut stmt = self.db.conn().prepare_cached(
+            "SELECT * FROM nodes WHERE name = ? ORDER BY file_path, start_line, start_column, id",
+        )?;
         let rows = stmt.query_map([name], node_from_row)?;
         rows.map(|r| r.map_err(Into::into)).collect()
     }
 
     /// Get nodes by exact qualified name match (uses idx_nodes_qualified_name index).
     pub fn get_nodes_by_qualified_name_exact(&self, qualified_name: &str) -> Result<Vec<Node>> {
-        let mut stmt = self
-            .db
-            .conn()
-            .prepare_cached("SELECT * FROM nodes WHERE qualified_name = ?")?;
+        let mut stmt = self.db.conn().prepare_cached(
+            "SELECT * FROM nodes WHERE qualified_name = ? ORDER BY file_path, start_line, start_column, id",
+        )?;
         let rows = stmt.query_map([qualified_name], node_from_row)?;
         rows.map(|r| r.map_err(Into::into)).collect()
     }
 
     /// Get nodes by lowercase name match (uses idx_nodes_lower_name expression index).
     pub fn get_nodes_by_lower_name(&self, lower_name: &str) -> Result<Vec<Node>> {
-        let mut stmt = self
-            .db
-            .conn()
-            .prepare_cached("SELECT * FROM nodes WHERE lower(name) = ?")?;
+        let mut stmt = self.db.conn().prepare_cached(
+            "SELECT * FROM nodes WHERE lower(name) = ? ORDER BY file_path, start_line, start_column, id",
+        )?;
         let rows = stmt.query_map([lower_name], node_from_row)?;
         rows.map(|r| r.map_err(Into::into)).collect()
     }
