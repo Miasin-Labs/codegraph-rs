@@ -485,6 +485,11 @@ cargo test --workspace
    `NodeKind` now has **27** variants (`Macro` for `macro_rules!` defs,
    `Section` for Markdown headings); `map_node_kind` (analysis bridge) maps
    both to `None` — neither is callable analysis code.
+ - **No TypeScript parity.** Behaviour is Rust's own: no JS-semantics
+   emulation (truthiness, UTF-16 lengths, `parseInt`/`toFixed`, `indexOf`
+   offsets), no fields or shims kept "for parity", no "Ported from x.ts"/"TS:"
+   comments. A comment explains the Rust code; numeric CLI args are typed clap
+   args (garbage is a usage error, out-of-range values clamp).
 
 ## Markdown documents
 
