@@ -125,9 +125,10 @@ public class Factory {
             && r.reference_name == "Base"
             && r.from_node_id == anon.id
     });
-    assert!(
-        extends_ref.is_some(),
-        "anon class should carry an `extends Base` reference"
+    let extends_ref = extends_ref.expect("anon class should carry an `extends Base` reference");
+    assert_eq!(
+        extends_ref.line, 10,
+        "the reference is on `new Base()`'s 1-based line"
     );
 
     // The enclosing `make` method still emits an instantiates edge to Base —
