@@ -162,8 +162,8 @@ fn cmd_stats(json: bool) -> Result<(), String> {
             .precision
             .map_or("-".to_string(), |p| format!("{:.0}%", p * 100.0));
         println!(
-            "  {:>4}  {}  {}",
-            bold(&precision),
+            "  {}  {}  {}",
+            bold(&format!("{precision:>4}")),
             yellow(&row.rule),
             dim(&format!(
                 "{} tp, {} fp, {} wontfix in {} project{}; {} unjudged",
