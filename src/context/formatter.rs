@@ -3,8 +3,7 @@
 //! Formats TaskContext as markdown or JSON for consumption by Claude.
 //!
 //! `Subgraph.nodes` is a `HashMap` with no insertion order, so non-entry-point
-//! nodes are ordered deterministically by (filePath, startLine, name, id) — see
-//! `notes/context.md`.
+//! nodes are ordered deterministically by (filePath, startLine, name, id).
 
 use std::collections::{HashMap, HashSet};
 

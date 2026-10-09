@@ -10,20 +10,6 @@ pub fn match_by_exact_name(
     reference: &UnresolvedRef,
     context: &dyn ResolutionContext,
 ) -> Option<ResolvedRef> {
-    match_by_exact_name_ranked(reference, context, None)
-}
-
-/// `match_by_exact_name` with an optional GPU-precomputed `find_best_match`
-/// outcome for this reference's candidate set (feature `gpu`): `Some(None)` =
-/// the kernel determined no candidate beats the selection floor,
-/// `Some(Some(node))` = the kernel's winner (identical to the CPU pick by
-/// construction — the kernel mirrors the scoring formula exactly and scans
-/// candidates in `get_nodes_by_name` order). `None` = compute on CPU.
-pub fn match_by_exact_name_ranked(
-    reference: &UnresolvedRef,
-    context: &dyn ResolutionContext,
-    ranked: Option<Option<&Node>>,
-) -> Option<ResolvedRef> {
     let mut candidates = context.get_nodes_by_name(&reference.reference_name);
 
     // Apex symbols are case-insensitive — `MyClass` and `myclass` name the
@@ -39,13 +25,10 @@ pub fn match_by_exact_name_ranked(
             .collect();
     }
 
-    let found = candidates.len();
     candidates.retain(|n| call_target::admits(reference, n, ResolvedBy::ExactMatch));
     if candidates.is_empty() {
         return None;
     }
-    // The GPU ranked the unfiltered set.
-    let ranked = ranked.filter(|_| candidates.len() == found);
 
     if candidates.len() > 1
         && (reference.language == Language::Java || reference.language == Language::Kotlin)
@@ -55,17 +38,16 @@ pub fn match_by_exact_name_ranked(
         }
     }
 
-    pick_exact(reference, &candidates, context, ranked)
+    pick_exact(reference, &candidates, context)
 }
 
 /// Pick the target among `candidates`, all named like the reference: the
-/// only one, else the best-ranked by [`find_best_match`] (or the GPU's
-/// `ranked` pick of the same), with confidence by how near it is.
+/// only one, else the best-ranked by [`find_best_match`], with confidence by
+/// how near it is.
 pub(super) fn pick_exact(
     reference: &UnresolvedRef,
     candidates: &[Node],
     context: &dyn ResolutionContext,
-    ranked: Option<Option<&Node>>,
 ) -> Option<ResolvedRef> {
     // If only one match, use it — but penalize cross-language matches
     if candidates.len() == 1 {
@@ -79,11 +61,7 @@ pub(super) fn pick_exact(
     }
 
     // Multiple matches - try to narrow down
-    let best = match ranked {
-        Some(precomputed) => precomputed,
-        None => find_best_match(reference, candidates, context),
-    };
-    if let Some(best_match) = best {
+    if let Some(best_match) = find_best_match(reference, candidates, context) {
         // Lower confidence when the match is from a distant/unrelated module
         let proximity = compute_path_proximity(&reference.file_path, &best_match.file_path);
         let confidence = if proximity >= 30 { 0.7 } else { 0.4 };

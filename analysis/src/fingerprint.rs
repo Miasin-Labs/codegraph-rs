@@ -238,8 +238,7 @@ impl Fingerprintable for CodeGraph {
         node_refs.sort_by(|a, b| a.0.cmp(b.0));
 
         // Domain-separation prefixes. Renamed from "jfc-graph::CodeGraph::*"
-        // in the 2026-06 codegraph-native rebrand (see
-        // notes/jfc-graph-migration.md) — a deliberate one-time fingerprint
+        // in the 2026-06 codegraph-native rebrand — a deliberate one-time fingerprint
         // break: every digest changes, invalidating any pre-rebrand on-disk
         // caches/snapshots by design.
         hasher.update(&"codegraph-analysis::CodeGraph::nodes");

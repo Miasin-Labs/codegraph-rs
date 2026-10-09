@@ -1,18 +1,17 @@
-#[cfg(not(feature = "gpu"))]
 use std::collections::HashMap;
 
 use crate::resolution::import_resolver::{resolve_jvm_import, resolve_via_import};
 use crate::resolution::types::{
     FrameworkResolver,
     ResolutionContext,
+    ResolutionResult,
+    ResolutionStats,
     ResolvedBy,
     ResolvedRef,
     UnresolvedRef,
 };
-#[cfg(not(feature = "gpu"))]
-use crate::resolution::types::{ResolutionResult, ResolutionStats};
 use crate::resolution::{alias_binding, call_target, name_matcher, php_functions};
-use crate::types::{EdgeKind, Language, Node, NodeKind};
+use crate::types::{EdgeKind, Language, NodeKind};
 
 pub(super) trait ResolutionPolicy {
     fn is_built_in_or_external(&self, reference: &UnresolvedRef) -> bool;
@@ -28,23 +27,16 @@ pub(super) trait ResolutionPolicy {
 /// the truth: the real function then reports zero callers even though the edge
 /// was built. The hop is applied here rather than inside each strategy because
 /// every strategy can produce such a target - import, name-match, or framework.
-#[allow(clippy::type_complexity)]
 pub(super) fn resolve_one<P>(
     reference: &UnresolvedRef,
     context: &dyn ResolutionContext,
     frameworks: &[Box<dyn FrameworkResolver>],
     policy: &P,
-    known_hint: Option<bool>,
-    ranked: Option<Option<&Node>>,
-    s12: Option<Option<(&Node, bool)>>,
-    fuzzy: Option<Option<(&Node, bool)>>,
 ) -> Option<ResolvedRef>
 where
     P: ResolutionPolicy + ?Sized,
 {
-    let resolved = resolve_one_strategies(
-        reference, context, frameworks, policy, known_hint, ranked, s12, fuzzy,
-    )?;
+    let resolved = resolve_one_strategies(reference, context, frameworks, policy)?;
     if reference.reference_kind != EdgeKind::Calls {
         return Some(resolved);
     }
@@ -84,16 +76,11 @@ where
     })
 }
 
-#[allow(clippy::type_complexity)]
 fn resolve_one_strategies<P>(
     reference: &UnresolvedRef,
     context: &dyn ResolutionContext,
     frameworks: &[Box<dyn FrameworkResolver>],
     policy: &P,
-    known_hint: Option<bool>,
-    ranked: Option<Option<&Node>>,
-    s12: Option<Option<(&Node, bool)>>,
-    fuzzy: Option<Option<(&Node, bool)>>,
 ) -> Option<ResolvedRef>
 where
     P: ResolutionPolicy + ?Sized,
@@ -118,12 +105,6 @@ where
         });
     }
 
-    let (ranked, s12, fuzzy) = if reference.language == Language::Apex {
-        (None, None, None)
-    } else {
-        (ranked, s12, fuzzy)
-    };
-
     let existence_name = if reference.language == Language::Arkts {
         reference
             .reference_name
@@ -132,13 +113,7 @@ where
     } else {
         &reference.reference_name
     };
-    let has_possible_match = if existence_name != reference.reference_name {
-        policy.has_any_possible_match(existence_name)
-    } else {
-        known_hint.unwrap_or_else(|| policy.has_any_possible_match(existence_name))
-    };
-
-    if !has_possible_match
+    if !policy.has_any_possible_match(existence_name)
         && !(reference.language == Language::Apex
             && policy.has_any_possible_match_ci(&reference.reference_name))
         && !policy.matches_any_import(reference)
@@ -180,9 +155,7 @@ where
         candidates.push(import_result);
     }
 
-    if let Some(name_result) =
-        name_matcher::match_reference_full_hints(reference, context, ranked, s12, fuzzy)
-    {
+    if let Some(name_result) = name_matcher::match_reference(reference, context) {
         candidates.push(name_result);
     }
 
@@ -218,7 +191,6 @@ fn framework_target_admitted(
         })
 }
 
-#[cfg(not(feature = "gpu"))]
 pub(super) fn result_from_parts(
     total: usize,
     resolved: Vec<ResolvedRef>,

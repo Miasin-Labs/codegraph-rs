@@ -1,16 +1,7 @@
-//! JS/TS-ecosystem framework resolver tests.
-//!
-//! Ported from the cases covering express/nestjs/react/svelte in
-//! `__tests__/frameworks.test.ts`, plus the unit (non-end-to-end) cases of
-//! `__tests__/expo-modules.test.ts`, `__tests__/fabric-view.test.ts` and
-//! `__tests__/react-native-bridge.test.ts`.
-//!
-//! Deferred (need the full CodeGraph pipeline, owned by other port agents —
-//! see rust/notes/frameworks-js.md):
-//!   - `__tests__/rn-event-channel.test.ts` (entirely e2e through the
-//!     callback synthesizer's `rn-event-channel`)
-//!   - the "end-to-end" describe blocks of expo-modules / fabric-view tests
-//!   - `getApplicableFrameworks` cases (frameworks/mod.rs is stitched later)
+//! JS/TS-ecosystem framework resolver tests: the express / nestjs / react /
+//! svelte resolvers and the unit cases of Expo modules, Fabric views and the
+//! React Native bridge. End-to-end channel synthesis is in
+//! `tests/callback_synthesizer_test.rs`.
 
 use std::collections::HashMap;
 

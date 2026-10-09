@@ -69,5 +69,3 @@ jobs:
         run: cargo build --workspace
       - name: Test
         run: cargo test --workspace
-      - name: Compile GPU feature
-        run: cargo check --workspace --all-targets --features gpu
