@@ -56,6 +56,7 @@ pub use rust_path::{
     rust_use_leaves,
 };
 
+use crate::resolution::call_target;
 use crate::resolution::types::{ResolutionContext, ResolvedRef, UnresolvedRef};
 use crate::types::Node;
 
@@ -119,18 +120,22 @@ pub fn match_reference_full_hints(
         return arkui::match_attribute_helper(reference, context);
     }
 
-    if let Some(result) = razor::match_via_using(reference, context) {
+    let admitted = |result: Option<ResolvedRef>| {
+        result.filter(|r| call_target::admits_resolved(reference, context, r))
+    };
+
+    if let Some(result) = admitted(razor::match_via_using(reference, context)) {
         return Some(result);
     }
 
     // 0. File path match (e.g., "snippets/drawer-menu.liquid" → file node)
-    if let Some(result) = file_path(reference, context) {
+    if let Some(result) = admitted(file_path(reference, context)) {
         return Some(result);
     }
 
     // 1a. Rust `crate::`/`self::`/`super::`/`Self::` paths, resolved against
     // the crate/module layout (qualified names do not carry module paths).
-    if let Some(result) = match_rust_path(reference, context) {
+    if let Some(result) = admitted(match_rust_path(reference, context)) {
         return Some(result);
     }
 
@@ -141,24 +146,24 @@ pub fn match_reference_full_hints(
             return decided;
         }
     }
-    if let Some(result) = qualified_name(reference, context) {
+    if let Some(result) = admitted(qualified_name(reference, context)) {
         return Some(result);
     }
 
     // 1a'. A method of an object constructed in place: `new X().m()` runs
     // `X::m`.
-    if let Some(result) = constructed::match_constructed_call(reference, context) {
+    if let Some(result) = admitted(constructed::match_constructed_call(reference, context)) {
         return Some(result);
     }
 
     // 1b. Receiver is itself a call (`Factory.create().run`). Resolve the
     // inner call's recorded return type, then validate the outer method on it.
-    if let Some(result) = chains::match_call_chain(reference, context) {
+    if let Some(result) = admitted(chains::match_call_chain(reference, context)) {
         return Some(result);
     }
 
     // 2. Method call pattern
-    if let Some(result) = method_hinted(reference, context, s12) {
+    if let Some(result) = admitted(method_hinted(reference, context, s12)) {
         if !rust_call::guessed_self_recursion(reference, &result) {
             return Some(result);
         }

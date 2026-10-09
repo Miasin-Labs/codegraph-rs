@@ -1,8 +1,8 @@
 //! Exact-name matching strategy.
 
 use super::support::{compute_path_proximity, find_best_match};
-use crate::resolution::jvm_scope;
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
+use crate::resolution::{call_target, jvm_scope};
 use crate::types::{Language, Node};
 
 /// Try to resolve a reference by exact name match
@@ -39,9 +39,13 @@ pub fn match_by_exact_name_ranked(
             .collect();
     }
 
+    let found = candidates.len();
+    candidates.retain(|n| call_target::admits(reference, n, ResolvedBy::ExactMatch));
     if candidates.is_empty() {
         return None;
     }
+    // The GPU ranked the unfiltered set.
+    let ranked = ranked.filter(|_| candidates.len() == found);
 
     if candidates.len() > 1
         && (reference.language == Language::Java || reference.language == Language::Kotlin)
