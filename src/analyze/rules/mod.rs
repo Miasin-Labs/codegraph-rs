@@ -22,7 +22,8 @@
 //! `inside`/`not-inside` (a structural ancestor), `reached-from` (an entry
 //! point of the given kinds — route, request extractor, listener, message
 //! handler, public API — reaches the match's function through resolved
-//! calls, `entry-not` leaving out routes with matching middleware;
+//! calls, `entry-not` leaving out routes with matching middleware,
+//! `entry-binds` keeping only routes that bind a captured parameter;
 //! [`crate::analyze::bugs::reach`]), and capture `regex`/`not-regex`.
 //!
 //! A rule may instead be a **taint** rule (`taint:` with `sources`,

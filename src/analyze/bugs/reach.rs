@@ -125,6 +125,17 @@ impl Entry {
     fn has_middleware(&self, regex: &Regex) -> bool {
         self.middleware.iter().any(|m| regex.is_match(m))
     }
+
+    /// The entry, as evidence names it: ``route `GET /x` (`api::upload`)``.
+    pub fn text(&self) -> String {
+        match self.kind {
+            EntryKind::Route => format!("route `{}` (`{}`)", self.label, self.name),
+            EntryKind::Extractor => format!("request handler `{}` ({})", self.name, self.label),
+            EntryKind::Listener => format!("listener `{}` ({})", self.name, self.label),
+            EntryKind::Message => format!("message handler `{}` ({})", self.name, self.label),
+            EntryKind::PublicApi => format!("public `{}`", self.name),
+        }
+    }
 }
 
 /// How a function is reached from the entries of one kind: its nearest
@@ -186,14 +197,7 @@ pub struct Reached<'a> {
 impl Reached<'_> {
     /// The entry, as evidence names it: ``route `GET /x` (`api::upload`)``.
     pub fn entry_text(&self) -> String {
-        let entry = self.entry;
-        match entry.kind {
-            EntryKind::Route => format!("route `{}` (`{}`)", entry.label, entry.name),
-            EntryKind::Extractor => format!("request handler `{}` ({})", entry.name, entry.label),
-            EntryKind::Listener => format!("listener `{}` ({})", entry.name, entry.label),
-            EntryKind::Message => format!("message handler `{}` ({})", entry.name, entry.label),
-            EntryKind::PublicApi => format!("public `{}`", entry.name),
-        }
+        self.entry.text()
     }
 
     /// `, 2 calls away` (empty for the entry itself).
@@ -376,6 +380,26 @@ impl Reach {
         entry_not: &Regex,
     ) -> Option<Reached<'_>> {
         self.reached_in(&self.hits_excluding(project, entry_not), fn_id, kinds)
+    }
+
+    /// A route of one of `kinds` that dispatches to `fn_id` itself, has no
+    /// middleware `entry_not` matches, and binds the parameter `param` to a
+    /// record it loads by the path's key (its `bind:<param>` decorator).
+    pub fn binding_route(
+        &self,
+        fn_id: &str,
+        kinds: &[EntryKind],
+        param: &str,
+        entry_not: Option<&Regex>,
+    ) -> Option<&Entry> {
+        let decorator = format!("bind:{param}");
+        self.entries.iter().find(|entry| {
+            entry.kind == EntryKind::Route
+                && kinds.contains(&EntryKind::Route)
+                && entry.fn_id == fn_id
+                && entry.middleware.contains(&decorator)
+                && !entry_not.is_some_and(|regex| entry.has_middleware(regex))
+        })
     }
 
     fn reached_in(

@@ -9,31 +9,22 @@
 //! what (`eloquentScope`): the whole table (`model`), the records of a
 //! parent's relation (`relation`), a query narrowed by local scopes
 //! (`local-scope`, named in `eloquentScopes`), or one loaded record
-//! (`record`). What the framework declares is the data in `eloquent_api`.
+//! (`record`). What the framework declares is data: the PHP type facts of
+//! the loaded models (`analyze/rules/models`, `models import-laravel`).
 
 use serde_json::Value;
 
-use super::eloquent_api::{
-    COLLECTION_ITEM_METHODS,
-    COLLECTION_METHODS,
-    FACTORY_BUILD_MANY_METHODS,
-    FACTORY_BUILD_METHODS,
-    FACTORY_COUNT_METHODS,
-    FACTORY_METHOD,
-    FACTORY_NAMESPACE,
-    FIND_METHODS,
-    FORWARDED_METHODS,
-    LIST_METHODS,
-    MODEL_BASES,
-    QUERY_METHODS,
-    RECORD_METHODS,
-    RELATION_METHODS,
-    TO_MANY_RELATIONS,
-    TO_ONE_RELATIONS,
-};
+use crate::analyze::rules::models::{FactRole, ModelDb, ModelLanguage, TypeFacts};
 use crate::resolution::php_classes::{Lineage, find_method};
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::types::Node;
+
+/// The framework types the facts are about.
+const MODEL: &str = "Illuminate\\Database\\Eloquent\\Model";
+const BUILDER: &str = "Illuminate\\Database\\Eloquent\\Builder";
+const COLLECTION: &str = "Illuminate\\Database\\Eloquent\\Collection";
+const FACTORY: &str = "Illuminate\\Database\\Eloquent\\Factories\\Factory";
+const RELATION: &str = "Illuminate\\Database\\Eloquent\\Relations\\Relation";
 
 /// What an Eloquent method hands back, relative to the model it runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,55 +57,6 @@ impl Over {
     }
 }
 
-fn listed(list: &[&str], method: &str) -> bool {
-    list.binary_search(&method).is_ok()
-}
-
-/// Whether `lineage`'s class is an Eloquent model: its chain reaches a
-/// framework model base.
-pub(crate) fn is_model(lineage: &Lineage) -> bool {
-    lineage.external_parent.as_deref().is_some_and(|base| {
-        MODEL_BASES
-            .iter()
-            .any(|model| model.eq_ignore_ascii_case(base.trim_start_matches('\\')))
-    })
-}
-
-/// What `m` returns when called on a query over a model (also a model's
-/// static `Model::m()`, which runs it on a new query).
-pub(crate) fn query_returns(method: &str) -> Option<Returns> {
-    if method.starts_with("where") || method.starts_with("orWhere") || listed(QUERY_METHODS, method)
-    {
-        Some(Returns::Query)
-    } else if listed(FIND_METHODS, method) {
-        Some(Returns::One)
-    } else if listed(LIST_METHODS, method) {
-        Some(Returns::Many)
-    } else {
-        None
-    }
-}
-
-/// What `m` returns when called on one model record.
-pub(crate) fn record_returns(method: &str) -> Option<Returns> {
-    if listed(RECORD_METHODS, method) {
-        Some(Returns::One)
-    } else {
-        query_returns(method)
-    }
-}
-
-/// What `m` returns when called on a collection of models.
-pub(crate) fn collection_returns(method: &str) -> Option<Returns> {
-    if listed(COLLECTION_ITEM_METHODS, method) {
-        Some(Returns::One)
-    } else if listed(COLLECTION_METHODS, method) {
-        Some(Returns::Many)
-    } else {
-        None
-    }
-}
-
 /// What a call on a model factory does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FactoryCall {
@@ -128,50 +70,114 @@ pub(crate) enum FactoryCall {
     Configure,
 }
 
-/// Whether `Model::m()` hands out the model's factory.
-pub(crate) fn is_factory_method(method: &str) -> bool {
-    method == FACTORY_METHOD
+/// Eloquent as the loaded PHP type facts describe it; knows nothing when
+/// models are off.
+#[derive(Clone, Copy)]
+pub(crate) struct Eloquent<'m> {
+    facts: Option<&'m TypeFacts>,
 }
 
-/// The class name `HasFactory` gives `model`'s factory.
-pub(crate) fn factory_class_name(model: &Node) -> String {
-    format!("\\{FACTORY_NAMESPACE}\\{}Factory", model.name)
-}
+impl<'m> Eloquent<'m> {
+    pub(crate) fn of(context: &'m dyn ResolutionContext) -> Self {
+        Self::from_models(context.models())
+    }
 
-pub(crate) fn factory_call(method: &str) -> FactoryCall {
-    if FACTORY_BUILD_METHODS.contains(&method) {
-        FactoryCall::Build
-    } else if FACTORY_BUILD_MANY_METHODS.contains(&method) {
-        FactoryCall::BuildMany
-    } else if FACTORY_COUNT_METHODS.contains(&method) {
-        FactoryCall::Count
-    } else {
-        FactoryCall::Configure
+    pub(crate) fn from_models(db: Option<&'m ModelDb>) -> Self {
+        Eloquent {
+            facts: db
+                .and_then(|db| db.language(ModelLanguage::Php))
+                .map(|models| &models.facts),
+        }
+    }
+
+    fn returns(&self, ty: &str, method: &str) -> Option<&'m str> {
+        self.facts?
+            .member(ty, FactRole::Method, method)
+            .map(|fact| fact.kind.as_str())
+    }
+
+    /// Whether `lineage`'s class is an Eloquent model: its chain reaches
+    /// the framework's model base.
+    pub(crate) fn is_model(&self, lineage: &Lineage) -> bool {
+        let (Some(facts), Some(base)) = (self.facts, lineage.external_parent.as_deref()) else {
+            return false;
+        };
+        facts.extends(base.trim_start_matches('\\'), MODEL)
+    }
+
+    /// What `m` returns when called on a query over a model (also a
+    /// model's static `Model::m()`, which runs it on a new query).
+    pub(crate) fn query_returns(&self, method: &str) -> Option<Returns> {
+        shape(self.returns(BUILDER, method)?)
+    }
+
+    /// What `m` returns when called on one model record.
+    pub(crate) fn record_returns(&self, method: &str) -> Option<Returns> {
+        shape(self.returns(MODEL, method)?)
+    }
+
+    /// What `m` returns when called on a collection of models.
+    pub(crate) fn collection_returns(&self, method: &str) -> Option<Returns> {
+        shape(self.returns(COLLECTION, method)?)
+    }
+
+    pub(crate) fn factory_call(&self, method: &str) -> FactoryCall {
+        match self.returns(FACTORY, method) {
+            Some("model") => FactoryCall::Build,
+            Some("collection") => FactoryCall::BuildMany,
+            Some("counted") => FactoryCall::Count,
+            _ => FactoryCall::Configure,
+        }
+    }
+
+    /// Whether `Model::m()` hands out the model's factory.
+    pub(crate) fn is_factory_method(&self, method: &str) -> bool {
+        self.facts
+            .is_some_and(|facts| facts.member(MODEL, FactRole::Factory, method).is_some())
+    }
+
+    /// The class name the framework gives `model`'s factory.
+    pub(crate) fn factory_class_name(&self, model: &Node) -> Option<String> {
+        let fact = self
+            .facts?
+            .of_type(MODEL)
+            .find(|fact| fact.role == FactRole::Factory)?;
+        Some(format!("\\{}", fact.kind.replace("{name}", &model.name)))
+    }
+
+    /// Whether `$this->name(..)` constructs a relation, and to many models.
+    pub(crate) fn relation_constructor(&self, name: &str) -> Option<bool> {
+        match self
+            .facts?
+            .member(MODEL, FactRole::Relation, name)?
+            .kind
+            .as_str()
+        {
+            "many" => Some(true),
+            "one" => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Whether `m` is a method a model forwards to Eloquent (its own, its
+    /// builder's, a dynamic `where*`).
+    pub(crate) fn is_forwarded(&self, method: &str) -> bool {
+        self.returns(MODEL, method).is_some()
+    }
+
+    /// Whether `m` is a method relations declare (`attach`, `sync`, ...).
+    pub(crate) fn is_relation_method(&self, method: &str) -> bool {
+        self.returns(RELATION, method).is_some()
     }
 }
 
-/// Whether `$this->name(..)` constructs a relation, and to many models.
-pub(crate) fn relation_constructor(name: &str) -> Option<bool> {
-    if listed(TO_MANY_RELATIONS, name) {
-        Some(true)
-    } else if listed(TO_ONE_RELATIONS, name) {
-        Some(false)
-    } else {
-        None
+fn shape(kind: &str) -> Option<Returns> {
+    match kind {
+        "builder" => Some(Returns::Query),
+        "model" => Some(Returns::One),
+        "collection" => Some(Returns::Many),
+        _ => None,
     }
-}
-
-/// Whether `m` is a method a model forwards to Eloquent (its own, its
-/// builder's, a dynamic `where*`).
-pub(crate) fn is_forwarded(method: &str) -> bool {
-    method.starts_with("where")
-        || method.starts_with("orWhere")
-        || listed(FORWARDED_METHODS, method)
-}
-
-/// Whether `m` is a method only relations declare (`attach`, `sync`, ...).
-pub(crate) fn is_relation_method(method: &str) -> bool {
-    listed(RELATION_METHODS, method)
 }
 
 /// The local scope `m` of the model: `scopeM`.
@@ -215,7 +221,8 @@ pub(super) fn resolve_model_call(
     lineage: &Lineage,
     context: &dyn ResolutionContext,
 ) -> Option<ResolvedRef> {
-    if !is_model(lineage) {
+    let eloquent = Eloquent::of(context);
+    if !eloquent.is_model(lineage) {
         return None;
     }
     if let Some(scope) = local_scope(lineage, method, context) {
@@ -227,7 +234,8 @@ pub(super) fn resolve_model_call(
             &[method.to_string()],
         ));
     }
-    is_forwarded(method)
+    eloquent
+        .is_forwarded(method)
         .then(|| lineage.members.first())
         .flatten()
         .map(|model| edge(reference, model, method, Over::Model, &[]))
@@ -239,27 +247,4 @@ fn upper_first(text: &str) -> String {
         .next()
         .map(|first| first.to_ascii_uppercase().to_string() + chars.as_str())
         .unwrap_or_default()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::eloquent_api::*;
-
-    #[test]
-    fn method_lists_are_sorted_for_binary_search() {
-        for list in [
-            FORWARDED_METHODS,
-            QUERY_METHODS,
-            FIND_METHODS,
-            LIST_METHODS,
-            RECORD_METHODS,
-            RELATION_METHODS,
-            TO_ONE_RELATIONS,
-            TO_MANY_RELATIONS,
-            COLLECTION_ITEM_METHODS,
-            COLLECTION_METHODS,
-        ] {
-            assert!(list.windows(2).all(|pair| pair[0] < pair[1]), "{list:?}");
-        }
-    }
 }

@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 
 use super::cache::resolve_cache_limit;
+use crate::analyze::rules::models::{self, ModelDb};
 use crate::db::QueryBuilder;
 use crate::resolution::lru_cache::LRUCache;
 use crate::resolution::name_matcher::{LocalUse, RustUse};
@@ -48,6 +49,7 @@ pub struct ResolverContext {
     pub(super) go_module: OnceCell<Option<GoModule>>,
     pub(super) workspace_packages: OnceCell<Option<WorkspacePackages>>,
     pub(super) rust_dependency_api: RefCell<Option<Option<RustDependencyApi>>>,
+    pub(super) models: OnceCell<Option<Arc<ModelDb>>>,
 }
 
 /// JS/TS/ArkTS source files that use ES module import syntax.
@@ -114,6 +116,7 @@ impl ResolverContext {
             go_module: OnceCell::new(),
             workspace_packages: OnceCell::new(),
             rust_dependency_api: RefCell::new(None),
+            models: OnceCell::new(),
         }
     }
 
@@ -200,6 +203,12 @@ impl ResolutionContext for ResolverContext {
 
     fn get_project_aliases(&self) -> Option<&AliasMap> {
         self.project_aliases()
+    }
+
+    fn models(&self) -> Option<&ModelDb> {
+        self.models
+            .get_or_init(|| models::for_project(std::path::Path::new(&self.project_root)))
+            .as_deref()
     }
 
     fn get_go_module(&self) -> Option<&GoModule> {

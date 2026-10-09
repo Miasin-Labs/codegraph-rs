@@ -44,7 +44,7 @@ pub(in crate::mcp::tools::registry) fn push_rules_tool(out: &mut Vec<ToolDefinit
              predicates resolves-to / not-resolves-to / edge-metadata {key: regex} / regex / \
              not-regex / inside / not-inside / enclosing-function {calls, calls-not, contains, \
              contains-not, name-regex, is-test} / reached-from [route, extractor, listener, \
-             message, public-api | server] (+ via-type, entry-not, unreached-confidence)), \
+             message, public-api | server] (+ via-type, entry-not, entry-binds, unreached-confidence)), \
              ignore-patterns, message ({capture}, {function}) and examples {bad, good}; an \
              example may map `resolves: {callee-as-written: qualified-name}` and \
              `edge-metadata: {callee-as-written: {key: value}}`, and state `reached: \

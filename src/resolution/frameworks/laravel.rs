@@ -5,7 +5,6 @@
 
 pub(crate) mod auth;
 pub(crate) mod eloquent;
-mod eloquent_api;
 mod routes;
 
 use std::sync::LazyLock;

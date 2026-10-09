@@ -323,8 +323,8 @@ confirm or dismiss each finding: `codegraph analyze review --at src/sync.rs:1922
 tree-sitter `query`, with `regex` constraints and `where` predicates: resolves-to, \
 not-resolves-to, edge-metadata {key: regex}, regex, not-regex, enclosing-function {calls, \
 calls-not, contains, contains-not, name-regex, is-test}, inside, not-inside, reached-from \
-[route|extractor|listener|message|public-api|server] with via-type, entry-not and \
-unreached-confidence), `ignore-patterns`, `message` ({capture} interpolates) and `examples` \
+[route|extractor|listener|message|public-api|server] with via-type, entry-not, entry-binds \
+and unreached-confidence), `ignore-patterns`, `message` ({capture} interpolates) and `examples` \
 {bad, good} (an example states `resolves:`, `edge-metadata:` and `reached:` without an index). `--check` runs every rule's examples without an index and exits \
 nonzero when a bad example does not match or a good one does, saying why: \
 `codegraph analyze rules --check my-rules/`, or `--rule-text -` to read YAML from stdin. \

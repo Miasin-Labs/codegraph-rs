@@ -470,7 +470,7 @@ external pass only reads `unresolved_refs`, and the in-project contexts'
   `cfg` twins count as one item. Private methods are admitted only inside a
   `trait`/`impl … for` (the index records trait-impl methods without `pub`).
   All of that is the fallback: **a graph with a rustdoc API index answers from
-  it alone** (`external/rust/api.rs`; `EXTERNAL_RESOLUTION_VERSION` 3). Paths
+  it alone** (`external/rust/api.rs`; `EXTERNAL_RESOLUTION_VERSION` 4). Paths
   walk its public paths (+ `defined`), `External` re-exports and `globs` hop
   across crates' indexes (≤8; a glob needs exactly one crate to answer), a
   trailing member is a variant, the one inherent item, else the one trait

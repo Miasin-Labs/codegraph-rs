@@ -29,20 +29,11 @@ use crate::resolution::frameworks::laravel::auth::{
 };
 use crate::resolution::frameworks::laravel::eloquent::{
     self,
+    Eloquent,
     FactoryCall,
     Over,
     Returns,
-    collection_returns,
-    factory_call,
-    factory_class_name,
-    is_factory_method,
-    is_forwarded,
-    is_model,
-    is_relation_method,
     local_scope,
-    query_returns,
-    record_returns,
-    relation_constructor,
 };
 use crate::resolution::php_classes::{
     class_named,
@@ -116,7 +107,10 @@ pub(in crate::resolution::name_matcher) fn match_instance_call(
         return None;
     }
     let chain = chain::parse(receiver)?;
-    let infer = Infer { context };
+    let infer = Infer {
+        context,
+        eloquent: Eloquent::of(context),
+    };
     let at = At {
         file: &reference.file_path,
         line: reference.line,
@@ -140,6 +134,7 @@ pub(in crate::resolution::name_matcher) fn match_instance_call(
 
 struct Infer<'c> {
     context: &'c dyn ResolutionContext,
+    eloquent: Eloquent<'c>,
 }
 
 impl Infer<'_> {
@@ -244,7 +239,10 @@ impl Infer<'_> {
             Found::Param(written) => self.written(&written, at.file, None)?,
             Found::ScopeQuery(line) => {
                 let model = enclosing_class(at.file, line, self.context)?;
-                if !is_model(&lineage(model.clone(), self.context)) {
+                if !self
+                    .eloquent
+                    .is_model(&lineage(model.clone(), self.context))
+                {
                     return None;
                 }
                 PhpType::Query {
@@ -330,10 +328,10 @@ impl Infer<'_> {
         if let Some(found) = find_declared(&lineage, method, self.context) {
             return self.method_returns(&found, &class);
         }
-        if !is_model(&lineage) {
+        if !self.eloquent.is_model(&lineage) {
             return None;
         }
-        if is_factory_method(method) {
+        if self.eloquent.is_factory_method(method) {
             return Some(PhpType::Factory {
                 model: class,
                 many: false,
@@ -346,7 +344,7 @@ impl Infer<'_> {
                 scopes: vec![method.to_string()],
             });
         }
-        Some(of_model(query_returns(method)?, class))
+        Some(of_model(self.eloquent.record_returns(method)?, class))
     }
 
     /// What project method `method` returns when called on `receiver`.
@@ -404,7 +402,7 @@ impl Infer<'_> {
                 }
             }
         }
-        if !is_model(&lineage) {
+        if !self.eloquent.is_model(&lineage) {
             return None;
         }
         let method = find_method(&lineage, name, self.context)?;
@@ -435,7 +433,7 @@ impl Infer<'_> {
                 if is_request(&lineage) {
                     return self.returns(&PhpType::Request, method);
                 }
-                if !is_model(&lineage) {
+                if !self.eloquent.is_model(&lineage) {
                     return None;
                 }
                 if local_scope(&lineage, method, self.context).is_some() {
@@ -445,7 +443,10 @@ impl Infer<'_> {
                         scopes: vec![method.to_string()],
                     });
                 }
-                Some(of_model(record_returns(method)?, class.clone()))
+                Some(of_model(
+                    self.eloquent.record_returns(method)?,
+                    class.clone(),
+                ))
             }
             PhpType::Query {
                 model,
@@ -462,18 +463,21 @@ impl Infer<'_> {
                         scopes,
                     });
                 }
-                match query_returns(method)? {
+                match self.eloquent.query_returns(method)? {
                     Returns::Query => Some(ty.clone()),
                     returns => Some(of_model(returns, model.clone())),
                 }
             }
-            PhpType::Many(model) => Some(of_model(collection_returns(method)?, model.clone())),
+            PhpType::Many(model) => Some(of_model(
+                self.eloquent.collection_returns(method)?,
+                model.clone(),
+            )),
             PhpType::Guard if method == "guard" => Some(PhpType::Guard),
             PhpType::Guard | PhpType::Request if method == "user" => {
                 user_model(self.context).map(PhpType::Object)
             }
             PhpType::Guard | PhpType::Request => None,
-            PhpType::Factory { model, many } => Some(match factory_call(method) {
+            PhpType::Factory { model, many } => Some(match self.eloquent.factory_call(method) {
                 FactoryCall::Build if *many => PhpType::Many(model.clone()),
                 FactoryCall::Build => PhpType::Object(model.clone()),
                 FactoryCall::BuildMany => PhpType::Many(model.clone()),
@@ -501,7 +505,7 @@ impl Infer<'_> {
                 if let Some(found) = find_declared(&lineage, method, self.context) {
                     return Some(method_edge(reference, found));
                 }
-                if !is_model(&lineage) {
+                if !self.eloquent.is_model(&lineage) {
                     return None;
                 }
                 if let Some(scope) = local_scope(&lineage, method, self.context) {
@@ -514,9 +518,14 @@ impl Infer<'_> {
                         &scopes,
                     ));
                 }
-                if query_returns(method).is_some() {
+                let queries = self.eloquent.query_returns(method).is_some()
+                    || self.eloquent.record_returns(method) == Some(Returns::Query);
+                if queries {
                     Some(eloquent::edge(reference, &class, method, Over::Model, &[]))
-                } else if loaded && is_forwarded(method) && relation_constructor(method).is_none() {
+                } else if loaded
+                    && self.eloquent.is_forwarded(method)
+                    && self.eloquent.relation_constructor(method).is_none()
+                {
                     Some(eloquent::edge(reference, &class, method, Over::Record, &[]))
                 } else {
                     None
@@ -541,9 +550,9 @@ impl Infer<'_> {
                 };
                 let target = match scope {
                     Some(scope) => scope,
-                    None if is_forwarded(method)
-                        || query_returns(method).is_some()
-                        || (relation && is_relation_method(method)) =>
+                    None if self.eloquent.is_forwarded(method)
+                        || self.eloquent.query_returns(method).is_some()
+                        || (relation && self.eloquent.is_relation_method(method)) =>
                     {
                         model
                     }
@@ -554,7 +563,7 @@ impl Infer<'_> {
             PhpType::Many(_) | PhpType::Guard | PhpType::Request => None,
             PhpType::Factory { model, .. } => {
                 let factory = class_named(
-                    &factory_class_name(&model),
+                    &self.eloquent.factory_class_name(&model)?,
                     &model.file_path,
                     model.start_line,
                     self.context,
