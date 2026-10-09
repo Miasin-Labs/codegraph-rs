@@ -1,9 +1,5 @@
 //! Language-specific import and re-export extraction.
 
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
-
-use super::cpp::clear_cpp_include_dir_cache;
 use crate::resolution::types::ImportMapping;
 use crate::types::Language;
 
@@ -38,7 +34,7 @@ pub fn extract_import_mappings(
         Language::Svelte | Language::Vue | Language::Astro => {
             // Svelte/Vue single-file components import via plain ES6 inside their
             // `<script>` block. Without this, a `.svelte`/`.vue` consumer produces
-            // zero import mappings, so `resolveViaImport` can't run and a barrel
+            // zero import mappings, so `resolve_via_import` can't run and a barrel
             // import (`import { Foo } from './lib'`) falls back to name-matching —
             // which silently fails whenever the re-export alias differs from the
             // component's real name, yielding a false 0 callers (#629). The ES6
@@ -74,20 +70,6 @@ fn mapping(
     }
 }
 
-// NOTE on regex classes: JS regexes without the `u` flag use ASCII-only
-// `\w`; the Rust `regex` crate's `\w` is Unicode. `[0-9A-Za-z_]` is used
-// below wherever TS wrote `\w` to keep matching byte-for-byte identical.
+/// ASCII word class used in the import regexes (the `regex` crate's `\w`
+/// is Unicode).
 const W: &str = "[0-9A-Za-z_]";
-
-/// Import-mappings-per-file cache. NOTE: vestigial — the TS original
-/// declared this cache but never populated it (per-file caching lives in
-/// the resolver's `ResolutionContext.getImportMappings`); kept so
-/// `clear_import_mapping_cache` mirrors the TS export exactly.
-static IMPORT_MAPPING_CACHE: LazyLock<Mutex<HashMap<String, Vec<ImportMapping>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-/// Clear the import mapping cache (call between indexing runs)
-pub fn clear_import_mapping_cache() {
-    IMPORT_MAPPING_CACHE.lock().unwrap().clear();
-    clear_cpp_include_dir_cache();
-}
