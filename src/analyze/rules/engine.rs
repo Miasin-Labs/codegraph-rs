@@ -731,19 +731,34 @@ fn check_predicates(
                 kinds,
                 via_type,
                 entry_not,
+                binds,
                 unreached_confidence,
             } => {
                 let line = position(file.tree, hit.at.start).0;
-                match semantics.reached_from(file, line, kinds, *via_type, entry_not.as_ref()) {
+                let binds = binds
+                    .as_ref()
+                    .and_then(|capture| hit.capture(capture))
+                    .map(|range| &file.source[range.clone()]);
+                match semantics.reached_from(
+                    file,
+                    line,
+                    kinds,
+                    *via_type,
+                    entry_not.as_ref(),
+                    binds,
+                ) {
                     Some(proof) => {
                         notes.push(proof.note);
                         accepted.path.extend(proof.path);
                     }
                     None => {
                         let names: Vec<&str> = kinds.iter().map(|kind| kind.as_str()).collect();
-                        let unless = entry_not.as_ref().map_or_else(String::new, |regex| {
+                        let mut unless = entry_not.as_ref().map_or_else(String::new, |regex| {
                             format!(" (without middleware matching `{}`)", regex.as_str())
                         });
+                        if let Some(param) = binds {
+                            unless.push_str(&format!(" that binds `{param}`"));
+                        }
                         let why = format!(
                             "no {} entry point{unless} reaches the function (within {} resolved \
                              calls)",
