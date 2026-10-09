@@ -92,7 +92,11 @@ const FRAMEWORK: &[(&str, &str)] = &[
 const LEGACY: &[(&str, &str)] = &[
     (
         "composer.json",
-        r#"{"name": "acme/legacy", "autoload": {"classmap": ["lib/"]}}"#,
+        r#"{"name": "acme/legacy", "autoload": {"classmap": ["lib/"], "files": ["lib/functions.php"]}}"#,
+    ),
+    (
+        "lib/functions.php",
+        "<?php\nnamespace Safe;\n\nfunction preg_match($pattern, $subject) {}\n",
     ),
     (
         "lib/TestCase.php",
@@ -135,6 +139,14 @@ const APP: &[(&str, &str)] = &[
     (
         "tests/ExampleTest.php",
         "<?php\nnamespace Tests;\n\nuse Acme\\Testing\\TestCase;\n\nclass ExampleTest extends TestCase\n{\n    public function test_it()\n    {\n        $this->assertSame(1, 1);\n    }\n}\n",
+    ),
+    (
+        "app/Text.php",
+        "<?php\nnamespace App;\n\nuse function Safe\\preg_match;\n\nfunction safe_match($text)\n{\n    return preg_match('/a/', $text);\n}\n",
+    ),
+    (
+        "app/Builtin.php",
+        "<?php\nnamespace App\\Other;\n\nfunction builtin_match($text)\n{\n    return preg_match('/a/', $text);\n}\n",
     ),
 ];
 
@@ -238,6 +250,8 @@ async fn php_references_resolve_into_composer_package_shards() {
         // Across packages, into a classmap-autoloaded one.
         "test_it assertSame -> TestCase::assertSame (inherited, calls)",
         "go collect -> collect (function, calls)",
+        // PHP's function name rules: `use function Safe\preg_match`.
+        "safe_match preg_match -> preg_match (function, calls)",
         "User Model -> Model (qualified-name, extends)",
     ] {
         assert!(

@@ -34,8 +34,9 @@ use super::rust::lookup::Found;
 use super::rust::{Attempt, ExternalResolvedBy, Resolved};
 use crate::resolution::line_index::Lines;
 use crate::resolution::php_classes::{self, ClassName, StaticCall};
+use crate::resolution::php_functions;
 use crate::resolution::types::{ResolutionContext, UnresolvedRef};
-use crate::types::{EdgeKind, Language, Node, NodeKind};
+use crate::types::{EdgeKind, Language, Node, NodeKind, is_php_function_call};
 
 /// How many ancestors and forwarding hops a method lookup follows across
 /// packages.
@@ -53,8 +54,8 @@ type InGraph = (usize, Node);
 pub(crate) struct PhpMemo {
     /// `(namespace prefix, graph)`, longest prefix first.
     namespaces: OnceCell<Vec<(String, usize)>>,
-    /// Function name → the functions of that name in packages' autoloaded
-    /// files.
+    /// Lowercase qualified name (PHP compares function names that way) →
+    /// the functions of that name in packages' autoloaded files.
     functions: OnceCell<HashMap<String, Vec<InGraph>>>,
     classes: RefCell<HashMap<String, Option<InGraph>>>,
     methods: RefCell<HashMap<(String, String, Lookup), Option<InGraph>>>,
@@ -83,7 +84,11 @@ pub(crate) fn resolve(reference: &UnresolvedRef, context: &ExternalContext<'_>) 
     let name = reference.reference_name.as_str();
     match reference.reference_kind {
         EdgeKind::Calls if name.contains("::") => static_call(reference, project, &packages),
-        EdgeKind::Calls if is_identifier(name) => bare_call(reference, project, &packages),
+        EdgeKind::Calls
+            if is_identifier(name) || is_php_function_call(reference.metadata.as_ref()) =>
+        {
+            bare_call(reference, project, &packages)
+        }
         EdgeKind::Extends
         | EdgeKind::Implements
         | EdgeKind::Instantiates
@@ -169,51 +174,59 @@ fn static_call(
 
 /// A bare name is recorded for `m()` and for `$this->m()`: `$this->m()`
 /// runs what the enclosing project class inherits from a vendor ancestor or
-/// trait, `m()` the one function of that name a package autoloads.
+/// trait, `m()` the function PHP's name rules pick among those packages
+/// autoload ([`php_functions::candidate_names`]).
 fn bare_call(
     reference: &UnresolvedRef,
     project: &dyn ResolutionContext,
     packages: &Packages<'_>,
 ) -> Attempt {
-    let name = reference.reference_name.as_str();
-    match written_call(reference, project) {
-        Some(Written::Function) => function_call(name, packages),
-        Some(Written::OnThis) => this_call(reference, project, packages),
-        None => Attempt::NotOurs,
+    if is_php_function_call(reference.metadata.as_ref()) {
+        function_call(reference, project, packages)
+    } else if written_on_this(reference, project) {
+        this_call(reference, project, packages)
+    } else {
+        Attempt::NotOurs
     }
 }
 
-/// How a bare call is written at its site.
-enum Written {
-    /// `m(..)`
-    Function,
-    /// `$this->m(..)` / `$this?->m(..)`
-    OnThis,
-}
-
-/// The call site's text from the reference's column (the call's start).
-fn written_call(reference: &UnresolvedRef, project: &dyn ResolutionContext) -> Option<Written> {
-    let source = project.read_file_arc(&reference.file_path)?;
+/// The call site's text from the reference's column (the call's start) is
+/// `$this->m` / `$this?->m`.
+fn written_on_this(reference: &UnresolvedRef, project: &dyn ResolutionContext) -> bool {
+    let Some(source) = project.read_file_arc(&reference.file_path) else {
+        return false;
+    };
     let lines = Lines::of(&source);
-    let line = lines.get((reference.line as usize).checked_sub(1)?)?;
-    let at = line.get(reference.column as usize..)?;
-    let name = reference.reference_name.as_str();
-    if at.starts_with(name) {
-        return Some(Written::Function);
-    }
-    let member = at
-        .strip_prefix("$this")?
-        .trim_start()
-        .strip_prefix("?->")
-        .or_else(|| at.strip_prefix("$this")?.trim_start().strip_prefix("->"))?;
-    member
-        .trim_start()
-        .starts_with(name)
-        .then_some(Written::OnThis)
+    let at = (reference.line as usize)
+        .checked_sub(1)
+        .and_then(|index| lines.get(index))
+        .and_then(|line| line.get(reference.column as usize..));
+    at.and_then(|at| at.strip_prefix("$this"))
+        .map(str::trim_start)
+        .and_then(|rest| rest.strip_prefix("?->").or_else(|| rest.strip_prefix("->")))
+        .is_some_and(|member| {
+            member
+                .trim_start()
+                .starts_with(reference.reference_name.as_str())
+        })
 }
 
-fn function_call(name: &str, packages: &Packages<'_>) -> Attempt {
-    match packages.functions().get(name).map(Vec::as_slice) {
+fn function_call(
+    reference: &UnresolvedRef,
+    project: &dyn ResolutionContext,
+    packages: &Packages<'_>,
+) -> Attempt {
+    let names = php_functions::candidate_names(
+        &reference.reference_name,
+        &reference.file_path,
+        reference.line,
+        project,
+    );
+    let functions = packages.functions();
+    let found = names
+        .iter()
+        .find_map(|name| functions.get(&name.to_ascii_lowercase()));
+    match found.map(Vec::as_slice) {
         Some([(graph, node)]) => resolved(
             packages,
             (*graph, node.clone()),
@@ -455,7 +468,8 @@ impl Packages<'_> {
         })
     }
 
-    /// Functions declared in the files packages autoload, by name.
+    /// Functions declared in the files packages autoload, by lowercase
+    /// qualified name.
     fn functions(&self) -> &HashMap<String, Vec<InGraph>> {
         self.memo().functions.get_or_init(|| {
             let mut functions: HashMap<String, Vec<InGraph>> = HashMap::new();
@@ -472,12 +486,19 @@ impl Packages<'_> {
                 };
                 for file in files {
                     for node in graph.context.get_nodes_in_file(&file) {
-                        if node.kind == NodeKind::Function {
-                            functions
-                                .entry(node.name.clone())
-                                .or_default()
-                                .push((index, node));
+                        if node.kind != NodeKind::Function {
+                            continue;
                         }
+                        let qualified =
+                            match php_classes::namespace_at(&file, node.start_line, &graph.context)
+                            {
+                                Some(namespace) => format!("{namespace}\\{}", node.name),
+                                None => node.name.clone(),
+                            };
+                        functions
+                            .entry(qualified.to_ascii_lowercase())
+                            .or_default()
+                            .push((index, node));
                     }
                 }
             }
