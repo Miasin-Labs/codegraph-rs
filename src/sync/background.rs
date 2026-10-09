@@ -41,8 +41,8 @@ pub(crate) fn background_disabled() -> bool {
 }
 
 /// The `codegraph` CLI: this executable when it is the CLI, otherwise a
-/// `codegraph` next to it (e.g. beside `codegraph-mcp-server`). Never any
-/// other binary — a test harness or the MCP server would misread `sync`.
+/// `codegraph` next to it. Never any other binary — a test harness would
+/// misread `sync`.
 pub(crate) fn cli_binary() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let name = |path: &Path| {

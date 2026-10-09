@@ -1,6 +1,6 @@
 # MCP server, daemon and proxy
 
-How `codegraph-mcp-server` serves a session (`src/mcp/`). Binding rules:
+How `codegraph serve --mcp` serves a session (`src/mcp/`). Binding rules:
 CLAUDE.md "MCP server".
 
 - **rmcp is the only MCP implementation.** Direct stdio, daemon connections and the direct fallback all serve one per-connection

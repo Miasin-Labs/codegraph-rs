@@ -24,9 +24,9 @@ struct ServerProcess {
 
 impl ServerProcess {
     fn spawn(root: &Path, direct: bool, startup_timeout: Duration) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_codegraph-mcp-server"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_codegraph"));
         command
-            .arg("--no-watch")
+            .args(["serve", "--mcp", "--no-watch"])
             .arg("--path")
             .arg(root)
             .current_dir(root)

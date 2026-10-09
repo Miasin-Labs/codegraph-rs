@@ -56,10 +56,6 @@ built-in detector:
 }
 ```
 
-There is also a small auxiliary binary, `codegraph-mcp-server` (stdio MCP server
-only), kept for the integration suite; `codegraph serve --mcp` is the canonical
-entry point.
-
 ## Supported languages
 
 The indexer recognizes TypeScript, JavaScript, TSX, JSX, ArkTS, Python, Go,
