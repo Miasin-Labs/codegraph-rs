@@ -40,6 +40,8 @@ mod copilot_vscode;
 mod cursor;
 #[path = "installer_targets_test/gemini.rs"]
 mod gemini;
+#[path = "installer_targets_test/golden.rs"]
+mod golden;
 #[path = "installer_targets_test/hermes.rs"]
 mod hermes;
 #[path = "installer_targets_test/kiro.rs"]
