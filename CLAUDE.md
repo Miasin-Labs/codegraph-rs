@@ -340,6 +340,12 @@ Detail: docs/architecture/resolution.md#php-static-calls and following.
 - **Laravel routes are read from the syntax tree**
   (`frameworks/laravel/routes.rs`, `FrameworkResolver::extract_parsed`); node
   ids hold the URI as written, so mounts never change them.
+- **A Laravel route's decorators are what runs around its action**: its
+  middleware, then (`laravel/routes/actions.rs`, `post_extract`) the
+  controller's middleware (constructor, `authorizeResource`, `HasMiddleware`),
+  `authorize:Request` (a FormRequest whose `authorize()` checks more than a
+  login) and `bind:$param` (implicit model binding from the whole table). Rules
+  read them through `entry-not`/`entry-binds`. Evidence: docs/evidence.md#laravel-idor-rule.
 - **PHP member access is `reads`/`writes`, resolved only by the receiver's type**
   (`languages/php/accesses.rs`, `name_matcher/receiver/php/access.rs`): a
   lineage `field`, then on a model a relation method or the migration column
@@ -438,6 +444,9 @@ Detail: docs/architecture/analyze.md (and compiler-detector.md).
   `~/.codegraph/findings.db` keyed by git remote; sweeps hide fp/wontfix unless
   `--all`; precision comes from `findings stats`, never from rule YAML (rules
   carry `provenance` only). Evidence: docs/evidence.md#finding-verdicts.
+- **`entry-binds: CAPTURE`** counts only routes of the function itself with a
+  `bind:<capture>` decorator; framework semantics stay in extractors, never in
+  the engine.
 - **Unresolved or unknown = NOT reached** (`bugs/reach.rs`); `resolves-to`
   sees an unresolved call as `<unresolved>`.
 - **Taint sweeps are bounded** (`BugsOptions::taint_budget`: ops, steps,

@@ -258,6 +258,15 @@ findings, 11 real (impersonate any user, unscoped Orion models, policies, form
 downloads), 3 shared reference data; monica 1 (re-checked in the service) —
 131 before `can:` middleware counted.
 
+Second pass (2026-10, hand-judged, `findings stats`): route decorators changed on monica 23/333 routes
+(14 `bind:`, 14 controller middleware: 7 `can:` from VaultController's `authorizeResource`, 7 `abilities:`)
+and foundations2 25/297 (13 `bind:`, 12 `authorize:`); 0 call and 0 route→handler edges changed. 9 of
+foundations2's 21 non-`return true` FormRequest `authorize()` bodies only check login (not counted).
+`laravel-unscoped-route-binding`: foundations2 7 findings, 5 tp / 2 fp (71%); monica 0 (12 without
+`entry-not`, all behind `can:`). `laravel-path-from-request`: foundations2 7, 5 tp / 2 fp (71%), incl. the
+known VueformController download. `laravel-unscoped-model-lookup`: 11 tp / 3 fp (79%) after fixing the
+authorization query, whose union shared capture names so `abort_if/abort_unless`, `abort(403)` and
+`Gate::allows/denies` never matched. Sync after a route-file edit: foundations2 ~0.5 s → ~0.75 s.
 
 ### Finding verdicts
 
