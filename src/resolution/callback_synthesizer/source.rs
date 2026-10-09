@@ -23,31 +23,8 @@ pub(super) fn kebab_to_pascal(s: &str) -> String {
         .join("")
 }
 
-/// TS `sliceLines`: `content.split('\n').slice(startLine - 1, endLine).join('\n')`.
-/// Returns `None` when either bound is falsy (0), mirroring the TS guard.
-/// Callers now slice shared sources through `line_index::slice_lines`; this
-/// owned-string form stays as the pinned TS-parity reference for tests.
-#[cfg(test)]
-pub(super) fn slice_lines(content: &str, start_line: u32, end_line: u32) -> Option<String> {
-    if start_line == 0 || end_line == 0 {
-        return None;
-    }
-    // The byte range of those lines, found without collecting every line.
-    let mut starts = std::iter::once(0).chain(content.match_indices('\n').map(|(at, _)| at + 1));
-    let Some(from) = starts.nth((start_line - 1) as usize) else {
-        return Some(String::new());
-    };
-    if start_line > end_line {
-        return Some(String::new());
-    }
-    let to = starts
-        .nth((end_line - start_line) as usize)
-        .map_or(content.len(), |next| next - 1);
-    Some(content[from..to].to_string())
-}
-
-/// TS call-site idiom `const src = content && sliceLines(...); if (!src) continue;`
-/// — both a missing/empty file and an empty slice are skipped.
+/// The source text of `n`, or `None` when the file is missing/empty or the
+/// slice is empty.
 ///
 /// Runs once per function/method, so the file is shared (`read_file_arc`)
 /// and sliced through the per-file line index — copying and splitting the
@@ -157,8 +134,7 @@ impl<'a> FnIndex<'a> {
 }
 
 /// Count `'\n'` bytes — byte offsets from `regex` matches are char-boundary
-/// safe, and newline counting over bytes equals the TS
-/// `slice(0, idx).split('\n').length - 1`.
+/// safe, so counting newline bytes gives the 0-based line of an offset.
 pub(super) fn count_newlines(s: &str) -> u32 {
     s.bytes().filter(|&b| b == b'\n').count() as u32
 }
