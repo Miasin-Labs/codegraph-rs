@@ -94,7 +94,9 @@ pub(in crate::mcp::tools) fn group_by_file<'a>(
 /// unrelated same-named definitions read as one list. `dispatch` says the
 /// hop is not a static call: `dynamic` (a call on `dyn Trait`), `generic`
 /// (on a `T: Trait`), `implementation` (a trait method to an
-/// implementation of it, which such calls may run).
+/// implementation of it, which such calls may run). When `depth` is above 1
+/// each row has its `hop`, and from hop 2 on `via`: the qualified name of
+/// the previous hop's row it was reached through.
 #[derive(Debug, Clone, Serialize)]
 pub(in crate::mcp::tools) struct CallRow {
     #[serde(flatten)]
@@ -103,6 +105,10 @@ pub(in crate::mcp::tools) struct CallRow {
     pub target: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dispatch: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hop: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 /// How the edge `edge` dispatches, for [`CallRow::dispatch`]: `None` for a
@@ -274,7 +280,7 @@ impl From<&CrossImpact> for CrossImpactOutput {
 #[serde(rename_all = "camelCase")]
 pub(in crate::mcp::tools) struct ForeignCallsOutput {
     pub symbol: ExternalRef,
-    pub results: Vec<SymbolRef>,
+    pub results: Vec<CallRow>,
     #[serde(skip_serializing_if = "is_zero")]
     pub results_omitted: usize,
     #[serde(flatten)]
@@ -587,25 +593,30 @@ fn cross_impact_properties() -> serde_json::Map<String, Value> {
 /// Output schema of `codegraph_callers` (`kind: "callers"`) or
 /// `codegraph_callees` (`kind: "callees"`).
 pub(in crate::mcp::tools) fn calls_output_schema(kind: &str) -> Value {
-    let refs = json!({ "type": "array", "items": symbol_ref_schema() });
-    let mut foreign = cross_callers_properties();
-    foreign.insert("symbol".into(), external_ref_schema());
-    foreign.insert("results".into(), refs.clone());
-    foreign.insert("resultsOmitted".into(), json!({ "type": "integer" }));
-
     let mut call_row = symbol_ref_schema();
     call_row["properties"]["target"] = json!({ "type": "string" });
     call_row["properties"]["dispatch"] =
         json!({ "enum": ["dynamic", "generic", "implementation"] });
+    call_row["properties"]["hop"] = json!({ "type": "integer" });
+    call_row["properties"]["via"] = json!({ "type": "string" });
+    let rows = json!({ "type": "array", "items": call_row });
+
+    let mut foreign = cross_callers_properties();
+    foreign.insert("symbol".into(), external_ref_schema());
+    foreign.insert("results".into(), rows.clone());
+    foreign.insert("resultsOmitted".into(), json!({ "type": "integer" }));
     let mut properties = cross_callers_properties();
     for (name, schema) in [
         ("schemaVersion", json!({ "type": "integer" })),
         ("kind", json!({ "const": kind })),
         ("notices", notices_schema()),
         ("count", json!({ "type": "integer" })),
-        ("results", json!({ "type": "array", "items": call_row })),
+        ("results", rows),
         ("resultsOmitted", json!({ "type": "integer" })),
-        ("matches", refs),
+        (
+            "matches",
+            json!({ "type": "array", "items": symbol_ref_schema() }),
+        ),
         (
             "external",
             json!({ "type": "array", "items": external_ref_schema() }),
@@ -759,6 +770,8 @@ mod tests {
                 symbol: SymbolRef::from(&node(&format!("caller_{i}"), "src/lib.rs", i)),
                 target: None,
                 dispatch: None,
+                hop: None,
+                via: None,
             })
             .collect();
         let value = fitted(

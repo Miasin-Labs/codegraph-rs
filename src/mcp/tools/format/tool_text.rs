@@ -40,31 +40,6 @@ impl ToolHandler {
         lines.join("\n")
     }
 
-    pub(in crate::mcp::tools) fn format_node_list(&self, nodes: &[Node], title: &str) -> String {
-        let mut lines: Vec<String> = vec![
-            format!("## {} ({} found)", title, nodes.len()),
-            String::new(),
-        ];
-
-        for node in nodes {
-            let location = if node.start_line > 0 {
-                format!(":{}", node.start_line)
-            } else {
-                String::new()
-            };
-            // Compact: just name, kind, location
-            lines.push(format!(
-                "- {} ({}) - {}{}",
-                node.name,
-                node.kind.as_str(),
-                node.file_path,
-                location
-            ));
-        }
-
-        lines.join("\n")
-    }
-
     pub(in crate::mcp::tools) fn format_impact(
         &self,
         symbol: &str,

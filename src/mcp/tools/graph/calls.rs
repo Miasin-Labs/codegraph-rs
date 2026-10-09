@@ -7,7 +7,7 @@
 //! graph (`serde_json::from_str`, or `graph: "serde_json"`) is answered
 //! from that graph, and its callers from every project using it.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
@@ -42,6 +42,9 @@ use crate::utils::clamp;
 
 /// In-project definitions whose dependents are looked up across projects.
 const CROSS_TARGETS: usize = 8;
+
+/// The most hops `depth` follows.
+const MAX_DEPTH: f64 = 5.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Direction {
@@ -87,6 +90,7 @@ impl ToolHandler {
         };
         let cg = self.get_code_graph(args.get("projectPath").and_then(|v| v.as_str()))?;
         let limit = clamp(num_or(args, "limit", 20.0), 1.0, 100.0) as usize;
+        let depth = clamp(num_or(args, "depth", 1.0), 1.0, MAX_DEPTH) as u32;
         let graph = graph_arg(args);
         let fed = self.federation();
         let kind = direction.noun();
@@ -103,7 +107,7 @@ impl ToolHandler {
             return match (fed.as_ref(), foreign.is_empty()) {
                 (Some(fed), false) => {
                     let (text, sections) =
-                        foreign_calls(fed, &cg, &symbol, &foreign, direction, limit);
+                        foreign_calls(fed, &cg, &symbol, &foreign, direction, limit, depth);
                     let mut output = CallsOutput::new(kind);
                     output.not_found = sections.is_empty();
                     output.foreign = sections;
@@ -117,25 +121,27 @@ impl ToolHandler {
         };
 
         // Aggregate across all matching symbols, remembering which definition
-        // each row reaches (a caller of two of them is listed once, under the
-        // first).
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut related: Vec<Node> = Vec::new();
-        let mut reaches: Vec<usize> = Vec::new();
-        let mut dispatches: Vec<Option<&'static str>> = Vec::new();
+        // each row reaches (a symbol reaching two of them is listed once, at
+        // its nearest hop, else under the first).
+        let mut related: Vec<Reached> = Vec::new();
+        let mut row_of: HashMap<String, usize> = HashMap::new();
         for (index, node) in all_matches.nodes.iter().enumerate() {
             let refs = match direction {
-                Direction::Callers => cg.get_callers(&node.id, None)?,
-                Direction::Callees => cg.get_callees(&node.id, None)?,
+                Direction::Callers => cg.get_callers(&node.id, Some(depth))?,
+                Direction::Callees => cg.get_callees(&node.id, Some(depth))?,
             };
-            for r in refs {
-                if seen.insert(r.node.id.clone()) {
-                    dispatches.push(dispatch_label(&r.edge));
-                    related.push(r.node);
-                    reaches.push(index);
+            for reached in with_hops(&node.id, refs, direction, index) {
+                match row_of.get(&reached.node.id) {
+                    Some(&at) if related[at].hop <= reached.hop => {}
+                    Some(&at) => related[at] = reached,
+                    None => {
+                        row_of.insert(reached.node.id.clone(), related.len());
+                        related.push(reached);
+                    }
                 }
             }
         }
+        related.sort_by_key(|reached| reached.hop);
         let mut output = CallsOutput::new(kind);
         output.count = related.len();
         output.results_omitted = related.len().saturating_sub(limit);
@@ -143,11 +149,13 @@ impl ToolHandler {
         let targets = target_labels(&all_matches.nodes);
         output.results = related
             .iter()
-            .zip(reaches.iter().zip(&dispatches))
-            .map(|(node, (&index, &dispatch))| CallRow {
-                symbol: SymbolRef::from(node),
-                target: targets.as_ref().map(|labels| labels[index].clone()),
-                dispatch,
+            .map(|reached| {
+                reached.row(
+                    targets
+                        .as_ref()
+                        .map(|labels| labels[reached.target].clone()),
+                    depth,
+                )
             })
             .collect();
         if all_matches.nodes.len() > 1 {
@@ -199,7 +207,11 @@ impl ToolHandler {
         let own = if related.is_empty() {
             format!("## {} of {symbol}: none in this project", direction.title())
         } else {
-            self.format_node_list(&related, &format!("{} of {symbol}", direction.title()))
+            call_list(
+                &related,
+                &format!("{} of {symbol}", direction.title()),
+                depth,
+            )
         };
         let formatted = format!("{own}{federated}{}", all_matches.note);
         self.calls_result(&formatted, &output)
@@ -254,6 +266,89 @@ fn target_labels(matches: &[Node]) -> Option<Vec<String>> {
     )
 }
 
+/// A caller or callee `hop` calls away from the matched definition
+/// `target`, reached through `via` (the previous hop) from hop 2 on.
+struct Reached {
+    node: Node,
+    target: usize,
+    dispatch: Option<&'static str>,
+    hop: u32,
+    via: Option<String>,
+}
+
+impl Reached {
+    /// The payload row; `hop` and `via` only when the query went past the
+    /// first hop.
+    fn row(&self, target: Option<String>, depth: u32) -> CallRow {
+        CallRow {
+            symbol: SymbolRef::from(&self.node),
+            target,
+            dispatch: self.dispatch,
+            hop: (depth > 1).then_some(self.hop),
+            via: self.via.clone(),
+        }
+    }
+
+    /// What the text adds to the row's line past the first hop.
+    fn note(&self, depth: u32) -> String {
+        match (&self.via, depth > 1) {
+            (Some(via), _) => format!(" — hop {}, via {via}", self.hop),
+            (None, true) => format!(" — hop {}", self.hop),
+            (None, false) => String::new(),
+        }
+    }
+}
+
+/// The rows of a layered traversal from `start` with their hops: each row's
+/// edge joins it to a row of the layer before (or to `start`).
+fn with_hops(start: &str, refs: Vec<NodeRef>, direction: Direction, target: usize) -> Vec<Reached> {
+    let mut layer_of: HashMap<String, (u32, String)> = HashMap::new();
+    layer_of.insert(start.to_string(), (0, String::new()));
+    refs.into_iter()
+        .map(|NodeRef { node, edge }| {
+            let previous = match direction {
+                Direction::Callers => &edge.target,
+                Direction::Callees => &edge.source,
+            };
+            let (previous_hop, previous_name) = &layer_of[previous];
+            let reached = Reached {
+                target,
+                dispatch: dispatch_label(&edge),
+                hop: previous_hop + 1,
+                via: (*previous_hop > 0).then(|| previous_name.clone()),
+                node,
+            };
+            layer_of.insert(
+                reached.node.id.clone(),
+                (reached.hop, reached.node.qualified_name.clone()),
+            );
+            reached
+        })
+        .collect()
+}
+
+/// `- name (kind) - file:line` per row, past the first hop with its hop and
+/// the row it was reached through.
+fn call_list(rows: &[Reached], title: &str, depth: u32) -> String {
+    let mut lines = vec![format!("## {title} ({} found)", rows.len()), String::new()];
+    lines.extend(rows.iter().map(|row| {
+        let node = &row.node;
+        let location = if node.start_line > 0 {
+            format!(":{}", node.start_line)
+        } else {
+            String::new()
+        };
+        format!(
+            "- {} ({}) - {}{location}{}",
+            node.name,
+            node.kind.as_str(),
+            node.file_path,
+            row.note(depth)
+        )
+    }));
+    lines.join("\n")
+}
+
 fn not_found(symbol: &str, graph: Option<&str>) -> String {
     match graph {
         Some(graph) => format!(
@@ -290,16 +385,18 @@ fn foreign_calls(
     foreign: &[ForeignSymbol],
     direction: Direction,
     limit: usize,
+    depth: u32,
 ) -> (String, Vec<ForeignCallsOutput>) {
     let mut sections = Vec::new();
     let mut outputs = Vec::new();
     for found in foreign {
         let traverser = found.graph.traverser();
-        let refs: Vec<NodeRef> = match direction {
-            Direction::Callers => traverser.get_callers(&found.node.id, 1),
-            Direction::Callees => traverser.get_callees(&found.node.id, 1),
+        let refs = match direction {
+            Direction::Callers => traverser.get_callers(&found.node.id, depth),
+            Direction::Callees => traverser.get_callees(&found.node.id, depth),
         }
         .unwrap_or_default();
+        let refs = with_hops(&found.node.id, refs, direction, 0);
         let omitted = refs.len().saturating_sub(limit);
         let mut lines = vec![format!(
             "## {} of {} ({}) in {} — {}:{} ({} found)",
@@ -314,11 +411,9 @@ fn foreign_calls(
         if !refs.is_empty() {
             lines.push(String::new());
         }
-        lines.extend(
-            refs.iter()
-                .take(limit)
-                .map(|r| foreign_node_line(&found.graph.label, &r.node)),
-        );
+        lines.extend(refs.iter().take(limit).map(|reached| {
+            foreign_node_line(&found.graph.label, &reached.node) + &reached.note(depth)
+        }));
         if omitted > 0 {
             lines.push(format!("- … +{omitted} more"));
         }
@@ -327,7 +422,7 @@ fn foreign_calls(
             results: refs
                 .iter()
                 .take(limit)
-                .map(|r| SymbolRef::from(&r.node))
+                .map(|reached| reached.row(None, depth))
                 .collect(),
             results_omitted: omitted,
             cross: CrossCallersOutput::default(),

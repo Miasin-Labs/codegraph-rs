@@ -112,6 +112,15 @@ pub(in crate::mcp::tools::registry) fn push_callee_tools(out: &mut Vec<ToolDefin
                 Value::from(20),
             ),
         );
+        props.insert(
+            "depth".into(),
+            prop_default(
+                "number",
+                "Hops to follow, 1-5 (default: 1). Past 1, each row has its `hop` and the `via` \
+                 symbol it was reached through",
+                Value::from(1),
+            ),
+        );
         props.insert("graph".into(), graph_property());
         props.insert("projectPath".into(), project_path_property());
         out.push(ToolDefinition {
@@ -147,6 +156,15 @@ pub(in crate::mcp::tools::registry) fn push_callee_tools(out: &mut Vec<ToolDefin
                 "number",
                 "Maximum number of callees to return (default: 20)",
                 Value::from(20),
+            ),
+        );
+        props.insert(
+            "depth".into(),
+            prop_default(
+                "number",
+                "Hops to follow, 1-5 (default: 1). Past 1, each row has its `hop` and the `via` \
+                 symbol it was reached through",
+                Value::from(1),
             ),
         );
         props.insert("graph".into(), graph_property());

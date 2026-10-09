@@ -33,6 +33,7 @@ for c in g.callers("EngineHandle::spawn"):      # {name, kind, file, line}
     print(c["file"], c["line"], c["name"])
 hits = [row for row in g.impact("spawn") if row["file"].startswith("src/mcp/")]
 g.callers("x").data["otherProjects"]           # cross-project sections
+g.callers("x", depth=3)                         # up to 3 hops; rows add {hop, via}
 ```
 
 `r.rows` flattens every shape: file-grouped payloads (`impact`, `tests`, `diagnostics`,
