@@ -3,7 +3,6 @@
 //! Handles Spring Boot and general Java patterns.
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -18,13 +17,7 @@ use crate::resolution::types::{
     UnresolvedRef,
 };
 use crate::types::{EdgeKind, Language, Node, NodeKind};
-
-fn now_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64
-}
+use crate::utils::now_ms;
 
 /// Bounded lookahead window of at most `max_len` bytes from `start`, clamped
 /// to a char boundary.
@@ -339,7 +332,7 @@ impl FrameworkResolver for SpringResolver {
         }
         let mut nodes: Vec<Node> = Vec::new();
         let mut references: Vec<UnresolvedRef> = Vec::new();
-        let now = now_millis();
+        let now = now_ms();
         let lang = if file_path.ends_with(".kt") {
             Language::Kotlin
         } else {
@@ -498,7 +491,7 @@ fn extract_spring_config(file_path: &str, content: &str) -> FrameworkExtractionR
     } else {
         Language::Yaml
     };
-    let now = now_millis();
+    let now = now_ms();
 
     let mut emit_leaf = |dotted_key: &str, line: u32, value_text: &str| {
         if dotted_key.is_empty() {

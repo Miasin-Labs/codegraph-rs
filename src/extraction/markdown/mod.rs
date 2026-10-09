@@ -25,7 +25,6 @@ pub(crate) mod refs;
 mod scan;
 
 use std::collections::HashSet;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use self::examples::{FenceLanguage, Placement};
 use self::scan::Heading;
@@ -42,6 +41,7 @@ use crate::types::{
     Severity,
     UnresolvedReference,
 };
+use crate::utils::now_ms;
 
 /// Per-file limits. A document past one keeps what fit and says so in a
 /// warning; nothing grows with the product of two sizes.
@@ -72,12 +72,6 @@ impl Default for Budget {
 const SUMMARY_BYTES: usize = 480;
 /// How long a heading may be as a node name.
 const MAX_NAME_BYTES: usize = 160;
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
-}
 
 fn clip(text: &str, max: usize) -> &str {
     if text.len() <= max {

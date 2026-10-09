@@ -154,7 +154,7 @@ pub struct LayerSummary {
 impl LayerSummary {
     fn of(report: &CompilerReport) -> Self {
         LayerSummary {
-            applied_at_ms: crate::db::connection::now_ms(),
+            applied_at_ms: crate::utils::now_ms(),
             tool_version: report.tool_version.clone(),
             documents_applied: report.documents.applied,
             documents_stale: report.documents.stale,

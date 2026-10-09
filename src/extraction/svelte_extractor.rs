@@ -1,7 +1,6 @@
 //! SvelteExtractor — extracts Svelte component files.
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -20,6 +19,7 @@ use crate::types::{
     Severity,
     UnresolvedReference,
 };
+use crate::utils::now_ms;
 
 /// Svelte 5 rune names — compiler builtins, not real functions
 const SVELTE_RUNES: &[&str] = &[
@@ -37,13 +37,6 @@ const SVELTE_RUNES: &[&str] = &[
 /// delegation. The caller injects it (typically `languages::extractor_for`),
 /// the same way `TreeSitterExtractor::new` receives its extractor.
 pub type ScriptExtractorLookup = fn(Language) -> Option<&'static dyn LanguageExtractor>;
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
-}
 
 fn count_newlines(s: &str) -> usize {
     s.bytes().filter(|&b| b == b'\n').count()

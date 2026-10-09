@@ -1,7 +1,6 @@
 //! Astro component extraction via TypeScript delegation plus template scans.
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -20,6 +19,7 @@ use crate::types::{
     Severity,
     UnresolvedReference,
 };
+use crate::utils::now_ms;
 
 const ASTRO_BUILTIN_COMPONENTS: &[&str] = &["Fragment", "Code", "Debug"];
 
@@ -34,13 +34,6 @@ static CALL_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?-u:\b)([A-Za-z_$][0-9A-Za-z_$.]*)\s*\(").unwrap());
 static COMPONENT_TAG_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<([A-Z][A-Za-z0-9_$]*)(?-u:\b)").unwrap());
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
-}
 
 fn count_newlines(value: &str) -> u32 {
     value.bytes().filter(|byte| *byte == b'\n').count() as u32

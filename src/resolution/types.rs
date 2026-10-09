@@ -526,6 +526,16 @@ pub trait FrameworkResolver: Send + Sync {
     fn extract(&self, _file_path: &str, _content: &str) -> Option<FrameworkExtractionResult> {
         None
     }
+    /// [`Self::extract`] for a file the extractor parsed: `tree` is `content`'s
+    /// syntax tree. Called instead of `extract` whenever the tree exists.
+    fn extract_parsed(
+        &self,
+        file_path: &str,
+        content: &str,
+        _tree: &tree_sitter::Tree,
+    ) -> Option<FrameworkExtractionResult> {
+        self.extract(file_path, content)
+    }
     /// Cross-file finalization pass, called once after all per-file extraction
     /// completes (and again on every incremental sync). Used by frameworks where
     /// a symbol's final representation depends on a sibling file the per-file

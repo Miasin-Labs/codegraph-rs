@@ -16,8 +16,7 @@ use rusqlite::params;
 use super::memory::{MemoryWriter, WriteStats, roll_up};
 use super::sources::{Budget, EventSource, SourceEvent, SourceStats, Visit};
 use super::store::{HistoryDb, HistoryError};
-use super::time::now_ms;
-use crate::utils::FileLock;
+use crate::utils::{FileLock, now_ms};
 
 /// Events per transaction (committed at the next unit boundary).
 const BATCH: usize = 5_000;

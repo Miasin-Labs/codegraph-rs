@@ -12,6 +12,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 
 use super::glyphs::{Glyphs, get_glyphs};
 use super::types::{ShimmerMainMessage, ShimmerWorkerMessage};
+use crate::utils::now_ms;
 
 /// Phase id → human-readable display name.
 const PHASE_NAMES: &[(&str, &str)] = &[
@@ -42,14 +43,6 @@ const RST: &str = "\x1b[0m";
 const DM: &str = "\x1b[2m";
 const GRN: &str = "\x1b[32m";
 const BOLD: &str = "\x1b[1m";
-
-/// Epoch milliseconds.
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64
-}
 
 /// Write directly to stdout and flush.
 fn write_stdout(s: &str) {

@@ -1,32 +1,23 @@
 use std::path::PathBuf;
 use std::{env, fs};
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::shared::{
+    MCP_SERVERS,
+    WhenEmptied,
     get_mcp_server_config,
     home_dir,
-    is_truthy,
-    json_deep_equal,
-    read_json_file,
-    write_json_file,
+    json_config_snippet,
+    mcp_servers_configured,
+    nonblank_env_path,
+    remove_mcp_servers_entry,
+    write_mcp_servers_entry,
 };
-use super::types::{
-    AgentTarget,
-    DetectionResult,
-    FileAction,
-    FileWrite,
-    InstallOptions,
-    Location,
-    TargetId,
-    WriteResult,
-};
+use super::types::{AgentTarget, DetectionResult, InstallOptions, Location, TargetId, WriteResult};
 
 fn config_dir() -> PathBuf {
-    env::var_os("COPILOT_HOME")
-        .filter(|value| !value.is_empty() && !value.to_string_lossy().trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home_dir().join(".copilot"))
+    nonblank_env_path("COPILOT_HOME").unwrap_or_else(|| home_dir().join(".copilot"))
 }
 
 fn mcp_config_path() -> PathBuf {
@@ -88,21 +79,12 @@ impl AgentTarget for CopilotCliTarget {
 
     fn detect(&self, loc: Location) -> DetectionResult {
         if loc == Location::Local {
-            return DetectionResult {
-                installed: false,
-                already_configured: false,
-                config_path: None,
-            };
+            return DetectionResult::default();
         }
         let file = mcp_config_path();
-        let config = read_json_file(&file);
         DetectionResult {
             installed: cli_config_dir_present() || copilot_on_path(),
-            already_configured: config
-                .get("mcpServers")
-                .and_then(|servers| servers.get("codegraph"))
-                .map(is_truthy)
-                .unwrap_or(false),
+            already_configured: mcp_servers_configured(&file),
             config_path: Some(file),
         }
     }
@@ -115,7 +97,7 @@ impl AgentTarget for CopilotCliTarget {
             };
         }
         WriteResult {
-            files: vec![write_mcp_entry()],
+            files: vec![write_mcp_servers_entry(&mcp_config_path(), server_entry())],
             notes: vec![
                 "Restart any running Copilot CLI session to pick up the MCP server.".to_string(),
             ],
@@ -126,38 +108,11 @@ impl AgentTarget for CopilotCliTarget {
         if loc == Location::Local {
             return WriteResult::default();
         }
-        let file = mcp_config_path();
-        let mut config = read_json_file(&file);
-        let has_codegraph = config
-            .get("mcpServers")
-            .and_then(|servers| servers.get("codegraph"))
-            .map(is_truthy)
-            .unwrap_or(false);
-        if !file.exists() || !has_codegraph {
-            return WriteResult {
-                files: vec![FileWrite {
-                    path: file,
-                    action: FileAction::NotFound,
-                }],
-                notes: Vec::new(),
-            };
-        }
-        if let Some(Value::Object(servers)) = config.get_mut("mcpServers") {
-            servers.remove("codegraph");
-            if servers.is_empty() {
-                config.remove("mcpServers");
-            }
-        }
-        if config.is_empty() {
-            let _ = fs::remove_file(&file);
-        } else {
-            write_json_file(&file, &config);
-        }
         WriteResult {
-            files: vec![FileWrite {
-                path: file,
-                action: FileAction::Removed,
-            }],
+            files: vec![remove_mcp_servers_entry(
+                &mcp_config_path(),
+                WhenEmptied::Delete,
+            )],
             notes: Vec::new(),
         }
     }
@@ -167,11 +122,7 @@ impl AgentTarget for CopilotCliTarget {
             return "# Copilot CLI has no project-local config — use --location=global.\n"
                 .to_string();
         }
-        let snippet = serde_json::to_string_pretty(&json!({
-            "mcpServers": { "codegraph": server_entry() }
-        }))
-        .unwrap_or_default();
-        format!("# Add to {}\n\n{}\n", mcp_config_path().display(), snippet)
+        json_config_snippet(&mcp_config_path(), MCP_SERVERS, server_entry())
     }
 
     fn describe_paths(&self, loc: Location) -> Vec<PathBuf> {
@@ -179,38 +130,6 @@ impl AgentTarget for CopilotCliTarget {
             Location::Global => vec![mcp_config_path()],
             Location::Local => Vec::new(),
         }
-    }
-}
-
-fn write_mcp_entry() -> FileWrite {
-    let file = mcp_config_path();
-    let existed = file.exists();
-    let mut config = read_json_file(&file);
-    let after = server_entry();
-    if config
-        .get("mcpServers")
-        .and_then(|servers| servers.get("codegraph"))
-        .is_some_and(|before| json_deep_equal(before, &after))
-    {
-        return FileWrite {
-            path: file,
-            action: FileAction::Unchanged,
-        };
-    }
-    if !matches!(config.get("mcpServers"), Some(Value::Object(_))) {
-        config.insert("mcpServers".to_string(), Value::Object(Map::new()));
-    }
-    if let Some(Value::Object(servers)) = config.get_mut("mcpServers") {
-        servers.insert("codegraph".to_string(), after);
-    }
-    write_json_file(&file, &config);
-    FileWrite {
-        path: file,
-        action: if existed {
-            FileAction::Updated
-        } else {
-            FileAction::Created
-        },
     }
 }
 

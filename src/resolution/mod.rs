@@ -20,6 +20,7 @@ pub mod lru_cache;
 pub mod name_matcher;
 pub mod path_aliases;
 pub(crate) mod php_classes;
+pub(crate) mod php_functions;
 pub mod resolver;
 pub mod rust_deps;
 pub mod strip_comments;

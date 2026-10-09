@@ -36,7 +36,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -51,13 +50,7 @@ use crate::resolution::types::{
     UnresolvedRef,
 };
 use crate::types::{EdgeKind, Language, Node, NodeKind};
-
-fn now_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64
-}
+use crate::utils::now_ms;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -174,7 +167,7 @@ fn flush_route(
 fn extract_drupal_routes(file_path: &str, content: &str) -> FrameworkExtractionResult {
     let mut nodes: Vec<Node> = Vec::new();
     let mut references: Vec<UnresolvedRef> = Vec::new();
-    let now = now_millis();
+    let now = now_ms();
 
     let lines: Vec<&str> = content.split('\n').collect();
 

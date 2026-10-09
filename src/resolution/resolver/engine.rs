@@ -2,10 +2,16 @@
 use std::collections::HashMap;
 
 use crate::resolution::import_resolver::{resolve_jvm_import, resolve_via_import};
-use crate::resolution::types::{FrameworkResolver, ResolutionContext, ResolvedRef, UnresolvedRef};
+use crate::resolution::types::{
+    FrameworkResolver,
+    ResolutionContext,
+    ResolvedBy,
+    ResolvedRef,
+    UnresolvedRef,
+};
 #[cfg(not(feature = "gpu"))]
 use crate::resolution::types::{ResolutionResult, ResolutionStats};
-use crate::resolution::{alias_binding, call_target, name_matcher};
+use crate::resolution::{alias_binding, call_target, name_matcher, php_functions};
 use crate::types::{EdgeKind, Language, Node, NodeKind};
 
 pub(super) trait ResolutionPolicy {
@@ -94,6 +100,18 @@ where
 {
     if policy.is_built_in_or_external(reference) {
         return None;
+    }
+
+    // PHP `f()`: PHP's function-name rules alone decide — an alias, a
+    // qualified or differently-cased name the name index can't see, and
+    // never a namesake method, class or function of another namespace.
+    if let Some(call) = php_functions::function_call(reference, context) {
+        return call.map(|function| ResolvedRef {
+            original: reference.clone(),
+            target_node_id: function.id,
+            confidence: 0.95,
+            resolved_by: ResolvedBy::QualifiedName,
+        });
     }
 
     let (ranked, s12, fuzzy) = if reference.language == Language::Apex {

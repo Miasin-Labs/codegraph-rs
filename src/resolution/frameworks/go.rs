@@ -17,6 +17,7 @@ use crate::resolution::types::{
     UnresolvedRef,
 };
 use crate::types::{EdgeKind, Language, Node, NodeKind};
+use crate::utils::now_ms;
 
 // Directory patterns for framework resolution
 const HANDLER_DIRS: &[&str] = &[
@@ -31,13 +32,6 @@ const SERVICE_DIRS: &[&str] = &["service", "services", "repository", "store", "p
 const MIDDLEWARE_DIRS: &[&str] = &["middleware", "middlewares"];
 const MODEL_DIRS: &[&str] = &["model", "models", "entity", "entities", "domain", "pkg"];
 const SERVICE_KINDS: &[NodeKind] = &[NodeKind::Struct, NodeKind::Interface];
-
-fn now_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
 
 /// Extract the last identifier from an expression like `pkg.Sub.handler` or `handler`.
 fn extract_go_tail_ident(expr: &str) -> Option<String> {
@@ -223,7 +217,7 @@ impl FrameworkResolver for GoResolver {
         }
         let mut nodes: Vec<Node> = Vec::new();
         let mut references: Vec<UnresolvedRef> = Vec::new();
-        let now = now_millis();
+        let now = now_ms();
         let safe = strip_comments_for_regex(content, CommentLang::Go);
         // Once per file: a newline count per match was quadratic on big files.
         let line_starts = LineStarts::new(&safe);

@@ -39,7 +39,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded, unbounded};
 use ignore::gitignore::Gitignore;
@@ -58,7 +58,7 @@ use crate::project_config::{
     matcher_matches,
 };
 use crate::sync::watch_policy::{WatchProbe, watch_disabled_reason};
-use crate::utils::normalize_path;
+use crate::utils::{normalize_path, now_ms};
 
 /// Native recursive watching is only reliable (and O(1)) on macOS and Windows;
 /// on Linux notify's inotify backend would emulate recursion by walking every
@@ -264,13 +264,6 @@ enum WorkerMsg {
     /// Wake the worker so it recomputes its debounce deadline (test seam).
     Kick,
     Stop,
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
 }
 
 /// Our own dirs are always ignored, regardless of .gitignore.

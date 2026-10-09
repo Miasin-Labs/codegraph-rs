@@ -1,8 +1,8 @@
 use super::super::QueryBuilder;
 use super::super::rows::visibility_str;
-use crate::db::connection::now_ms;
 use crate::error::{Result, log_error};
 use crate::types::Node;
+use crate::utils::now_ms;
 
 impl QueryBuilder {
     // =========================================================================

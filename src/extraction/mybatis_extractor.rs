@@ -21,7 +21,6 @@
 //! track it, but we emit no symbols.
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -36,6 +35,7 @@ use crate::types::{
     NodeKind,
     UnresolvedReference,
 };
+use crate::utils::now_ms;
 
 static MAPPER_OPEN_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<mapper\b([^>]*)>").expect("valid regex"));
@@ -65,13 +65,6 @@ static PARAMETER_TYPE_RE: LazyLock<Regex> =
 static TAG_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").expect("valid regex"));
 
 static WS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").expect("valid regex"));
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system time before epoch")
-        .as_millis() as i64
-}
 
 struct MapperRoot {
     namespace: String,

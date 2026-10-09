@@ -8,7 +8,6 @@
 
 use std::cell::OnceCell;
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -24,6 +23,7 @@ use crate::types::{
     NodeKind,
     UnresolvedReference,
 };
+use crate::utils::now_ms;
 
 /// Match `{% render 'name' %}` or `{% include 'name' %}` with optional parameters.
 static RENDER_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -42,13 +42,6 @@ static SCHEMA_RE: LazyLock<Regex> = LazyLock::new(|| {
 /// Match `{% assign variable_name = ... %}` (ASCII word characters only).
 static ASSIGN_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{%-?\s*assign\s+([0-9A-Za-z_]+)\s*=").expect("valid regex"));
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system time before epoch")
-        .as_millis() as i64
-}
 
 /// LiquidExtractor - Extracts relationships from Liquid template files
 pub struct LiquidExtractor<'a> {

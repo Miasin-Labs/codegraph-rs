@@ -18,6 +18,7 @@ use crate::resolution::types::{
     UnresolvedRef,
 };
 use crate::types::{EdgeKind, Language, Node, NodeKind};
+use crate::utils::now_ms;
 
 // Directory patterns
 const VIEW_DIRS: &[&str] = &["/Views/", "/View/", "/Screens/", "/Components/", "/UI/"];
@@ -54,13 +55,6 @@ const PROTOCOL_KINDS: &[NodeKind] = &[NodeKind::Protocol];
 const VAPOR_CONTROLLER_KINDS: &[NodeKind] = &[NodeKind::Class, NodeKind::Struct];
 
 static PASCAL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z][a-zA-Z]+$").unwrap());
-
-fn now_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
 
 fn framework_hit(reference: &UnresolvedRef, target: String, confidence: f64) -> ResolvedRef {
     ResolvedRef {
@@ -203,7 +197,7 @@ impl FrameworkResolver for SwiftUIResolver {
             return Some(FrameworkExtractionResult::default());
         }
         let mut nodes: Vec<Node> = Vec::new();
-        let now = now_millis();
+        let now = now_ms();
         let safe = strip_comments_for_regex(content, CommentLang::Swift);
         // Once per file: a newline count per match was quadratic on big files.
         let line_starts = LineStarts::new(&safe);
@@ -355,7 +349,7 @@ impl FrameworkResolver for UIKitResolver {
             return Some(FrameworkExtractionResult::default());
         }
         let mut nodes: Vec<Node> = Vec::new();
-        let now = now_millis();
+        let now = now_ms();
         let safe = strip_comments_for_regex(content, CommentLang::Swift);
         // Once per file: a newline count per match was quadratic on big files.
         let line_starts = LineStarts::new(&safe);
@@ -506,7 +500,7 @@ impl FrameworkResolver for VaporResolver {
         }
         let mut nodes: Vec<Node> = Vec::new();
         let mut references: Vec<UnresolvedRef> = Vec::new();
-        let now = now_millis();
+        let now = now_ms();
         let safe = strip_comments_for_regex(content, CommentLang::Swift);
         // Once per file: a newline count per match was quadratic on big files.
         let line_starts = LineStarts::new(&safe);

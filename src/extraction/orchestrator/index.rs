@@ -19,12 +19,12 @@ use super::progress::{
     aborted_error,
     emit,
     is_aborted,
-    now_ms,
 };
 use super::scan::{ScanSkipStats, scan_directory_with_config_stats};
 use crate::error::{CodeGraphError, Result};
 use crate::extraction::grammars::{detect_language_with_overrides, is_file_level_only_language};
 use crate::types::{ExtractionError, Severity};
+use crate::utils::now_ms;
 
 /// Cap on how many unsupported extensions the report enumerates.
 const TOP_UNSUPPORTED_EXTENSIONS: usize = 5;

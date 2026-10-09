@@ -8,8 +8,6 @@ use super::{
     Path,
     RefCell,
     Severity,
-    SystemTime,
-    UNIX_EPOCH,
     UiIndexProgress,
     Write,
     create_shimmer_progress,

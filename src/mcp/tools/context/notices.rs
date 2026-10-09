@@ -178,7 +178,7 @@ pub(in crate::mcp::tools) fn stale_slice_notice(paths: &[String]) -> ToolNotice 
 }
 
 fn stale_notice_file(pending: &PendingFile) -> ToolNoticeFile {
-    let age_ms = (super::super::format::now_ms() - pending.last_seen_ms).max(0);
+    let age_ms = (crate::utils::now_ms() - pending.last_seen_ms).max(0);
     ToolNoticeFile {
         path: pending.path.clone(),
         age_ms,

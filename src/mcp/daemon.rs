@@ -58,7 +58,7 @@ use crate::mcp::daemon_paths::{
     get_daemon_socket_path,
 };
 use crate::mcp::version::CODEGRAPH_PACKAGE_VERSION;
-use crate::utils::is_process_alive;
+use crate::utils::{is_process_alive, now_ms};
 
 /// Default idle linger after the last client disconnects.
 pub const DEFAULT_IDLE_TIMEOUT_MS: u64 = 300_000;
@@ -260,13 +260,6 @@ pub fn resolve_idle_timeout_ms() -> u64 {
     )
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
 #[cfg(unix)]
 fn write_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
@@ -311,10 +304,10 @@ mod unix_daemon {
         fs,
         get_daemon_pid_path,
         get_daemon_socket_path,
-        now_ms,
         resolve_idle_timeout_ms,
     };
     use crate::mcp::daemon_registry::{deregister_daemon, register_daemon};
+    use crate::utils::now_ms;
 
     /// Per-connection server + shared engine seam. Production wiring serves
     /// rmcp over the accepted socket; tests may substitute a socket consumer.

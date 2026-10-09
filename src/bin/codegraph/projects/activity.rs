@@ -13,8 +13,9 @@ use codegraph::history::atlas_join::{
     ProjectActivity,
     Relation,
 };
+use codegraph::history::default_history_path;
 use codegraph::history::memory::{EpisodeRow, FailureRow};
-use codegraph::history::{default_history_path, now_ms};
+use codegraph::utils::now_ms;
 
 use super::super::dim;
 use super::render::ago;

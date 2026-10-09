@@ -12,6 +12,7 @@ use codegraph::mcp::daemon_registry::{
     stop_daemon_at,
 };
 use codegraph::telemetry::{TELEMETRY_DOCS, Telemetry, TelemetryDecision};
+use codegraph::utils::now_ms;
 use codegraph::{CodeGraph, OpenOptions};
 use serde_json::{Map, Value};
 
@@ -21,7 +22,6 @@ use super::{
     get_codegraph_dir,
     info,
     is_initialized,
-    now_ms,
     process,
     resolve_project_path,
     resolve_project_path_quiet,

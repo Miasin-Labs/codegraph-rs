@@ -1,15 +1,5 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use crate::extraction::tree_sitter_helpers::{get_child_by_field, get_node_text};
 use crate::extraction::tree_sitter_types::{LanguageExtractor, SyntaxNode};
-
-/// Epoch milliseconds.
-pub(super) fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
 
 /// Collect a node's named children into a Vec.
 pub(super) fn named_children<'t>(node: SyntaxNode<'t>) -> Vec<SyntaxNode<'t>> {

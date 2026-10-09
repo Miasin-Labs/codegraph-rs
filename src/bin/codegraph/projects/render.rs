@@ -34,10 +34,7 @@ pub(super) fn human_bytes(bytes: u64) -> String {
 
 /// `3m ago`, `2h ago`, `5d ago`.
 pub(super) fn ago(epoch_ms: i64) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-    let secs = (now - epoch_ms).max(0) / 1000;
+    let secs = (codegraph::utils::now_ms() - epoch_ms).max(0) / 1000;
     match secs {
         0..60 => "just now".to_owned(),
         60..3_600 => format!("{}m ago", secs / 60),

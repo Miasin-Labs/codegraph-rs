@@ -12,10 +12,10 @@ use codegraph::history::{
     OpencodeDb,
     default_history_path,
     default_jfc_logs_dir,
-    now_ms,
     parse_duration_ms,
     sources,
 };
+use codegraph::utils::now_ms;
 
 use super::{HistoryCommands, PathBuf, bold, dim, error_msg, format_number, print_json, process};
 

@@ -6,15 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::parse::{FILE_IO_BATCH_SIZE, parse_batch};
 use super::pipeline::ExtractionOrchestrator;
-use super::progress::{
-    ChangedFiles,
-    FileStats,
-    IndexPhase,
-    IndexProgress,
-    SyncResult,
-    emit,
-    now_ms,
-};
+use super::progress::{ChangedFiles, FileStats, IndexPhase, IndexProgress, SyncResult, emit};
 use super::reconcile::{restore_unresolved_refs_for_removed_targets, restored_reference_names};
 use super::scan::scan_directory_with_config;
 use super::store::hash_content;
@@ -22,6 +14,7 @@ use crate::db::QueryBuilder;
 use crate::error::{Result, log_debug};
 use crate::project_config::ProjectConfig;
 use crate::types::FileRecord;
+use crate::utils::now_ms;
 
 // =============================================================================
 // Filesystem-vs-index diff

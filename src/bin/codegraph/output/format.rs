@@ -1,5 +1,3 @@
-use super::{SystemTime, UNIX_EPOCH};
-
 pub(crate) fn format_number(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
@@ -24,14 +22,6 @@ pub(crate) fn format_duration(ms: i64) -> String {
     let minutes = (seconds / 60.0).floor() as i64;
     let remaining_seconds = seconds % 60.0;
     format!("{minutes}m {remaining_seconds:.0}s")
-}
-
-/// Epoch milliseconds.
-pub(crate) fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 /// Howard Hinnant's `civil_from_days` — days since 1970-01-01 → (y, m, d).

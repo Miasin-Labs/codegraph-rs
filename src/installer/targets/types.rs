@@ -106,7 +106,7 @@ impl fmt::Display for TargetId {
 /// `already_configured` reports whether codegraph has already been
 /// wired into this target at this location — drives the
 /// "Updated"-vs-"Added" log line and lets `--check` exit 0/1.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetectionResult {
     pub installed: bool,

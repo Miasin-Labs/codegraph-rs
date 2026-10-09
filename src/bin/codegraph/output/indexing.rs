@@ -1,3 +1,5 @@
+use codegraph::utils::now_ms;
+
 use super::{
     Cell,
     CodeGraph,
@@ -21,7 +23,6 @@ use super::{
     format_number,
     get_glyphs,
     io,
-    now_ms,
     write_error_log,
 };
 

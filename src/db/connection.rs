@@ -7,7 +7,6 @@ use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -20,17 +19,10 @@ use crate::db::migrations::{
 };
 use crate::error::{CodeGraphError, Result};
 use crate::types::SchemaVersion;
+use crate::utils::now_ms;
 
 /// The embedded schema.
 pub const SCHEMA_SQL: &str = include_str!("schema.sql");
-
-/// Epoch milliseconds.
-pub(crate) fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
 
 /// The active SQLite backend (rusqlite, bundled SQLite compiled in), as
 /// reported by `codegraph status`.

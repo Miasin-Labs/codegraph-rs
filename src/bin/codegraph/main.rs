@@ -41,7 +41,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, Subcommand};
 use codegraph::analysis_bridge::{
@@ -159,7 +158,6 @@ use output::{
     green,
     info,
     iso_from_epoch_ms,
-    now_ms,
     print_index_result,
     red,
     run_index_all,

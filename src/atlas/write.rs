@@ -92,7 +92,7 @@ impl Atlas {
 }
 
 fn upsert(tx: &Transaction<'_>, facts: &ProjectFacts) -> Result<Registered, AtlasError> {
-    let now = super::now_ms();
+    let now = crate::utils::now_ms();
     let root = path_text(&facts.root);
     let existed: Option<i64> = tx
         .query_row("SELECT id FROM projects WHERE root = ?1", [&root], |r| {
