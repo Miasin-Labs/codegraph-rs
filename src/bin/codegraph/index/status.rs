@@ -169,7 +169,7 @@ pub(crate) fn cmd_status(path_arg: Option<&str>, json: bool) {
         );
         // Surface the active SQLite backend.
         let backend_label = green(&format!(
-            "{} {} built-in (full WAL)",
+            "{} {} built-in",
             backend.as_str(),
             get_glyphs().dash
         ));
