@@ -31,6 +31,17 @@ impl<'a> TreeSitterExtractor<'a> {
         ensure_sufficient_stack(|| self.visit_for_calls_and_structure_inner(node));
     }
 
+    pub(super) fn record_accesses(&mut self, node: SyntaxNode<'_>) {
+        let Some(ext) = self.extractor else { return };
+        let accesses = ext.extract_accesses(node, self.source);
+        if let Some(scope_id) = self.node_stack.last().filter(|_| !accesses.is_empty()) {
+            let references = accesses
+                .into_iter()
+                .map(|access| access.into_reference(scope_id.clone()));
+            self.unresolved_references.extend(references);
+        }
+    }
+
     pub(super) fn visit_for_calls_and_structure_inner(&mut self, node: SyntaxNode<'_>) {
         let Some(ext) = self.extractor else { return };
         let node_type = node.kind();
@@ -83,6 +94,8 @@ impl<'a> TreeSitterExtractor<'a> {
                 self.unresolved_references.extend(references);
             }
         }
+
+        self.record_accesses(node);
 
         // Value-path reference (Rust `let p = UnitStruct;`) → a `References`
         // edge from the enclosing scope to the referenced symbol.

@@ -13,6 +13,7 @@ use std::borrow::Cow;
 
 use crate::types::{
     EdgeKind,
+    Metadata,
     Node,
     NodeKind,
     UnresolvedReference,
@@ -181,6 +182,49 @@ impl TokenCall {
             metadata: self
                 .receiver_dropped
                 .then(|| dropped_receiver_metadata(self.receiver)),
+        }
+    }
+}
+
+/// A member read or written (`$user->is_admin = true` writes `is_admin` of
+/// `$user`), recorded as a `Reads`/`Writes` reference from the enclosing
+/// scope. Returned by [`LanguageExtractor::extract_accesses`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Access {
+    pub name: String,
+    /// `Reads` or `Writes`.
+    pub kind: EdgeKind,
+    /// 1-based line of the member's name.
+    pub line: u32,
+    /// 0-based column of the member's name.
+    pub column: u32,
+    pub metadata: Option<Metadata>,
+}
+
+impl Access {
+    /// An access named `name` whose member is written at `anchor`.
+    pub fn at(name: String, kind: EdgeKind, anchor: SyntaxNode<'_>) -> Self {
+        let start = anchor.start_position();
+        Access {
+            name,
+            kind,
+            line: start.row as u32 + 1,
+            column: start.column as u32,
+            metadata: None,
+        }
+    }
+
+    pub fn into_reference(self, from_node_id: String) -> UnresolvedReference {
+        UnresolvedReference {
+            from_node_id,
+            reference_name: self.name,
+            reference_kind: self.kind,
+            line: self.line,
+            column: self.column,
+            file_path: None,
+            language: None,
+            candidates: None,
+            metadata: self.metadata,
         }
     }
 }
@@ -494,6 +538,12 @@ pub trait LanguageExtractor: Send + Sync {
     /// The body walker records each as a `Calls` reference from the enclosing
     /// scope.
     fn extract_token_calls(&self, _node: SyntaxNode<'_>, _source: &str) -> Vec<TokenCall> {
+        Vec::new()
+    }
+
+    /// Detect the member reads and writes `node` itself makes (not its
+    /// children's). Both walkers record each from the enclosing scope.
+    fn extract_accesses(&self, _node: SyntaxNode<'_>, _source: &str) -> Vec<Access> {
         Vec::new()
     }
 
