@@ -30,6 +30,8 @@ pub(in crate::mcp::tools) struct SymbolRow {
     pub end_line: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub decorators: Vec<String>,
 }
 
 impl SymbolRow {
@@ -53,6 +55,7 @@ impl SymbolRow {
                 .signature
                 .as_deref()
                 .and_then(|signature| compact_signature(signature, MAX_SIGNATURE_CHARS)),
+            decorators: route_decorators(node),
         }
     }
 }
@@ -71,6 +74,8 @@ pub(in crate::mcp::tools) struct SymbolRef {
     pub container: Option<String>,
     pub file: String,
     pub line: u32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub decorators: Vec<String>,
 }
 
 impl From<&Node> for SymbolRef {
@@ -81,7 +86,17 @@ impl From<&Node> for SymbolRef {
             container: container(node),
             file: node.file_path.clone(),
             line: node.start_line,
+            decorators: route_decorators(node),
         }
+    }
+}
+
+/// A route's decorators: its middleware, outermost first, and what the
+/// framework adds around its handler (Laravel's `authorize:`, `bind:`).
+fn route_decorators(node: &Node) -> Vec<String> {
+    match (&node.kind, &node.decorators) {
+        (NodeKind::Route, Some(decorators)) => decorators.clone(),
+        _ => Vec::new(),
     }
 }
 
@@ -139,6 +154,7 @@ pub(in crate::mcp::tools) fn symbol_row_properties(
     properties.insert("line".into(), json!({ "type": "integer" }));
     properties.insert("endLine".into(), json!({ "type": "integer" }));
     properties.insert("signature".into(), json!({ "type": "string" }));
+    properties.insert("decorators".into(), string_array());
     properties
 }
 
@@ -159,6 +175,10 @@ pub(in crate::mcp::tools) fn symbol_row_schema(with_file: bool) -> Value {
     })
 }
 
+pub(in crate::mcp::tools) fn string_array() -> Value {
+    json!({ "type": "array", "items": { "type": "string" } })
+}
+
 pub(in crate::mcp::tools) fn symbol_ref_schema() -> Value {
     json!({
         "type": "object",
@@ -168,7 +188,8 @@ pub(in crate::mcp::tools) fn symbol_ref_schema() -> Value {
             "kind": { "type": "string" },
             "container": { "type": "string" },
             "file": { "type": "string" },
-            "line": { "type": "integer" }
+            "line": { "type": "integer" },
+            "decorators": string_array()
         },
         "required": ["name", "kind", "file", "line"]
     })
@@ -242,6 +263,26 @@ mod tests {
             None,
         ));
         assert_eq!(row.container.as_deref(), Some("MathHelper"));
+    }
+
+    #[test]
+    fn route_rows_carry_their_decorators() {
+        let mut route = Node::new(
+            "route:routes/web.php:3:GET:/vault",
+            NodeKind::Route,
+            "GET /vault",
+            "routes/web.php::route:/vault",
+            "routes/web.php",
+            Language::Php,
+            3,
+            3,
+        );
+        route.decorators = Some(vec!["web".into(), "auth".into()]);
+        assert_eq!(SymbolRow::new(&route).decorators, ["web", "auth"]);
+        assert_eq!(SymbolRef::from(&route).decorators, ["web", "auth"]);
+        let mut method = node("f", "f", "src/f.py", None);
+        method.decorators = Some(vec!["staticmethod".into()]);
+        assert!(SymbolRow::new(&method).decorators.is_empty());
     }
 
     #[test]

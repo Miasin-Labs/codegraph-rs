@@ -596,6 +596,17 @@ impl<'a> TreeSitterExtractor<'a> {
                                     .join(" ");
                                 callee_name = format!("{receiver}.{method_name}");
                             }
+                            // Python `super().m()` runs `m` of a base, never the
+                            // caller's own class: kept apart from `self.m()`.
+                            Some(receiver)
+                                if self.language == Language::Python
+                                    && receiver.kind() == "call"
+                                    && get_child_by_field(receiver, "function").is_some_and(
+                                        |function| get_node_text(function, self.source) == "super",
+                                    ) =>
+                            {
+                                callee_name = format!("super().{method_name}");
+                            }
                             Some(receiver)
                                 if matches!(
                                     receiver.kind(),
@@ -763,7 +774,7 @@ mod tests {
             (
                 Language::Python,
                 "a.py",
-                "def f(self):\n    self.items.append(1)\n    super().run()\n    self.go()\n    x.y()\n",
+                "def f(self):\n    self.items.append(1)\n    g().run()\n    super().go()\n    x.y()\n",
                 vec!["append", "run"],
             ),
             (

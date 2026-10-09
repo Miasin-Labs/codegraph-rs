@@ -17,6 +17,7 @@ use super::{
     is_false,
     is_zero,
     notices_schema,
+    string_array,
     success_or_error,
     symbol_ref_schema,
 };
@@ -683,10 +684,6 @@ fn skipped_projects_schema() -> Value {
         },
         "required": ["project", "reason"]
     }})
-}
-
-fn string_array() -> Value {
-    json!({ "type": "array", "items": { "type": "string" } })
 }
 
 fn cross_callers_properties() -> serde_json::Map<String, Value> {

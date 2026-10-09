@@ -21,6 +21,17 @@ pub(crate) struct Autoload {
     pub(crate) namespaces: Vec<String>,
     /// `files`, relative to the package root.
     pub(crate) files: Vec<String>,
+    /// `psr-4`/`psr-0` mappings, for finding a class's file.
+    class_dirs: Vec<ClassDir>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ClassDir {
+    prefix: String,
+    /// Relative to the package root.
+    dir: String,
+    /// psr-0 keeps the whole qualified name in the path; psr-4 drops the prefix.
+    psr0: bool,
 }
 
 impl Autoload {
@@ -33,12 +44,31 @@ impl Autoload {
         let Some(section) = section else {
             return Autoload::default();
         };
-        let mut namespaces: Vec<String> = ["psr-4", "psr-0"]
-            .iter()
-            .filter_map(|standard| section.get(*standard).and_then(Value::as_object))
-            .flat_map(|map| map.keys())
-            .map(|prefix| prefix.trim_end_matches('\\').to_string())
-            .collect();
+        let mut namespaces = Vec::new();
+        let mut class_dirs = Vec::new();
+        for standard in ["psr-4", "psr-0"] {
+            let Some(map) = section.get(standard).and_then(Value::as_object) else {
+                continue;
+            };
+            for (prefix, dirs) in map {
+                let prefix = prefix.trim_end_matches('\\').to_string();
+                let dirs = match dirs {
+                    Value::Array(dirs) => dirs.iter().filter_map(Value::as_str).collect(),
+                    dirs => dirs.as_str().into_iter().collect::<Vec<_>>(),
+                };
+                for dir in dirs {
+                    class_dirs.push(ClassDir {
+                        prefix: prefix.clone(),
+                        dir: dir
+                            .trim_start_matches("./")
+                            .trim_end_matches('/')
+                            .to_string(),
+                        psr0: standard == "psr-0",
+                    });
+                }
+                namespaces.push(prefix);
+            }
+        }
         if section.get("classmap").is_some() {
             namespaces.push(String::new());
         }
@@ -51,6 +81,31 @@ impl Autoload {
             .filter_map(Value::as_str)
             .map(|file| file.trim_start_matches("./").to_string())
             .collect();
-        Autoload { namespaces, files }
+        Autoload {
+            namespaces,
+            files,
+            class_dirs,
+        }
+    }
+
+    /// The files under `package_dir` that may declare the class `fqn`.
+    pub(crate) fn class_files(&self, package_dir: &Path, fqn: &str) -> Vec<PathBuf> {
+        self.class_dirs
+            .iter()
+            .filter_map(|class_dir| {
+                let relative = if class_dir.psr0 {
+                    fqn.starts_with(class_dir.prefix.as_str()).then_some(fqn)?
+                } else if class_dir.prefix.is_empty() {
+                    fqn
+                } else {
+                    fqn.strip_prefix(class_dir.prefix.as_str())?
+                        .strip_prefix('\\')?
+                };
+                let mut file = package_dir.join(&class_dir.dir);
+                file.extend(relative.split('\\'));
+                file.set_extension("php");
+                Some(file)
+            })
+            .collect()
     }
 }

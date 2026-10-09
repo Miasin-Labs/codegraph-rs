@@ -32,6 +32,7 @@ use crate::deps::rustdoc;
 use crate::deps::scope::{self, PartialReason, Selection, ShardLimits};
 use crate::deps::store::{DepsHome, OLD_PREFIX, StoreLock, TMP_PREFIX};
 use crate::extraction::EXTRACTION_VERSION;
+use crate::utils::now_ms;
 
 /// One shard to build.
 #[derive(Debug, Clone)]
@@ -270,12 +271,6 @@ fn publish(tmp: &Path, dest: &Path) -> std::io::Result<()> {
     }
     let _ = fs::remove_dir_all(&old);
     Ok(())
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
 }
 
 fn unique_suffix() -> u128 {

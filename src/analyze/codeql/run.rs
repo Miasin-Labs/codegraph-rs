@@ -19,7 +19,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -27,7 +27,7 @@ use sha2::{Digest, Sha256};
 use super::languages::{BuildMode, CodeqlLanguage};
 use super::locate::CodeqlTool;
 use crate::directory::get_codegraph_dir;
-use crate::utils::is_process_alive;
+use crate::utils::{is_process_alive, now_ms};
 
 /// Bump when the layout or the meaning of a key changes.
 const CACHE_VERSION: u32 = 1;
@@ -267,12 +267,6 @@ pub struct RunOutcome {
 static CHILDREN: LazyLock<Mutex<HashMap<PathBuf, Child>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
-}
-
 fn budget() -> Duration {
     std::env::var("CODEGRAPH_CODEQL_BUDGET_MS")
         .ok()
@@ -316,7 +310,7 @@ pub fn ensure(
         match wait_for(&key, running, deadline) {
             Some(()) => {
                 let mut done = running.clone();
-                done.finished_ms = Some(now_ms());
+                done.finished_ms = Some(now_ms() as u64);
                 store(&key, &done);
                 state = Some(done);
             }
@@ -334,8 +328,9 @@ pub fn ensure(
     // its failure rather than retry at once.
     let recent_failure = state.as_ref().is_some_and(|s| {
         s.plan == plan
-            && s.finished_ms
-                .is_some_and(|done| now_ms().saturating_sub(done) < RETRY_AFTER.as_millis() as u64)
+            && s.finished_ms.is_some_and(|done| {
+                (now_ms() as u64).saturating_sub(done) < RETRY_AFTER.as_millis() as u64
+            })
     });
     if satisfied || recent_failure {
         let out = outcome(&layout, plans, &cached, state.as_ref(), false);
@@ -346,7 +341,7 @@ pub fn ensure(
     match wait_for(&key, &started, deadline) {
         Some(()) => {
             let mut done = started;
-            done.finished_ms = Some(now_ms());
+            done.finished_ms = Some(now_ms() as u64);
             store(&key, &done);
             let out = outcome(&layout, plans, &cached, Some(&done), false);
             Ok(finalize(out, plans, root, tool, Some(&done)))
@@ -406,7 +401,7 @@ fn wait_for(key: &Path, state: &RunState, deadline: Instant) -> Option<()> {
         }
         // The script's watchdog enforces the budget; a run past it by a
         // margin lost its watchdog, so its group is ended here.
-        let over = now_ms().saturating_sub(state.started_ms) > state.budget_ms + 60_000;
+        let over = (now_ms() as u64).saturating_sub(state.started_ms) > state.budget_ms + 60_000;
         if over {
             kill_group(state.pid);
         }
@@ -559,7 +554,7 @@ fn start(
         .map_err(|e| format!("could not start the CodeQL run: {e}"))?;
     let state = RunState {
         pid: child.id(),
-        started_ms: now_ms(),
+        started_ms: now_ms() as u64,
         finished_ms: None,
         plan: plan.to_string(),
         budget_ms: budget().as_millis() as u64,

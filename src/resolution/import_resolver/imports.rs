@@ -72,4 +72,4 @@ fn mapping(
 
 /// ASCII word class used in the import regexes (the `regex` crate's `\w`
 /// is Unicode).
-const W: &str = "[0-9A-Za-z_]";
+const W: &str = r"\w";

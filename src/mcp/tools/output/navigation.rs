@@ -9,7 +9,15 @@
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{SymbolRef, is_false, is_zero, notices_schema, success_or_error, symbol_ref_schema};
+use super::{
+    SymbolRef,
+    is_false,
+    is_zero,
+    notices_schema,
+    string_array,
+    success_or_error,
+    symbol_ref_schema,
+};
 use crate::mcp::tools::format::json_len;
 use crate::types::Node;
 
@@ -257,10 +265,6 @@ impl PathsOutput {
 
 // =============================================================================
 // Schemas
-
-fn string_array() -> Value {
-    json!({ "type": "array", "items": { "type": "string" } })
-}
 
 pub(in crate::mcp::tools) fn arch_output_schema() -> Value {
     let symbol = json!({

@@ -192,6 +192,31 @@ mod resolver_context {
     }
 
     #[test]
+    fn markdown_nodes_are_never_candidates() {
+        let mut example = rust_node(NodeKind::Function, "helper", "helper", "docs/guide.md");
+        example.language = Language::Markdown;
+        let code = rust_node(NodeKind::Function, "helper", "helper", "src/a.rs");
+        let (context, _project, _connection) = context_with(&[example, code.clone()]);
+        assert_eq!(
+            ids(context.get_nodes_by_name("helper")),
+            vec![code.id.clone()]
+        );
+        assert_eq!(
+            ids(context.get_nodes_by_lower_name("helper")),
+            vec![code.id.clone()]
+        );
+        assert_eq!(
+            ids(context.get_nodes_by_qualified_name("helper")),
+            vec![code.id.clone()]
+        );
+        assert_eq!(
+            ids(context.get_nodes_by_kind(NodeKind::Function)),
+            vec![code.id]
+        );
+        assert!(context.get_nodes_in_file("docs/guide.md").is_empty());
+    }
+
+    #[test]
     fn cached_file_text_reads_a_project_file_once() {
         let (context, project, _connection) = context_with(&[]);
         std::fs::create_dir_all(project.path().join("src")).expect("src dir");

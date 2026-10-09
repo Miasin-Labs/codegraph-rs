@@ -10,7 +10,7 @@ use crate::directory::is_codegraph_data_dir;
 use crate::error::log_debug;
 use crate::extraction::file_selection::is_indexable_existing_file;
 use crate::project_config::{ProjectConfig, load_project_config, matcher_matches};
-use crate::utils::{normalize_path, validate_existing_path_within_root_real};
+use crate::utils::normalize_path;
 
 /// What a scan saw but could not index, tallied by extension.
 ///
@@ -181,7 +181,6 @@ fn scan_directory_walk_with_config(
     let mut files: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut count = 0usize;
-    let mut visited_dirs: HashSet<PathBuf> = HashSet::new();
     let exclude = config.exclude_matcher(root_dir);
 
     #[allow(clippy::too_many_arguments)]
@@ -191,36 +190,12 @@ fn scan_directory_walk_with_config(
         matchers: &mut Vec<ScopedIgnore>,
         exclude: Option<&Gitignore>,
         config: &ProjectConfig,
-        visited_dirs: &mut HashSet<PathBuf>,
         files: &mut Vec<String>,
         seen: &mut HashSet<String>,
         count: &mut usize,
         on_progress: &mut Option<&mut dyn FnMut(usize, &str)>,
         stats: &mut Option<&mut ScanSkipStats>,
     ) {
-        let real_dir = match fs::canonicalize(dir) {
-            Ok(p) => p,
-            Err(_) => {
-                log_debug(
-                    "Skipping unresolvable directory",
-                    Some(&serde_json::json!({ "dir": dir.to_string_lossy() })),
-                );
-                return;
-            }
-        };
-
-        if visited_dirs.contains(&real_dir) {
-            log_debug(
-                "Skipping already-visited directory (symlink cycle)",
-                Some(&serde_json::json!({
-                    "dir": dir.to_string_lossy(),
-                    "realDir": real_dir.to_string_lossy(),
-                })),
-            );
-            return;
-        }
-        visited_dirs.insert(real_dir);
-
         // This directory's own .gitignore (if present) applies to everything below it.
         // The root's .gitignore is already merged into the seeded base matcher (so a
         // negation there can override a built-in default), so skip it here.
@@ -274,60 +249,9 @@ fn scan_directory_walk_with_config(
                 continue;
             }
 
+            // A symlink's target is indexed at its real path, or not at all
+            // (outside the root).
             if file_type.is_symlink() {
-                if validate_existing_path_within_root_real(root_dir, &relative_path).is_none() {
-                    log_debug(
-                        "Skipping symlink outside project root",
-                        Some(&serde_json::json!({ "path": full_path.to_string_lossy() })),
-                    );
-                    continue;
-                }
-
-                let resolved =
-                    fs::canonicalize(&full_path).and_then(|target| fs::metadata(&target));
-                match resolved {
-                    Ok(stat) => {
-                        if stat.is_dir() {
-                            if !is_ignored(&full_path, true, matchers) {
-                                walk(
-                                    &full_path,
-                                    root_dir,
-                                    matchers,
-                                    exclude,
-                                    config,
-                                    visited_dirs,
-                                    files,
-                                    seen,
-                                    count,
-                                    on_progress,
-                                    stats,
-                                );
-                            }
-                        } else if stat.is_file() && !is_ignored(&full_path, false, matchers) {
-                            if is_indexable_existing_file(
-                                root_dir,
-                                &relative_path,
-                                config.extension_overrides(),
-                            ) {
-                                if seen.insert(relative_path.clone()) {
-                                    files.push(relative_path.clone());
-                                    *count += 1;
-                                    if let Some(cb) = on_progress.as_deref_mut() {
-                                        cb(*count, &relative_path);
-                                    }
-                                }
-                            } else {
-                                tally_skip(stats, &relative_path);
-                            }
-                        }
-                    }
-                    Err(_) => {
-                        log_debug(
-                            "Skipping broken symlink",
-                            Some(&serde_json::json!({ "path": full_path.to_string_lossy() })),
-                        );
-                    }
-                }
                 continue;
             }
 
@@ -339,7 +263,6 @@ fn scan_directory_walk_with_config(
                         matchers,
                         exclude,
                         config,
-                        visited_dirs,
                         files,
                         seen,
                         count,
@@ -383,7 +306,6 @@ fn scan_directory_walk_with_config(
         &mut matchers,
         exclude.as_ref(),
         config,
-        &mut visited_dirs,
         &mut files,
         &mut seen,
         &mut count,

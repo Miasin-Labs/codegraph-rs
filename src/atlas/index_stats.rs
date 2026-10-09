@@ -102,19 +102,11 @@ fn languages(conn: &Connection) -> rusqlite::Result<Vec<LanguageCount>> {
     rows.collect()
 }
 
-/// `MAX(files.indexed_at)`; a REAL value is truncated to an integer.
+/// `MAX(files.indexed_at)`.
 fn last_indexed(conn: &Connection) -> Option<i64> {
-    conn.query_row("SELECT MAX(indexed_at) FROM files", [], |r| {
-        use rusqlite::types::ValueRef;
-        Ok(match r.get_ref(0)? {
-            ValueRef::Integer(i) => Some(i),
-            #[allow(clippy::cast_possible_truncation)]
-            ValueRef::Real(f) => Some(f as i64),
-            _ => None,
-        })
-    })
-    .ok()
-    .flatten()
+    conn.query_row("SELECT MAX(indexed_at) FROM files", [], |r| r.get(0))
+        .ok()
+        .flatten()
 }
 
 fn indexed_manifests(conn: &Connection) -> rusqlite::Result<Vec<String>> {

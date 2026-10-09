@@ -216,24 +216,10 @@ impl QueryBuilder {
     /// Most recent index timestamp (ms since epoch) across all tracked files, or
     /// None when nothing is indexed yet. One indexed aggregate, no per-row scan. (#329)
     pub fn get_last_indexed_at(&self) -> Result<Option<i64>> {
-        let last: Option<i64> =
-            self.db
-                .conn()
-                .query_row("SELECT MAX(indexed_at) AS last FROM files", [], |row| {
-                    // Lenient like `lenient_i64`: accept REAL timestamps.
-                    use rusqlite::types::ValueRef;
-                    match row.get_ref(0)? {
-                        ValueRef::Null => Ok(None),
-                        ValueRef::Integer(i) => Ok(Some(i)),
-                        ValueRef::Real(f) => Ok(Some(f as i64)),
-                        other => Err(rusqlite::Error::FromSqlConversionFailure(
-                            0,
-                            other.data_type(),
-                            "expected INTEGER or REAL for MAX(indexed_at)".into(),
-                        )),
-                    }
-                })?;
-        Ok(last)
+        Ok(self
+            .db
+            .conn()
+            .query_row("SELECT MAX(indexed_at) FROM files", [], |row| row.get(0))?)
     }
 
     /// Get files that need re-indexing (hash changed).

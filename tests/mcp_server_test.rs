@@ -1,5 +1,5 @@
 //! MCP server integration tests: real files, real SQLite, and the spawned
-//! `codegraph-mcp-server` binary over stdio (`CARGO_BIN_EXE_*`) — initialize
+//! `codegraph serve --mcp` over stdio (`CARGO_BIN_EXE_*`) — initialize
 //! handshake, roots/list, staleness banner, catch-up gate, input validation.
 //!
 //! Env-var discipline: tests that MUTATE process env take the ENV_LOCK write
@@ -136,8 +136,9 @@ fn spawn_server_with_env(
     no_daemon: bool,
     env: &[(&str, &str)],
 ) -> ServerProc {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_codegraph-mcp-server"));
-    cmd.args(args)
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_codegraph"));
+    cmd.args(["serve", "--mcp"])
+        .args(args)
         .current_dir(cwd)
         // Detached work the server starts (atlas registration) stays out of
         // the developer's home.
@@ -165,7 +166,7 @@ fn spawn_server_with_env(
         cmd.env("CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS", "500");
     }
     cmd.envs(env.iter().copied());
-    let mut child = cmd.spawn().expect("spawn codegraph-mcp-server");
+    let mut child = cmd.spawn().expect("spawn codegraph serve --mcp");
 
     let events: Arc<Mutex<Vec<StreamEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let seq = Arc::new(AtomicUsize::new(0));

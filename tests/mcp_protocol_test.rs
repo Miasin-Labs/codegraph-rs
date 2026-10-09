@@ -74,8 +74,9 @@ impl Drop for ServerProc {
 }
 
 fn spawn_server(cwd: &Path, args: &[&str], no_daemon: bool) -> ServerProc {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_codegraph-mcp-server"));
-    cmd.args(args)
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_codegraph"));
+    cmd.args(["serve", "--mcp"])
+        .args(args)
         .current_dir(cwd)
         // Detached work the server starts (atlas registration) stays out of
         // the developer's home.
@@ -97,7 +98,7 @@ fn spawn_server(cwd: &Path, args: &[&str], no_daemon: bool) -> ServerProc {
     if no_daemon {
         cmd.env("CODEGRAPH_NO_DAEMON", "1");
     }
-    let mut child = cmd.spawn().expect("spawn codegraph-mcp-server");
+    let mut child = cmd.spawn().expect("spawn codegraph serve --mcp");
 
     let events: Arc<Mutex<Vec<StreamEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let seq = Arc::new(AtomicUsize::new(0));

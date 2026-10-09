@@ -533,6 +533,7 @@ struct FnPtrSynthesis<'a> {
     /// are read per node and headers per includer; re-reading and
     /// re-stripping the whole file each time was quadratic in large units.
     stripped: RefCell<Vec<(String, Option<Arc<str>>)>>,
+    declarations: RefCell<HashMap<String, Regex>>,
 }
 
 /// How many stripped sources [`FnPtrSynthesis`] keeps.
@@ -552,6 +553,7 @@ impl<'a> FnPtrSynthesis<'a> {
             array_registrations: HashMap::new(),
             global_var_type: HashMap::new(),
             stripped: RefCell::new(Vec::new()),
+            declarations: RefCell::new(HashMap::new()),
         }
     }
 
@@ -1031,28 +1033,38 @@ impl<'a> FnPtrSynthesis<'a> {
         }
     }
 
+    /// `Type name` / `struct Type *name` declaring `name`, compiled once
+    /// per name (ASCII classes: C identifiers, and a far cheaper compile).
+    fn declaration_re(&self, name: &str) -> Regex {
+        self.declarations
+            .borrow_mut()
+            .entry(name.to_string())
+            .or_insert_with(|| {
+                Regex::new(&format!(
+                    r"(?-u)(?:struct\s+)?(\w+)\s*\*?\s*\b{}\b\s*(?:[,)=;]|\[)",
+                    regex::escape(name)
+                ))
+                .expect("an escaped name makes a valid declaration regex")
+            })
+            .clone()
+    }
+
     fn receiver_type_in(&self, source: &str, receiver: &str) -> Option<String> {
-        let regex = Regex::new(&format!(
-            r"(?:struct\s+)?(\w+)\s*\*?\s*\b{}\b\s*(?:[,)=;]|\[)",
-            regex::escape(receiver)
-        ))
-        .expect("escaped receiver makes a valid declaration regex");
-        let resolved = regex.captures_iter(source).find_map(|captures| {
-            let type_name = captures[1].to_string();
-            self.struct_layout
-                .contains_key(&type_name)
-                .then_some(type_name)
-        });
+        let resolved = self
+            .declaration_re(receiver)
+            .captures_iter(source)
+            .find_map(|captures| {
+                let type_name = captures[1].to_string();
+                self.struct_layout
+                    .contains_key(&type_name)
+                    .then_some(type_name)
+            });
         resolved
     }
 
     fn variable_type_in(&self, source: &str, variable: &str) -> Option<String> {
-        let regex = Regex::new(&format!(
-            r"(?:struct\s+)?(\w+)\s*\*?\s*\b{}\b\s*(?:[,)=;]|\[)",
-            regex::escape(variable)
-        ))
-        .expect("escaped variable makes a valid declaration regex");
-        let resolved = regex
+        let resolved = self
+            .declaration_re(variable)
             .captures_iter(source)
             .find_map(|captures| {
                 let type_name = captures[1].to_string();

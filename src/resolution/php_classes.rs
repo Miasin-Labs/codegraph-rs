@@ -9,9 +9,10 @@ use std::sync::{Arc, LazyLock};
 
 use regex::Regex;
 
+use super::import_resolver::extract_import_mappings;
 use super::line_index::LineStarts;
 use super::strip_comments::{CommentLang, strip_comments_for_regex};
-use super::types::{ResolutionContext, UnresolvedRef};
+use super::types::{ImportMapping, ResolutionContext, UnresolvedRef};
 use crate::analyze::rules::models::ModelLanguage;
 use crate::types::{EdgeKind, Language, Node, NodeKind};
 
@@ -248,29 +249,74 @@ pub(crate) fn qualified_name(
     line: u32,
     context: &dyn ResolutionContext,
 ) -> String {
+    qualify(
+        written,
+        &context.get_import_mappings(file, Language::Php),
+        || namespace_at(file, line, context),
+    )
+}
+
+fn qualify(
+    written: &str,
+    imports: &[ImportMapping],
+    namespace: impl FnOnce() -> Option<String>,
+) -> String {
     if let Some(absolute) = written.strip_prefix('\\') {
-        absolute.to_string()
-    } else {
-        let (first, rest) = written
-            .split_once('\\')
-            .map_or((written, ""), |(first, rest)| (first, rest));
-        let imported = context
-            .get_import_mappings(file, Language::Php)
-            .into_iter()
-            // A bare `use Name;` is a class body using a trait (the
-            // import scan sees those too), not where `Name` lives.
-            .find(|import| {
-                import.source.contains('\\') && import.local_name.eq_ignore_ascii_case(first)
-            });
-        match imported {
-            Some(import) if rest.is_empty() => import.source,
-            Some(import) => format!("{}\\{rest}", import.source),
-            None => match namespace_at(file, line, context) {
-                Some(namespace) => format!("{namespace}\\{written}"),
-                None => written.to_string(),
-            },
-        }
+        return absolute.to_string();
     }
+    let (first, rest) = written
+        .split_once('\\')
+        .map_or((written, ""), |(first, rest)| (first, rest));
+    // A bare `use Name;` is a class body using a trait (the import scan
+    // sees those too), not where `Name` lives.
+    let imported = imports.iter().find(|import| {
+        import.source.contains('\\') && import.local_name.eq_ignore_ascii_case(first)
+    });
+    match imported {
+        Some(import) if rest.is_empty() => import.source.clone(),
+        Some(import) => format!("{}\\{rest}", import.source),
+        None => match namespace() {
+            Some(namespace) => format!("{namespace}\\{written}"),
+            None => written.to_string(),
+        },
+    }
+}
+
+/// The parent class and the traits that the declaration of the class or
+/// trait `name` in the PHP `source` names, fully qualified — read from the
+/// text alone (a vendor file outside any index).
+pub(crate) fn declared_ancestors(source: &str, name: &str) -> Vec<String> {
+    static DECLARATION_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b(?:class|trait)\s+([A-Za-z_]\w*)").expect("valid declaration regex")
+    });
+    let source = strip_comments_for_regex(source, CommentLang::Php);
+    let Some(at) = DECLARATION_RE
+        .captures_iter(&source)
+        .find(|captures| captures[1].eq_ignore_ascii_case(name))
+        .and_then(|captures| captures.get(0))
+    else {
+        return Vec::new();
+    };
+    let declaration = &source[at.start()..];
+    let (header, body) = declaration.split_once('{').unwrap_or((declaration, ""));
+    let imports = extract_import_mappings("", &source[..at.start()], Language::Php);
+    let namespace = || {
+        NAMESPACE_RE
+            .captures(&source)
+            .map(|captures| captures[1].to_string())
+    };
+    EXTENDS_RE
+        .captures(header)
+        .map(|captures| captures[1].to_string())
+        .into_iter()
+        .chain(TRAIT_USE_RE.captures_iter(body).flat_map(|captures| {
+            captures[1]
+                .split(',')
+                .map(|name| name.trim().to_string())
+                .collect::<Vec<_>>()
+        }))
+        .map(|written| qualify(&written, &imports, namespace))
+        .collect()
 }
 
 /// `class` and what it inherits from in the project; see [`Lineage`].

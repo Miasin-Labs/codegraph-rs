@@ -53,6 +53,7 @@ pub(in crate::mcp::tools) use rows::{
     SymbolRef,
     SymbolRow,
     compact_signature,
+    string_array,
     symbol_ref_schema,
     symbol_row_properties,
     symbol_row_required,

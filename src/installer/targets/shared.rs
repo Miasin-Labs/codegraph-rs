@@ -55,24 +55,12 @@ pub(crate) fn nonblank_env_path(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Whether a JSON value counts as set: anything but `null`, `false`, `0`
-/// and `""`.
-pub(crate) fn is_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
-/// Whether `config.<wrapper>.codegraph` is set (JS truthiness).
+/// Whether `config.<wrapper>.codegraph` holds a server entry.
 pub(crate) fn has_codegraph_entry(config: &Map<String, Value>, wrapper: &str) -> bool {
     config
         .get(wrapper)
         .and_then(|servers| servers.get("codegraph"))
-        .is_some_and(is_truthy)
+        .is_some_and(Value::is_object)
 }
 
 /// The wrapper key most JSON agent configs keep MCP servers under.

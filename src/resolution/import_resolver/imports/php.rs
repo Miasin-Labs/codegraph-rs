@@ -8,11 +8,8 @@ use crate::resolution::types::ImportMapping;
 /// Extract PHP import mappings (use statements)
 pub(super) fn extract_php_imports(content: &str) -> Vec<ImportMapping> {
     static USE_RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(
-            r"use\s+([{w}\\]+)(?:\s+as\s+({W}+))?;",
-            w = "0-9A-Za-z_"
-        ))
-        .expect("valid regex")
+        Regex::new(&format!(r"use\s+([{w}\\]+)(?:\s+as\s+({W}+))?;", w = r"\w"))
+            .expect("valid regex")
     });
 
     let mut mappings: Vec<ImportMapping> = Vec::new();

@@ -11,12 +11,13 @@ use std::path::Path;
 
 use super::grammars::{detect_shebang_language, is_source_file_with_overrides};
 use crate::types::Language;
-use crate::utils::resolve_existing_path_within_root_real;
+use crate::utils::{canonicalized_root_cached, resolve_existing_path_within_root_real};
 
 const SHEBANG_PREFIX_BYTES: usize = 512;
 
 /// Whether an existing project-relative path is a regular, safely readable
-/// source file according to extension overrides or a supported shebang.
+/// source file according to extension overrides or a supported shebang. A
+/// path through a symlink is not: a file is indexed once, at its real path.
 pub(crate) fn is_indexable_existing_file(
     project_root: &Path,
     relative_path: &str,
@@ -26,6 +27,14 @@ pub(crate) fn is_indexable_existing_file(
     else {
         return false;
     };
+    let is_real = canonicalized_root_cached(project_root).is_some_and(|root| {
+        real_path
+            .strip_prefix(root)
+            .is_ok_and(|real| real == Path::new(relative_path))
+    });
+    if !is_real {
+        return false;
+    }
     if !fs::metadata(&real_path)
         .map(|metadata| metadata.is_file())
         .unwrap_or(false)

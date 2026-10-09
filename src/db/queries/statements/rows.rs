@@ -74,7 +74,7 @@ pub(super) fn node_from_row(row: &Row<'_>) -> rusqlite::Result<Node> {
         decorators: decorators.and_then(|s| safe_json_parse::<Option<Vec<String>>>(&s, None)),
         type_parameters: type_parameters
             .and_then(|s| safe_json_parse::<Option<Vec<String>>>(&s, None)),
-        updated_at: lenient_i64(row, "updated_at")?,
+        updated_at: row.get("updated_at")?,
     })
 }
 
@@ -117,24 +117,6 @@ pub(super) fn unresolved_from_row(row: &Row<'_>) -> rusqlite::Result<UnresolvedR
     })
 }
 
-/// Read an INTEGER-ish column leniently, accepting REAL by truncation.
-///
-/// Databases written by the retired TypeScript implementation hold REAL for
-/// some of these columns (notably `files.modified_at`, a fractional mtime);
-/// truncate toward zero so such a database still reads.
-pub(super) fn lenient_i64(row: &Row<'_>, col: &str) -> rusqlite::Result<i64> {
-    use rusqlite::types::ValueRef;
-    match row.get_ref(col)? {
-        ValueRef::Integer(i) => Ok(i),
-        ValueRef::Real(f) => Ok(f as i64),
-        other => Err(rusqlite::Error::FromSqlConversionFailure(
-            0,
-            other.data_type(),
-            format!("expected INTEGER or REAL for column {col}").into(),
-        )),
-    }
-}
-
 /// Convert database row to FileRecord object.
 pub(super) fn file_from_row(row: &Row<'_>) -> rusqlite::Result<FileRecord> {
     let lang_s: String = row.get("language")?;
@@ -143,9 +125,9 @@ pub(super) fn file_from_row(row: &Row<'_>) -> rusqlite::Result<FileRecord> {
         path: row.get("path")?,
         content_hash: row.get("content_hash")?,
         language: lang_s.parse().unwrap_or(Language::Unknown),
-        size: lenient_i64(row, "size")?.max(0) as u64,
-        modified_at: lenient_i64(row, "modified_at")?,
-        indexed_at: lenient_i64(row, "indexed_at")?,
+        size: row.get::<_, i64>("size")?.max(0) as u64,
+        modified_at: row.get("modified_at")?,
+        indexed_at: row.get("indexed_at")?,
         node_count: row.get("node_count")?,
         errors: errors
             .and_then(|s| safe_json_parse::<Option<Vec<crate::types::ExtractionError>>>(&s, None)),

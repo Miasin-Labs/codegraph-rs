@@ -38,7 +38,6 @@ use super::shared::{
     cwd,
     has_codegraph_entry,
     home_dir,
-    is_truthy,
     json_deep_equal,
     nonblank_env_path,
     parse_jsonc_object,
@@ -217,7 +216,11 @@ fn write_mcp_entry(loc: Location) -> FileWrite {
     let obj = root.object_value_or_set();
 
     // Add $schema if the user's existing file is missing it.
-    if !config.get("$schema").is_some_and(is_truthy) {
+    if !config
+        .get("$schema")
+        .and_then(Value::as_str)
+        .is_some_and(|schema| !schema.is_empty())
+    {
         let schema = CstInputValue::String(SCHEMA_URL.to_string());
         match obj.get("$schema") {
             Some(prop) => prop.set_value(schema),

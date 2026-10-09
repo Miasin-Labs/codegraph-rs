@@ -232,6 +232,34 @@ async fn git_directory_scan_skips_tracked_symlinked_source_files_outside_root() 
 
 #[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
+async fn symlinks_inside_root_are_indexed_once_at_the_real_path() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let root = temp_dir.path();
+    fs::create_dir_all(root.join("src/internal")).unwrap();
+    fs::create_dir_all(root.join("packages/a/src")).unwrap();
+    fs::write(root.join("src/internal/h.ts"), "export const h = 1;").unwrap();
+    fs::write(root.join("src/main.ts"), "export const m = 1;").unwrap();
+    std::os::unix::fs::symlink(
+        "../../../src/internal",
+        root.join("packages/a/src/internal"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("main.ts", root.join("src/alias.ts")).unwrap();
+    let expected = ["src/internal/h.ts", "src/main.ts"];
+
+    let mut files = scan_directory(root, None);
+    files.sort();
+    assert_eq!(files, expected);
+
+    git(root, &["init", "-q"]);
+    git(root, &["add", "-A"]);
+    let mut files = scan_directory(root, None);
+    files.sort();
+    assert_eq!(files, expected);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
 async fn index_file_blocks_symlinked_source_files_outside_root() {
     let temp_dir = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
