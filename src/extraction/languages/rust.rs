@@ -1,7 +1,5 @@
 //! Rust language extraction config.
 //!
-//! Ported from `src/extraction/languages/rust.ts`.
-//!
 //! # Known grammar limitations (tree-sitter-rust 0.24)
 //!
 //! Extraction is only as good as the pinned grammar's parse. The grammar does
@@ -308,10 +306,14 @@ impl LanguageExtractor for RustExtractor {
     }
 
     fn is_async(&self, node: SyntaxNode<'_>, _source: &str) -> Option<bool> {
+        // tree-sitter-rust nests `async` under `function_modifiers`.
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            if child.kind() == "async" {
-                return Some(true);
+            if child.kind() == "function_modifiers" {
+                let mut inner = child.walk();
+                if child.children(&mut inner).any(|m| m.kind() == "async") {
+                    return Some(true);
+                }
             }
         }
         Some(false)
@@ -452,11 +454,8 @@ mod tests {
         assert_eq!(load.signature.as_deref(), Some("(path: &str) -> Config"));
 
         let helper = result.nodes.iter().find(|n| n.name == "helper").unwrap();
-        // TS-parity: the hook scans direct children for an `async` token, but
-        // tree-sitter-rust nests it under `function_modifiers`, so detection
-        // misses — identical to the TS behavior on the same grammar shape
-        // (the TS suite does not assert Rust isAsync).
-        assert_eq!(helper.is_async, Some(false));
+        assert_eq!(helper.is_async, Some(true));
+        assert_eq!(load.is_async, Some(false));
         assert_eq!(helper.visibility, Some(Visibility::Private));
 
         let import = result
