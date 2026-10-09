@@ -63,7 +63,7 @@ fn rules_builtin_examples_pass() {
             rule.id
         );
     }
-    assert_eq!(BUILTIN_RULES.len(), 16);
+    assert_eq!(BUILTIN_RULES.len(), 17);
 }
 
 #[test]
