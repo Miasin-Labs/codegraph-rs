@@ -276,6 +276,7 @@ fn call(from: &FnSpan, to: &FnSpan) -> CallSite {
         callee_file: to.file.clone(),
         callee_line: to.start_line,
         in_test: from.is_test,
+        metadata: None,
     }
 }
 

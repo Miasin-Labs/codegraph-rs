@@ -216,12 +216,22 @@ pub enum PredicateKind {
         regex: Regex,
         negative: bool,
     },
+    /// The call at the capture resolves through an edge whose metadata
+    /// matches every `(key, regex)`; a missing key reads as ``.
+    EdgeMetadata {
+        capture: String,
+        tests: Vec<(String, Regex)>,
+    },
     /// Tests on the enclosing function.
     Enclosing {
         calls: Option<Regex>,
         calls_not: Option<Regex>,
         name: Option<Regex>,
         is_test: Option<bool>,
+        /// Some node of the function matches (per language).
+        contains: Vec<(Language, Query)>,
+        /// No node of the function matches (per language).
+        contains_not: Vec<(Language, Query)>,
     },
     /// Some ancestor of the capture (or of the reported node) matches the
     /// query (or, negative, none does).
@@ -237,6 +247,8 @@ pub enum PredicateKind {
         kinds: Vec<EntryKind>,
         /// A method also counts when another method of its type is reached.
         via_type: bool,
+        /// Entries with middleware it matches do not count.
+        entry_not: Option<Regex>,
         unreached_confidence: Option<f64>,
     },
 }
@@ -249,6 +261,8 @@ pub struct Example {
     pub language: Language,
     pub file: String,
     pub resolves: BTreeMap<String, String>,
+    /// Callee as written → the metadata of the edge it resolves through.
+    pub edge_metadata: BTreeMap<String, super::semantics::EdgeMetadata>,
     /// The entry kinds the example's code counts as reached from (its
     /// `reached`; empty: none).
     pub reached: Vec<EntryKind>,
@@ -884,6 +898,7 @@ fn compile_example(
         language,
         file: example.file.unwrap_or_else(|| example_file(language)),
         resolves: example.resolves,
+        edge_metadata: example.edge_metadata,
         reached,
         line,
     })
@@ -1416,18 +1431,25 @@ fn compile_predicate(
         .filter_map(|(key, value)| value.as_ref().map(|v| (*key, v)))
         .collect();
     let forms = usize::from(!given.is_empty())
+        + usize::from(spec.edge_metadata.is_some())
         + usize::from(spec.enclosing_function.is_some())
         + usize::from(!inside_given.is_empty())
         + usize::from(spec.reached_from.is_some());
     let usage = "each `where` entry is one of: `{capture: X, regex|not-regex|resolves-to|\
-                 not-resolves-to: RE}`, `{enclosing-function: {calls|calls-not|name-regex: RE, \
-                 is-test: BOOL}}`, `{inside|not-inside: QUERY, capture: X (optional)}`, \
-                 `{reached-from: [KIND…], via-type: BOOL, unreached-confidence: 0..1 (both \
-                 optional)}`";
+                 not-resolves-to: RE}`, `{capture: X, edge-metadata: {KEY: RE, …}}`, \
+                 `{enclosing-function: {calls|calls-not|name-regex: RE, contains|contains-not: \
+                 QUERY, is-test: BOOL}}`, `{inside|not-inside: QUERY, capture: X (optional)}`, \
+                 `{reached-from: [KIND…], via-type: BOOL, entry-not: RE, unreached-confidence: \
+                 0..1 (all optional)}`";
     if spec.unreached_confidence.is_some() && spec.reached_from.is_none() {
         return Err(format!(
             "{prefix}: `unreached-confidence` goes with `reached-from` (the confidence of a \
              match it does not reach)"
+        ));
+    }
+    if spec.entry_not.is_some() && spec.reached_from.is_none() {
+        return Err(format!(
+            "{prefix}: `entry-not` goes with `reached-from` (the entry points that do not count)"
         ));
     }
     if spec.via_type.is_some() && spec.reached_from.is_none() {
@@ -1468,6 +1490,9 @@ fn compile_predicate(
         if via_type {
             label.push_str(", via-type: true");
         }
+        if let Some(entry_not) = &spec.entry_not {
+            label.push_str(&format!(", entry-not: {entry_not}"));
+        }
         if let Some(confidence) = spec.unreached_confidence {
             label.push_str(&format!(", unreached-confidence: {confidence}"));
         }
@@ -1477,6 +1502,11 @@ fn compile_predicate(
             kind: PredicateKind::Reached {
                 kinds,
                 via_type,
+                entry_not: spec
+                    .entry_not
+                    .as_deref()
+                    .map(|r| regex("entry-not", r))
+                    .transpose()?,
                 unreached_confidence: spec.unreached_confidence,
             },
         });
@@ -1493,12 +1523,35 @@ fn compile_predicate(
             && enclosing.calls_not.is_none()
             && enclosing.name_regex.is_none()
             && enclosing.is_test.is_none()
+            && enclosing.contains.is_none()
+            && enclosing.contains_not.is_none()
         {
             return Err(format!(
                 "{prefix}: `enclosing-function` needs at least one of calls, calls-not, \
-                 name-regex, is-test"
+                 name-regex, contains, contains-not, is-test"
             ));
         }
+        let queries =
+            |key: &str, query: &Option<String>| -> Result<Vec<(Language, Query)>, String> {
+                let Some(query) = query else {
+                    return Ok(Vec::new());
+                };
+                languages
+                    .iter()
+                    .map(|&language| {
+                        compile_query(query, language)
+                            .map(|compiled| (language, compiled))
+                            .map_err(|(_, message)| {
+                                format!(
+                                    "{prefix}: `enclosing-function` `{key}` query ({}): {message}",
+                                    language.as_str()
+                                )
+                            })
+                    })
+                    .collect()
+            };
+        let contains = queries("contains", &enclosing.contains)?;
+        let contains_not = queries("contains-not", &enclosing.contains_not)?;
         let mut parts = Vec::new();
         for (key, value) in [
             ("calls", &enclosing.calls),
@@ -1507,6 +1560,14 @@ fn compile_predicate(
         ] {
             if let Some(value) = value {
                 parts.push(format!("{key}: {value}"));
+            }
+        }
+        for (key, value) in [
+            ("contains", &enclosing.contains),
+            ("contains-not", &enclosing.contains_not),
+        ] {
+            if let Some(value) = value {
+                parts.push(format!("{key}: {}", super::engine::one_line(value, 80)));
             }
         }
         if let Some(is_test) = enclosing.is_test {
@@ -1531,7 +1592,36 @@ fn compile_predicate(
                     .map(|r| regex("name-regex", r))
                     .transpose()?,
                 is_test: enclosing.is_test,
+                contains,
+                contains_not,
             },
+        });
+    }
+
+    if let Some(metadata) = spec.edge_metadata {
+        let Some(capture) = spec.capture else {
+            return Err(format!(
+                "{prefix}: `edge-metadata` needs `capture:` — the call it tests"
+            ));
+        };
+        check_capture(&capture)?;
+        if metadata.is_empty() {
+            return Err(format!(
+                "{prefix}: `edge-metadata` needs at least one `key: regex`"
+            ));
+        }
+        let mut tests = Vec::new();
+        let mut parts = Vec::new();
+        for (key, raw) in metadata {
+            tests.push((key.clone(), regex(&format!("edge-metadata.{key}"), &raw)?));
+            parts.push(format!("{key}: {raw}"));
+        }
+        return Ok(Predicate {
+            label: format!(
+                "{prefix} (edge-metadata: {{{}}} on `{capture}`)",
+                parts.join(", ")
+            ),
+            kind: PredicateKind::EdgeMetadata { capture, tests },
         });
     }
 

@@ -62,6 +62,8 @@ pub struct CallSite {
     pub callee_line: u32,
     /// The caller is test code.
     pub in_test: bool,
+    /// The edge's metadata (JSON object text), as the resolver wrote it.
+    pub metadata: Option<String>,
 }
 
 /// A function a framework route dispatches to (`route` node → `references`
@@ -74,6 +76,9 @@ pub struct RouteHandler {
     /// Where the route is registered.
     pub file: String,
     pub line: u32,
+    /// The route's middleware as written (`auth`, `can:view,post`), outer
+    /// groups first; empty when the index records none.
+    pub middleware: Vec<String>,
 }
 
 /// A call into library code (unresolved in the project) that makes its
@@ -194,7 +199,7 @@ impl Project {
                 .prepare(
                     "SELECT e.source, s.qualified_name, s.file_path, e.line, IFNULL(e.col, 0), \
                             e.target, t.name, t.qualified_name, t.kind, t.signature, \
-                            t.return_type, t.file_path, IFNULL(t.start_line, 0) \
+                            t.return_type, t.file_path, IFNULL(t.start_line, 0), e.metadata \
                      FROM edges e \
                      JOIN nodes s ON s.id = e.source \
                      JOIN nodes t ON t.id = e.target \
@@ -220,6 +225,7 @@ impl Project {
                         callee_return_type: row.get(10)?,
                         callee_file: row.get(11)?,
                         callee_line: row.get(12)?,
+                        metadata: row.get(13)?,
                     })
                 })
                 .map_err(err)?;
@@ -237,7 +243,7 @@ impl Project {
         let routes: Vec<RouteHandler> = {
             let mut stmt = conn
                 .prepare(
-                    "SELECT e.target, r.name, r.file_path, r.start_line \
+                    "SELECT e.target, r.name, r.file_path, r.start_line, r.decorators \
                      FROM nodes r \
                      JOIN edges e ON e.source = r.id AND e.kind = 'references' \
                      JOIN nodes t ON t.id = e.target \
@@ -247,11 +253,15 @@ impl Project {
                 .map_err(err)?;
             let rows = stmt
                 .query_map([], |row| {
+                    let decorators: Option<String> = row.get(4)?;
                     Ok(RouteHandler {
                         handler_id: row.get(0)?,
                         route: row.get(1)?,
                         file: row.get(2)?,
                         line: row.get(3)?,
+                        middleware: decorators
+                            .and_then(|json| serde_json::from_str(&json).ok())
+                            .unwrap_or_default(),
                     })
                 })
                 .map_err(err)?;

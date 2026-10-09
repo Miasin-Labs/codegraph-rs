@@ -521,6 +521,7 @@ mod tests {
                 route: "POST /items".into(),
                 file: "src/main.rs".into(),
                 line: 20,
+                middleware: Vec::new(),
             }],
             &[],
         )

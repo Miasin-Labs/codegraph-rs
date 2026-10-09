@@ -244,7 +244,7 @@ impl TaintPatternSpec {
 
 /// One `where` entry. Exactly one test per entry: a capture test
 /// (`capture` + one of `regex`, `not-regex`, `resolves-to`,
-/// `not-resolves-to`), `enclosing-function`, `inside`/`not-inside`
+/// `not-resolves-to`, `edge-metadata`), `enclosing-function`, `inside`/`not-inside`
 /// (optionally with `capture`), or `reached-from` (optionally with
 /// `unreached-confidence`).
 #[derive(Debug, Clone, Deserialize)]
@@ -265,6 +265,10 @@ pub struct PredicateSpec {
     /// confidence (0..=1), instead of dropping it.
     #[serde(default)]
     pub unreached_confidence: Option<f64>,
+    /// With `reached-from`: entry points with a route middleware this
+    /// regex matches (`^can:` for `can:view,post`) do not count.
+    #[serde(default)]
+    pub entry_not: Option<String>,
     #[serde(default)]
     pub capture: Option<String>,
     #[serde(default)]
@@ -275,6 +279,10 @@ pub struct PredicateSpec {
     pub resolves_to: Option<String>,
     #[serde(default)]
     pub not_resolves_to: Option<String>,
+    /// The call at the capture resolves through an edge whose metadata
+    /// matches every `key: regex` (a key the edge lacks reads as ``).
+    #[serde(default)]
+    pub edge_metadata: Option<BTreeMap<String, String>>,
     #[serde(default)]
     pub enclosing_function: Option<EnclosingSpec>,
     #[serde(default)]
@@ -299,6 +307,12 @@ pub struct EnclosingSpec {
     /// The function is (or is not) test code.
     #[serde(default)]
     pub is_test: Option<bool>,
+    /// Some node in the function matches this query.
+    #[serde(default)]
+    pub contains: Option<String>,
+    /// No node in the function matches this query.
+    #[serde(default)]
+    pub contains_not: Option<String>,
 }
 
 /// Snippets the rule must (`bad`) and must not (`good`) match.
@@ -323,6 +337,9 @@ pub struct ExampleSpec {
     /// What calls resolve to, for `resolves-to`/`calls` without an index:
     /// callee as written (`client.send`, `send`) → qualified name.
     pub resolves: BTreeMap<String, String>,
+    /// The metadata of the edge a call resolves through, for
+    /// `edge-metadata`: callee as written → `key: value`.
+    pub edge_metadata: BTreeMap<String, BTreeMap<String, String>>,
     /// How the example's code is reached, for `reached-from` without an
     /// index: `true` (from every kind of entry point), `false` (the
     /// default: from none), or the kinds (`route`, `[listener, message]`).
@@ -338,7 +355,7 @@ pub enum ReachedSpec {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct ExampleFields {
     code: String,
     #[serde(default)]
@@ -347,6 +364,8 @@ struct ExampleFields {
     file: Option<String>,
     #[serde(default)]
     resolves: BTreeMap<String, String>,
+    #[serde(default)]
+    edge_metadata: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default)]
     reached: Option<ReachedSpec>,
 }
@@ -357,7 +376,7 @@ impl<'de> Deserialize<'de> for ExampleSpec {
         impl<'de> Visitor<'de> for ExampleVisitor {
             type Value = ExampleSpec;
             fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("an example: a code string, or a mapping with `code` and optional `language`, `file`, `resolves`, `reached`")
+                f.write_str("an example: a code string, or a mapping with `code` and optional `language`, `file`, `resolves`, `edge-metadata`, `reached`")
             }
             fn visit_str<E: de::Error>(self, v: &str) -> Result<ExampleSpec, E> {
                 Ok(ExampleSpec {
@@ -365,6 +384,7 @@ impl<'de> Deserialize<'de> for ExampleSpec {
                     language: None,
                     file: None,
                     resolves: BTreeMap::new(),
+                    edge_metadata: BTreeMap::new(),
                     reached: None,
                 })
             }
@@ -375,6 +395,7 @@ impl<'de> Deserialize<'de> for ExampleSpec {
                     language: fields.language,
                     file: fields.file,
                     resolves: fields.resolves,
+                    edge_metadata: fields.edge_metadata,
                     reached: fields.reached,
                 })
             }

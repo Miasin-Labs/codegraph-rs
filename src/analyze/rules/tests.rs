@@ -589,6 +589,7 @@ fn call(caller: &FnSpan, line: u32, col: u32, callee: &str, qualified: &str) -> 
         callee_file: "src/client.rs".to_string(),
         callee_line: 1,
         in_test: false,
+        metadata: None,
     }
 }
 
@@ -912,4 +913,117 @@ examples:
     let found = scan(&project, &semantics, &rules, &BugsOptions::default()).findings;
     let places: Vec<_> = found.iter().map(|f| f.function.as_deref()).collect();
     assert_eq!(places, [Some(open.qualified_name.as_str())], "{found:#?}");
+}
+
+#[test]
+fn edge_metadata_and_function_contents() {
+    all_pass(
+        r#"
+id: model-find
+language: php
+check-patterns:
+  - query: "((scoped_call_expression name: (name) @m) @call (#eq? @m \"find\"))"
+    where:
+      - capture: call
+        edge-metadata: {dispatch: '^eloquent$', eloquentScope: '^(model)?$'}
+      - enclosing-function:
+          contains-not: '((member_call_expression name: (name) @a) (#eq? @a "authorize"))'
+examples:
+  bad:
+    - code: "<?php function f($id) { return Post::find($id); }"
+      edge-metadata: {"Post::find": {dispatch: eloquent}}
+    - code: "<?php function f($id) { return Post::find($id); }"
+      edge-metadata: {find: {dispatch: eloquent, eloquentScope: model}}
+  good:
+    - "<?php function f($id) { return Post::find($id); }"
+    - code: "<?php function f($id) { return Post::find($id); }"
+      edge-metadata: {"Post::find": {dispatch: eloquent, eloquentScope: relation}}
+    - code: "<?php function f($id) { $p = Post::find($id); $this->authorize('view', $p); }"
+      edge-metadata: {"Post::find": {dispatch: eloquent}}
+"#,
+    );
+
+    let set = load(
+        r#"
+id: needs-guard
+language: php
+check-patterns:
+  - query: "((scoped_call_expression name: (name) @m) @call (#eq? @m \"find\"))"
+    where:
+      - capture: call
+        edge-metadata: {eloquentScope: '^model$'}
+      - enclosing-function:
+          contains: '((function_call_expression function: (name) @f) (#eq? @f "abort_unless"))'
+examples:
+  bad:
+    - code: "<?php function f($id) { $p = Post::find($id); abort_unless($p->open, 404); }"
+      edge-metadata: {"Post::find": {eloquentScope: model}}
+    - code: "<?php function f($id) { return Post::find($id); }"
+      edge-metadata: {"Post::find": {eloquentScope: model}}
+    - code: "<?php function f($id) { $p = Post::find($id); abort_unless($p->open, 404); }"
+      edge-metadata: {"Post::find": {eloquentScope: relation}}
+"#,
+    );
+    let report = check_rules(&set);
+    let examples = &report.rules[0].examples;
+    assert!(examples[0].passed);
+    let explained = examples[1].explain();
+    assert!(explained.contains("f has no such code"), "{explained}");
+    let explained = examples[2].explain();
+    assert!(
+        explained.contains("its edges have eloquentScope: relation"),
+        "{explained}"
+    );
+
+    let error = error(
+        "id: a\nlanguage: php\ncheck-patterns:\n  - query: (name) @n\n    where:\n      - edge-metadata: {dispatch: x}\nexamples: {bad: ['<?php f();']}\n",
+    );
+    assert!(
+        error.message.contains("`edge-metadata` needs `capture:`"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn edge_metadata_reads_the_edge_of_the_call_it_resolved() {
+    // `Post::query()->findOrFail($id)`: both calls start at 3:11; each
+    // eloquent edge targets the class and is named by its `referenceName`.
+    let source = "<?php\nfunction show($id) {\n    return Post::query()->findOrFail($id);\n}\n";
+    let show = span("f1", "show", "app/Show.php", (2, 4));
+    let edge = |name: &str, metadata: &str| CallSite {
+        callee_kind: "class".to_string(),
+        metadata: Some(metadata.to_string()),
+        ..call(&show, 3, 11, "Post", name)
+    };
+    let calls = vec![
+        edge(
+            "App\\Post",
+            r#"{"dispatch":"eloquent","referenceName":"Post::query","eloquentMethod":"query"}"#,
+        ),
+        edge(
+            "App\\Post",
+            r#"{"dispatch":"eloquent","referenceName":"Post::query.findOrFail","eloquentMethod":"findOrFail","eloquentScope":"model"}"#,
+        ),
+    ];
+    let (_dir, project) = project(&[("app/Show.php", source)], vec![show], calls);
+    let rules = load(
+        r#"
+id: lookup
+language: php
+message: "{call}"
+check-patterns:
+  - query: "[(scoped_call_expression) (member_call_expression)] @call"
+    where:
+      - capture: call
+        edge-metadata: {dispatch: '^eloquent$', eloquentMethod: '^findOrFail$'}
+examples:
+  bad:
+    - code: "<?php Post::findOrFail($id);"
+      edge-metadata: {"Post::findOrFail": {dispatch: eloquent, eloquentMethod: findOrFail}}
+"#,
+    );
+    let semantics = IndexSemantics::for_tests(&project);
+    let found = scan(&project, &semantics, &rules, &BugsOptions::default()).findings;
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].message, "Post::query()->findOrFail($id)");
 }
