@@ -1,10 +1,9 @@
-//! Extraction module — mirrors `src/extraction/index.ts`.
+//! Extraction module: source files → nodes, edges, and unresolved references.
 //!
-//! The public surface re-exports everything the TS barrel exported
-//! (`ExtractionOrchestrator`, `extractFromSource`, the grammar helpers,
-//! `scanDirectory`, `hashContent`, `buildDefaultIgnore`) plus the types the
-//! TS files exported individually (extractors, `LanguageExtractor` contract,
-//! `generateNodeId`, `isGeneratedFile`).
+//! Re-exports the orchestrator (`ExtractionOrchestrator`, `extract_from_source`,
+//! `scan_directory`, `hash_content`, `build_default_ignore`), the grammar
+//! helpers, the standalone extractors, the `LanguageExtractor` contract,
+//! `generate_node_id`, and `is_generated_file`.
 
 pub mod astro_extractor;
 pub mod cfml_extractor;
@@ -30,8 +29,6 @@ pub mod tree_sitter_wrapper;
 pub mod unlace_extractor;
 pub mod vue_extractor;
 
-// ---- src/extraction/index.ts exports ----
-// ---- per-file TS exports re-surfaced at the barrel ----
 pub use astro_extractor::AstroExtractor;
 pub use cfml_extractor::CfmlExtractor;
 pub use dfm_extractor::DfmExtractor;
@@ -43,9 +40,6 @@ pub use generated_detection::{
     has_generated_header,
     is_generated_file,
 };
-// `export { detectLanguage, isSourceFile, isLanguageSupported, isGrammarLoaded,
-//  getSupportedLanguages, initGrammars, loadGrammarsForLanguages, loadAllGrammars }
-//  from './grammars'` — the whole grammar surface is re-exported (superset).
 pub use grammars::*;
 pub use ida_c_extractor::{IdaCExtractor, is_ida_generated_c};
 pub use ida_manifest::{FuncManifest, parse_failed_addrs, synthesize_stub_nodes};

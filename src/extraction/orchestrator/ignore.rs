@@ -140,7 +140,7 @@ pub fn build_default_ignore(root_dir: &Path) -> Gitignore {
     builder.build().unwrap_or_else(|_| Gitignore::empty())
 }
 
-/// `npm ignore`-pkg `.ignores()` parity: a path is ignored when the path or any
+/// A path is ignored when the path or any
 /// of its ancestor directories matches an ignore rule (negations re-include).
 pub(super) fn gitignore_ignores(ig: &Gitignore, rel_path: &str, is_dir: bool) -> bool {
     if rel_path.is_empty() {

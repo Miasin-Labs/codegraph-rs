@@ -1,6 +1,4 @@
 //! R language extraction config.
-//!
-//! Ported from `src/extraction/languages/r.ts`.
 
 use super::named_children;
 use crate::extraction::tree_sitter_helpers::{get_child_by_field, get_node_text};

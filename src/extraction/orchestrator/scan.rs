@@ -23,13 +23,13 @@ use crate::utils::{normalize_path, validate_existing_path_within_root_real};
 #[derive(Debug, Clone, Default)]
 pub struct ScanSkipStats {
     /// Lowercased extension (with dot) → how many files carried it. A `Vec`
-    /// (not a map) preserves first-seen order, mirroring the TS `Map`.
+    /// (not a map) preserves first-seen order.
     pub unsupported_by_extension: Vec<(String, usize)>,
 }
 
 impl ScanSkipStats {
     /// Record one file the scan declined to index. Files without an extension
-    /// are ignored, matching the TS `tallySkip` (`path.extname` empty → skip).
+    /// are ignored.
     fn tally(&mut self, relative_path: &str) {
         let name = relative_path.rsplit('/').next().unwrap_or(relative_path);
         let Some(dot) = name.rfind('.') else {

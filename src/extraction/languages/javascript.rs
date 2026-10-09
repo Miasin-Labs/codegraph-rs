@@ -1,6 +1,4 @@
 //! JavaScript language extraction config.
-//!
-//! Ported from `src/extraction/languages/javascript.ts`.
 
 use crate::extraction::tree_sitter_helpers::{get_child_by_field, get_node_text};
 use crate::extraction::tree_sitter_types::{

@@ -61,7 +61,7 @@ pub(super) const DEFAULT_MAX_FILE_SIZE: u64 = 0;
 
 /// Resolved per-file size cap in bytes. `0` (the default) disables the cap;
 /// set `CODEGRAPH_MAX_FILE_SIZE=<bytes>` to skip files larger than that with a
-/// `size_exceeded` warning (TS `MAX_FILE_SIZE` behaviour). Invalid values fall
+/// `size_exceeded` warning. Invalid values fall
 /// back to [`DEFAULT_MAX_FILE_SIZE`] (disabled).
 pub(super) fn max_file_size() -> u64 {
     match std::env::var("CODEGRAPH_MAX_FILE_SIZE") {
@@ -80,7 +80,7 @@ pub(super) fn worker_count_for(work_items: usize) -> usize {
 }
 
 // =============================================================================
-// extractFromSource dispatcher (bottom of src/extraction/tree-sitter.ts)
+// extract_from_source dispatcher
 // =============================================================================
 
 pub(super) fn unresolved_ref_to_reference(
@@ -192,10 +192,6 @@ pub fn extract_from_source(
                 .collect();
             let applicable = get_applicable_frameworks(&matching, detected_language);
             for fw in applicable {
-                // TS wraps fw.extract in try/catch pushing a
-                // `Framework extractor '{name}' failed: {err}` warning; the Rust
-                // extract hooks are infallible, so the catch arm is unreachable
-                // and was dropped (documented in notes).
                 if let Some(fw_result) = fw.extract(file_path, source) {
                     result.nodes.extend(fw_result.nodes);
                     result.unresolved_references.extend(
@@ -422,7 +418,7 @@ pub(super) fn read_and_parse(
     // Honour MAX_FILE_SIZE before reading the body. Vendored/generated multi-MB
     // files (minified bundles, amalgamated C, base64 resource blobs) carry no
     // useful symbols but do carry pathological syntax trees that make
-    // extraction quadratic; skip them with a `size_exceeded` warning (TS parity)
+    // extraction quadratic; skip them with a `size_exceeded` warning
     // and still record the file so accounting/reconciliation stays correct.
     let size_cap = max_file_size();
     if size_cap > 0 && meta.len() > size_cap {

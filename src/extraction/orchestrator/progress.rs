@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::{ExtractionError, Severity};
 
-/// Epoch milliseconds (`Date.now()` parity).
+/// Epoch milliseconds.
 pub(super) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -14,7 +14,7 @@ pub(super) fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Progress phase for indexing operations (TS string union).
+/// Progress phase for indexing operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum IndexPhase {
@@ -98,8 +98,7 @@ pub struct SyncResult {
     pub changed_node_names: Option<Vec<String>>,
 }
 
-/// Return shape of [`ExtractionOrchestrator::get_changed_files`]
-/// (anonymous object in TS).
+/// Return shape of [`ExtractionOrchestrator::get_changed_files`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangedFiles {
@@ -108,8 +107,7 @@ pub struct ChangedFiles {
     pub removed: Vec<String>,
 }
 
-/// Return shape of [`ExtractionOrchestrator::reconcile_removed_files`]
-/// (anonymous object in TS).
+/// Return shape of [`ExtractionOrchestrator::reconcile_removed_files`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReconcileResult {
@@ -117,12 +115,12 @@ pub struct ReconcileResult {
     pub removed_node_names: Vec<String>,
 }
 
-/// The subset of `fs.Stats` the orchestrator consumes (size + mtime).
+/// The file metadata the orchestrator consumes (size + mtime).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileStats {
-    /// File size in bytes (`stats.size`).
+    /// File size in bytes.
     pub size: u64,
-    /// Modification time in epoch milliseconds (`stats.mtimeMs`, floored).
+    /// Modification time in epoch milliseconds (floored).
     pub modified_at_ms: i64,
 }
 

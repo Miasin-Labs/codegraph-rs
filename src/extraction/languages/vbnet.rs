@@ -1,6 +1,4 @@
 //! Visual Basic .NET extraction configuration.
-//!
-//! Ported from `src/extraction/languages/vbnet.ts`.
 
 use std::borrow::Cow;
 use std::sync::LazyLock;

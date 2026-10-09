@@ -1,6 +1,4 @@
 //! C# language extraction config.
-//!
-//! Ported from `src/extraction/languages/csharp.ts`.
 
 use super::named_children;
 use crate::extraction::tree_sitter_helpers::get_node_text;

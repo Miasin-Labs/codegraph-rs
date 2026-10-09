@@ -8,8 +8,6 @@
 //! - Components as NodeKind `component`
 //! - Nesting as EdgeKind `contains`
 //! - Event handlers (OnClick = MethodName) as UnresolvedReference → EdgeKind `references`
-//!
-//! Ported from `src/extraction/dfm-extractor.ts`.
 
 use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -28,25 +26,20 @@ use crate::types::{
     UnresolvedReference,
 };
 
-/// TS: `/^\s*(object|inherited|inline)\s+(\w+)\s*:\s*(\w+)/`
 static OBJECT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*(object|inherited|inline)\s+([0-9A-Za-z_]+)\s*:\s*([0-9A-Za-z_]+)")
         .expect("valid regex")
 });
 
-/// TS: `/^\s*(On\w+)\s*=\s*(\w+)\s*$/`
 static EVENT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*(On[0-9A-Za-z_]+)\s*=\s*([0-9A-Za-z_]+)\s*$").expect("valid regex")
 });
 
-/// TS: `/^\s*end\s*$/`
 static END_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*end\s*$").expect("valid regex"));
 
-/// TS: `/=\s*\(\s*$/`
 static MULTI_LINE_START_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"=\s*\(\s*$").expect("valid regex"));
 
-/// TS: `/=\s*<\s*$/`
 static MULTI_LINE_ITEM_START_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"=\s*<\s*$").expect("valid regex"));
 
@@ -83,9 +76,6 @@ impl<'a> DfmExtractor<'a> {
     pub fn extract(mut self) -> ExtractionResult {
         let start_time = std::time::Instant::now();
 
-        // The TS body wraps these in try/catch emitting a `DFM extraction
-        // error:` parse_error; the Rust parsing below is infallible, so the
-        // catch arm has no equivalent.
         let file_node_id = self.create_file_node();
         self.parse_components(&file_node_id);
 

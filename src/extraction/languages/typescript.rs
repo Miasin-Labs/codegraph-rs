@@ -1,6 +1,4 @@
 //! TypeScript language extraction config.
-//!
-//! Ported from `src/extraction/languages/typescript.ts`.
 
 use crate::extraction::tree_sitter_helpers::{
     get_child_by_field,
@@ -179,7 +177,6 @@ impl LanguageExtractor for TypescriptExtractor {
         let return_type = get_child_by_field(node, "return_type");
         let mut sig = get_node_text(params, source).to_string();
         if let Some(rt) = return_type {
-            // TS: getNodeText(returnType, source).replace(/^:\s*/, '')
             let rt_text = get_node_text(rt, source);
             let rt_text = rt_text
                 .strip_prefix(':')

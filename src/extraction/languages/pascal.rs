@@ -1,6 +1,4 @@
 //! Pascal (Delphi) language extraction config.
-//!
-//! Ported from `src/extraction/languages/pascal.ts`.
 
 use super::find_named_child;
 use crate::extraction::tree_sitter_helpers::{get_child_by_field, get_node_text};

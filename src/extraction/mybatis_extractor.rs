@@ -10,7 +10,7 @@
 //!
 //! This extractor emits one method-shaped node per `<select|insert|update|
 //! delete>` and per `<sql>` fragment, qualified as `<namespace>::<id>` so the
-//! MyBatis framework synthesizer (`src/resolution/frameworks/mybatis.ts`) can
+//! MyBatis framework synthesizer (`src/resolution/callback_synthesizer/mybatis.rs`) can
 //! link the matching Java method → XML statement by suffix-matching qualified
 //! names. `<include refid="...">` inside a statement yields an unresolved
 //! reference to the SQL fragment, also keyed by `<namespace>::<refid>`.
@@ -19,8 +19,6 @@
 //! etc.) is detected by the absence of a `<mapper namespace="...">` root and
 //! returns just a file node — we still need the file row so the watcher can
 //! track it, but we emit no symbols.
-//!
-//! Ported from `src/extraction/mybatis-extractor.ts`.
 
 use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -39,43 +37,33 @@ use crate::types::{
     UnresolvedReference,
 };
 
-/// TS: `/<mapper\b([^>]*)>/`
 static MAPPER_OPEN_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<mapper\b([^>]*)>").expect("valid regex"));
 
-/// TS: `/\bnamespace\s*=\s*"([^"]+)"/`
 static NAMESPACE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"\bnamespace\s*=\s*"([^"]+)""#).expect("valid regex"));
 
-/// Opening tag of a statement-shaped element. The TS regex
-/// `/<(select|insert|update|delete|sql)\b([^>]*)>([\s\S]*?)<\/\1>/g` uses a
-/// backreference (`\1`) which the `regex` crate does not support; we match the
-/// opening tag here and pair it with the first matching `</elem>` manually,
-/// which is exactly what the non-greedy backreference match did.
+/// Opening tag of a statement-shaped element. The `regex` crate has no
+/// backreferences, so the opening tag is matched here and paired with the
+/// first matching `</elem>` manually.
 static STMT_OPEN_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"<(select|insert|update|delete|sql)\b([^>]*)>").expect("valid regex")
 });
 
-/// TS: `/\bid\s*=\s*"([^"]+)"/`
 static ID_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"\bid\s*=\s*"([^"]+)""#).expect("valid regex"));
 
-/// TS: `/<include\b[^>]*\brefid\s*=\s*"([^"]+)"/g`
 static INCLUDE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"<include\b[^>]*\brefid\s*=\s*"([^"]+)""#).expect("valid regex"));
 
-/// TS: `/\bresultType\s*=\s*"([^"]+)"/`
 static RESULT_TYPE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"\bresultType\s*=\s*"([^"]+)""#).expect("valid regex"));
 
-/// TS: `/\bparameterType\s*=\s*"([^"]+)"/`
 static PARAMETER_TYPE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"\bparameterType\s*=\s*"([^"]+)""#).expect("valid regex"));
 
-/// TS: `/<[^>]+>/g`
 static TAG_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").expect("valid regex"));
 
-/// TS: `/\s+/g`
 static WS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").expect("valid regex"));
 
 fn now_ms() -> i64 {
@@ -122,9 +110,6 @@ impl<'a> MyBatisExtractor<'a> {
 
         let file_node_id = self.create_file_node();
 
-        // The TS body wraps this in try/catch emitting a `MyBatis extraction
-        // error:` parse_error; the Rust parsing below is infallible, so the
-        // catch arm has no equivalent.
         if let Some(mapper) = self.find_mapper_root() {
             self.extract_mapper(
                 &file_node_id,
@@ -221,15 +206,14 @@ impl<'a> MyBatisExtractor<'a> {
             let close_tag = format!("</{}>", elem_type);
 
             let Some(rel_close) = body[open.end()..].find(&close_tag) else {
-                // No closing tag: the JS engine would fail this start position
-                // and resume scanning at the next one.
+                // No closing tag: resume scanning at the next position.
                 search_from = open.start() + 1;
                 continue;
             };
             let elem_body = &body[open.end()..open.end() + rel_close];
             let full_len = open.end() + rel_close + close_tag.len() - open.start();
             let stmt_start = open.start();
-            // JS exec resumes after the end of the full match.
+            // Resume after the end of the full match.
             search_from = stmt_start + full_len;
 
             let Some(id) = ID_RE

@@ -166,7 +166,7 @@ impl<'a> ExtractionOrchestrator<'a> {
     pub fn reconcile_removed_files(&self) -> Result<ReconcileResult> {
         let current_files: HashSet<String> =
             scan_directory(&self.root_dir, None).into_iter().collect();
-        // TS uses a Set — preserve first-insertion order for the output array.
+        // Deduplicated, in first-insertion order.
         let mut removed_node_names: Vec<String> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
         let mut files_removed = 0usize;
