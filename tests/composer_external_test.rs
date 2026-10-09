@@ -11,7 +11,7 @@ use codegraph::deps::builder::{BuildOptions, build_pending};
 use codegraph::deps::locate::SourceRoots;
 use codegraph::deps::project::{canonical_root, record_project};
 use codegraph::deps::registry::PendingScope;
-use codegraph::deps::{DepsHome, Ecosystem, Registry};
+use codegraph::deps::{DepsHome, Ecosystem, Registry, dependencies_of_in};
 use codegraph::resolution::external::{ExternalMode, ExternalOptions, FederationHome};
 use codegraph::{CodeGraph, ExternalScope, IndexOptions, OpenOptions};
 
@@ -104,6 +104,24 @@ const LEGACY: &[(&str, &str)] = &[
     ),
 ];
 
+/// Transitive packages: one the app imports from (built as direct), one it
+/// never names.
+const FORMS: &[(&str, &str)] = &[
+    (
+        "composer.json",
+        r#"{"name": "acme/forms", "autoload": {"psr-4": {"Acme\\Forms\\": "src/"}}}"#,
+    ),
+    (
+        "src/TextInput.php",
+        "<?php\nnamespace Acme\\Forms;\n\nclass TextInput\n{\n    public static function make($name) {}\n}\n",
+    ),
+];
+
+const UNUSED: &[(&str, &str)] = &[(
+    "composer.json",
+    r#"{"name": "acme/unused", "autoload": {"psr-4": {"Acme\\Unused\\": "src/"}}}"#,
+)];
+
 const APP: &[(&str, &str)] = &[
     (
         "composer.json",
@@ -112,7 +130,9 @@ const APP: &[(&str, &str)] = &[
     (
         "composer.lock",
         r#"{"packages": [
-            {"name": "acme/framework", "version": "v1.0.0", "dist": {"type": "zip", "url": "https://a"}}
+            {"name": "acme/framework", "version": "v1.0.0", "dist": {"type": "zip", "url": "https://a"}},
+            {"name": "acme/forms", "version": "1.0.0", "dist": {"type": "zip", "url": "https://c"}},
+            {"name": "acme/unused", "version": "1.0.0", "dist": {"type": "zip", "url": "https://d"}}
         ], "packages-dev": [
             {"name": "acme/legacy", "version": "2.0.0", "dist": {"type": "zip", "url": "https://b"}}
         ]}"#,
@@ -121,6 +141,8 @@ const APP: &[(&str, &str)] = &[
         "vendor/composer/installed.json",
         r#"{"packages": [
             {"name": "acme/framework", "version": "v1.0.0"},
+            {"name": "acme/forms", "version": "1.0.0"},
+            {"name": "acme/unused", "version": "1.0.0"},
             {"name": "acme/legacy", "version": "2.1.0"}
         ]}"#,
     ),
@@ -134,7 +156,7 @@ const APP: &[(&str, &str)] = &[
     ),
     (
         "app/Http/Controller.php",
-        "<?php\nnamespace App\\Http;\n\nuse Acme\\Support\\Arr;\nuse Acme\\Support\\Facades\\Auth;\nuse Acme\\Support\\Facades\\Mail;\nuse App\\Jobs\\SendMail;\n\nclass Controller\n{\n    public function go($user)\n    {\n        Auth::login($user);\n        Mail::to($user);\n        Arr::get([], 'a');\n        Arr::missing();\n        SendMail::dispatch();\n        collect([1]);\n        $this->collect();\n    }\n}\n",
+        "<?php\nnamespace App\\Http;\n\nuse Acme\\Support\\Arr;\nuse Acme\\Support\\Facades\\Auth;\nuse Acme\\Support\\Facades\\Mail;\nuse Acme\\Forms\\TextInput;\nuse App\\Jobs\\SendMail;\n\nclass Controller\n{\n    public function go($user)\n    {\n        Auth::login($user);\n        Mail::to($user);\n        Arr::get([], 'a');\n        Arr::missing();\n        TextInput::make('name');\n        SendMail::dispatch();\n        collect([1]);\n        $this->collect();\n    }\n}\n",
     ),
     (
         "tests/ExampleTest.php",
@@ -159,7 +181,12 @@ async fn php_references_resolve_into_composer_package_shards() {
     for (path, text) in APP {
         write(&app.join(path), text);
     }
-    for (package, files) in [("acme/framework", FRAMEWORK), ("acme/legacy", LEGACY)] {
+    for (package, files) in [
+        ("acme/framework", FRAMEWORK),
+        ("acme/legacy", LEGACY),
+        ("acme/forms", FORMS),
+        ("acme/unused", UNUSED),
+    ] {
         for (path, text) in files {
             write(&app.join("vendor").join(package).join(path), text);
         }
@@ -171,25 +198,33 @@ async fn php_references_resolve_into_composer_package_shards() {
     home.ensure().unwrap();
     let mut registry = Registry::open(&home.registry_path()).unwrap();
     record_project(&mut registry, &app, &SourceRoots::new(None, None), false, 1).unwrap();
-    let keys: Vec<String> = codegraph::deps::lockfile::read_project(&app)
-        .deps
-        .iter()
+    let recorded: Vec<(String, Option<bool>)> = dependencies_of_in(&home, &app)
+        .unwrap()
+        .into_iter()
         .filter(|dep| dep.key.ecosystem == Ecosystem::Composer)
-        .map(|dep| dep.key.to_string())
+        .map(|dep| (dep.key.to_string(), dep.direct))
         .collect();
     // `vendor/` lags the lock for acme/legacy: the installed code is keyed.
-    assert_eq!(
-        keys,
-        [
-            "composer:acme/framework@v1.0.0",
-            "composer:acme/legacy@2.1.0"
-        ]
-    );
+    // acme/forms is transitive but imported: direct, so built below.
+    for expected in [
+        ("composer:acme/framework@v1.0.0", Some(true)),
+        ("composer:acme/legacy@2.1.0", Some(true)),
+        ("composer:acme/forms@1.0.0", Some(true)),
+        ("composer:acme/unused@1.0.0", Some(false)),
+    ] {
+        assert!(
+            recorded.contains(&(expected.0.to_string(), expected.1)),
+            "{expected:?} not in {recorded:?}"
+        );
+    }
     build_pending(
         &home,
         &registry,
         PendingScope::Project(&canonical_root(&app)),
-        &BuildOptions::default(),
+        &BuildOptions {
+            direct_only: true,
+            ..BuildOptions::default()
+        },
         &mut |_| {},
     )
     .await
@@ -212,7 +247,7 @@ async fn php_references_resolve_into_composer_package_shards() {
         .unwrap();
     cg.close();
     assert!(
-        report.complete && report.dependency_graphs == 2,
+        report.complete && report.dependency_graphs == 3,
         "{report:#?}"
     );
 
@@ -244,6 +279,7 @@ async fn php_references_resolve_into_composer_package_shards() {
         "go Auth::login -> SessionGuard::login (forwarded, calls)",
         "go Mail::to -> Mailer::to (forwarded, calls)",
         "go Arr::get -> Arr::get (qualified-name, calls)",
+        "go TextInput::make -> TextInput::make (qualified-name, calls)",
         // A vendor trait of a project class; a vendor ancestor's trait.
         "go SendMail::dispatch -> Dispatchable::dispatch (inherited, calls)",
         "team belongsTo -> HasRelationships::belongsTo (inherited, calls)",

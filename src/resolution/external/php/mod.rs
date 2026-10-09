@@ -25,13 +25,13 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde_json::Value;
 
 use super::context::ExternalContext;
 use super::graphs::GraphLocation;
 use super::open::GraphCache;
 use super::rust::lookup::Found;
 use super::rust::{Attempt, ExternalResolvedBy, Resolved};
+use crate::deps::locate::composer::Autoload;
 use crate::resolution::line_index::Lines;
 use crate::resolution::php_classes::{self, ClassName, StaticCall};
 use crate::resolution::php_functions;
@@ -507,48 +507,11 @@ impl Packages<'_> {
     }
 }
 
-/// What a package's `composer.json` autoloads.
-#[derive(Default)]
-struct Autoload {
-    /// `psr-4`/`psr-0` namespace prefixes, without the trailing `\`; `""`
-    /// for any class (a `classmap`, or a fallback directory).
-    namespaces: Vec<String>,
-    /// `files`, relative to the package root.
-    files: Vec<String>,
-}
-
 fn autoload(graph: &super::graphs::ReachableGraph) -> Autoload {
-    let GraphLocation::Shard { source_dir, .. } = &graph.location else {
-        return Autoload::default();
-    };
-    let Some(manifest) = std::fs::read_to_string(source_dir.join("composer.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-    else {
-        return Autoload::default();
-    };
-    let Some(section) = manifest.get("autoload") else {
-        return Autoload::default();
-    };
-    let mut namespaces: Vec<String> = ["psr-4", "psr-0"]
-        .iter()
-        .filter_map(|standard| section.get(*standard).and_then(Value::as_object))
-        .flat_map(|map| map.keys())
-        .map(|prefix| prefix.trim_end_matches('\\').to_string())
-        .collect();
-    if section.get("classmap").is_some() {
-        namespaces.push(String::new());
+    match &graph.location {
+        GraphLocation::Shard { source_dir, .. } => Autoload::read(source_dir),
+        GraphLocation::Project { .. } => Autoload::default(),
     }
-    namespaces.dedup();
-    let files = section
-        .get("files")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(|file| file.trim_start_matches("./").to_string())
-        .collect();
-    Autoload { namespaces, files }
 }
 
 fn is_identifier(text: &str) -> bool {

@@ -8,7 +8,7 @@
 //! located: they are the atlas's, not shared shards.
 
 mod cargo;
-mod composer;
+pub(crate) mod composer;
 pub(crate) mod go;
 mod npm;
 

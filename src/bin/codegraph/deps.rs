@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 use codegraph::deps::builder::{BuildOptions, BuildReport, ShardResult, build_pending};
 use codegraph::deps::gc::{GcPolicy, gc};
 use codegraph::deps::locate::SourceRoots;
-use codegraph::deps::project::{canonical_root, record_project};
+use codegraph::deps::project::{canonical_root, mark_imported_composer_packages, record_project};
 use codegraph::deps::registry::{PackageRow, PendingScope};
 use codegraph::deps::scope::ShardLimits;
 use codegraph::deps::store::StoreLock;
@@ -251,7 +251,8 @@ fn cmd_list(
     let home = DepsHome::from_env();
     let registry = Registry::open_read_only(&home.registry_path()).map_err(|e| e.to_string())?;
     let roots = SourceRoots::from_env();
-    let manifest = lockfile::read_project(&root);
+    let mut manifest = lockfile::read_project(&root);
+    mark_imported_composer_packages(&root, &roots, &mut manifest.deps);
     let mut rows: Vec<ListRow> = Vec::new();
     for dep in manifest.deps {
         if ecosystem.is_some_and(|e| e != dep.key.ecosystem)

@@ -574,6 +574,12 @@ cargo test --workspace
   budget `CODEGRAPH_DEPS_BUDGET_MS`, default 5 min; it drains every
   project's queue) — direct dependencies only unless `CODEGRAPH_DEPS_ALL=1`
   (code calls its direct deps' APIs; `deps build --all` builds the rest).
+  A transitive Composer package counts as direct when the project's PHP
+  `use` imports or `\A\B` names (from its index) fall under one of its
+  autoload namespaces (`project::mark_imported_composer_packages`; PHP may
+  use any installed class): foundations2 +14 packages (Filament
+  forms/tables, symfony/*), +28 MiB, 11 s of builds, 1,530 of the 1,771
+  refs only all-packages builds resolved.
   Never from MCP or the prompt hook.
   `CODEGRAPH_NO_BACKGROUND_SYNC=1` stops the spawn, `CODEGRAPH_DEPS=0`
   the whole hook. **The toolchain's library** (`deps/toolchain.rs`,
@@ -1276,9 +1282,9 @@ external pass only reads `unresolved_refs`, and the in-project contexts'
   qualified name in a package's `autoload.files` (`function`, 0.9:
   `collect`, `Safe\preg_match` only where `use function` imports it);
   `extends`/`implements`/`new` of vendor classes (0.95). Measured (2026-10):
-  unresolved PHP refs foundations2 37,196 → 28,062 with direct deps' shards
-  (39, 212 MiB, 3 min build) → 26,291 with all (+154, 127 MiB, 2.3 min;
-  Filament's form/table packages are transitive), monica 21,760 → 12,909
+  unresolved PHP refs foundations2 37,196 → 28,062 with composer.json's
+  direct deps' shards (39, 212 MiB, 3 min build) → 26,532 with imported
+  transitive ones (53) → 26,291 with all (+154, 127 MiB, 2.3 min), monica 21,760 → 12,909
   (49, 122 MiB, 2 min) → 12,423 (+156, 141 MiB); pass ~3 s; 100 sampled
   edges all right; in-project edges unchanged.
 - **When**: CLI `init|index|sync` after registration (full mode), the file
