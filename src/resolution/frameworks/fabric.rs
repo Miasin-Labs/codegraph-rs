@@ -38,13 +38,10 @@
 //!      surfacing them as nodes lets the agent discover the JS surface of
 //!      the component.
 //!
-//! A companion synthesizer (`fabricNativeImplEdges` in
-//! callback-synthesizer.ts) links the emitted component node to its
+//! A companion synthesizer (`callback_synthesizer/fabric.rs`) links the emitted component node to its
 //! native implementation class via the convention-based name+suffix
 //! lookup — that produces the cross-language hop the JSX synthesizer's
 //! `<MyComponent>` edges naturally chain through.
-//!
-//! Ported from `src/resolution/frameworks/fabric.ts`.
 
 use std::cell::OnceCell;
 use std::collections::HashSet;
@@ -111,7 +108,8 @@ static OBJC_IMPL_RE: LazyLock<Regex> =
 /// Strip a trailing `Manager` (and optionally `ViewManager`) — RN's view
 /// registry maps `XXXManager` ↔ JS `<XXX/>` by this convention. The
 /// leading `RCT` prefix is also stripped (matches what
-/// `defaultObjcModuleName` does for RN's legacy bridge modules).
+/// `react_native::default_objc_module_name` does for RN's legacy bridge
+/// modules).
 fn derive_component_name_from_manager(class_name: &str) -> String {
     let name = class_name.strip_prefix("RCT").unwrap_or(class_name);
     // Trim ViewManager > Manager > View, in order.
@@ -430,8 +428,7 @@ fn extract_fabric_nodes(file_path: &str, source: &str) -> Vec<Node> {
     if let Some(body_match) = find_native_props_body(source) {
         let body = body_match.as_str();
         let props = extract_prop_names(body);
-        // TS: `source.indexOf(body)` (first occurrence of the body text).
-        let body_index = source.find(body).unwrap_or(0);
+        let body_index = body_match.start();
         for prop_name in props {
             let prop_before = source[body_index..]
                 .find(&prop_name)
@@ -461,7 +458,7 @@ fn extract_fabric_nodes(file_path: &str, source: &str) -> Vec<Node> {
     nodes
 }
 
-/// `fabricViewResolver` — unit struct implementing [`FrameworkResolver`].
+/// Fabric view component resolver.
 pub struct FabricViewResolver;
 
 const FABRIC_LANGUAGES: [Language; 5] = [
@@ -533,9 +530,25 @@ impl FrameworkResolver for FabricViewResolver {
         _reference: &UnresolvedRef,
         _context: &dyn ResolutionContext,
     ) -> Option<ResolvedRef> {
-        // The companion synthesizer (`fabricNativeImplEdges`) handles
+        // The companion synthesizer (`callback_synthesizer/fabric.rs`) handles
         // cross-language edges; standard name resolution handles
         // <MyComponent> → component-node via the JSX synthesizer.
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prop_lines_come_from_the_interface_not_an_earlier_copy_of_its_body() {
+        let source = "/*\n  color?: string;\n*/\n\
+export interface NativeProps extends ViewProps {\n  color?: string;\n}\n\
+export default codegenNativeComponent<NativeProps>('MyView');\n";
+        let nodes = extract_fabric_nodes("MyViewNativeComponent.ts", source);
+        let prop = nodes.iter().find(|n| n.kind == NodeKind::Property).unwrap();
+        assert_eq!(prop.name, "color");
+        assert_eq!(prop.start_line, 5);
     }
 }
