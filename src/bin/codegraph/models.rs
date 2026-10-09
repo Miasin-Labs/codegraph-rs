@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use codegraph::analyze::rules::models::mad::{ImportOptions, import_dir, write_import};
-use codegraph::analyze::rules::models::{self, ModelLanguage, Role, kinds};
+use codegraph::analyze::rules::models::{self, FactRole, ModelLanguage, Role, kinds};
 
 use super::{ModelsCommands, process, resolve_absolute};
 
@@ -96,9 +96,9 @@ fn cmd_list(
         Some(l) => vec![parse_language(l)?],
         None => ModelLanguage::ALL.to_vec(),
     };
-    let role = role
-        .map(|r| Role::parse(r).ok_or_else(|| format!("unknown role `{r}`")))
-        .transpose()?;
+    if let Some(r) = role.filter(|r| Role::parse(r).is_none() && FactRole::parse(r).is_none()) {
+        return Err(format!("unknown role `{r}`"));
+    }
     let mut shown = 0usize;
     let mut total = 0usize;
     for language in languages {
@@ -106,7 +106,7 @@ fn cmd_list(
             continue;
         };
         for model in &models.models {
-            if role.is_some_and(|r| r != model.role)
+            if role.is_some_and(|r| r != model.role.as_str())
                 || name.is_some_and(|n| n != model.name)
                 || kind.is_some_and(|k| !kinds::matches(&kinds::expand(model.role, k), &model.kind))
             {
@@ -134,6 +134,33 @@ fn cmd_list(
                 if model.approximate { " ~" } else { "" }
             );
         }
+        for fact in &models.facts.facts {
+            if role.is_some_and(|r| r != fact.role.as_str())
+                || name.is_some_and(|n| n != fact.name)
+                || kind.is_some_and(|k| k != fact.kind)
+            {
+                continue;
+            }
+            total += 1;
+            if shown >= limit {
+                continue;
+            }
+            shown += 1;
+            let sep = language.separator();
+            let ty = [fact.namespace.as_str(), fact.type_name.as_str()]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(sep);
+            let member = if fact.name.is_empty() { "" } else { "::" };
+            println!(
+                "{:<10} {:<8} {ty}{member}{} -> {}",
+                language.as_str(),
+                fact.role.as_str(),
+                fact.name,
+                fact.kind
+            );
+        }
     }
     if total > shown {
         println!("… {} more (--limit)", total - shown);
@@ -156,6 +183,10 @@ fn cmd_stats() -> Result<(), String> {
                 _ => model.kind.clone(),
             };
             *by.entry((model.role.as_str().to_string(), kind))
+                .or_default() += 1;
+        }
+        for fact in &models.facts.facts {
+            *by.entry((fact.role.as_str().to_string(), String::new()))
                 .or_default() += 1;
         }
         for ((role, kind), n) in by {

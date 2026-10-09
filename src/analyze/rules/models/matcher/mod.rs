@@ -195,6 +195,7 @@ impl<'a, 'f> FileContext<'a, 'f> {
             }
             ModelLanguage::Rust => self.rust_keys(shape, facts, keys),
             ModelLanguage::Cpp => self.c_keys(shape, facts, keys),
+            ModelLanguage::Php => {}
         }
         if shape.constructor || facts.defined_here {
             return;
@@ -513,6 +514,7 @@ impl<'a, 'f> FileContext<'a, 'f> {
     fn in_scope(&self, model: &Model) -> bool {
         let facts = self.facts;
         match self.model_language {
+            ModelLanguage::Php => false,
             ModelLanguage::Cpp => true,
             ModelLanguage::Java => {
                 let package = model.namespace.as_str();

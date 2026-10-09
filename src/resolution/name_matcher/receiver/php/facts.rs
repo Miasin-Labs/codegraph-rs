@@ -11,7 +11,7 @@ use tree_sitter::Node as Syntax;
 
 use super::chain::{self, Chain, Head};
 use crate::extraction::grammars::create_parser;
-use crate::resolution::frameworks::laravel::eloquent::relation_constructor;
+use crate::resolution::frameworks::laravel::eloquent::Eloquent;
 use crate::resolution::types::ResolutionContext;
 use crate::types::Language;
 
@@ -116,13 +116,13 @@ pub(super) fn file_types(
         Arc::new(
             context
                 .read_file_arc(file)
-                .map(|source| read_file_types(&source))
+                .map(|source| read_file_types(&source, Eloquent::of(context)))
                 .unwrap_or_default(),
         )
     })
 }
 
-pub(super) fn read_file_types(source: &str) -> FileTypes {
+pub(super) fn read_file_types(source: &str, eloquent: Eloquent<'_>) -> FileTypes {
     let mut types = FileTypes::default();
     let Some(tree) = create_parser(Language::Php).and_then(|mut parser| parser.parse(source, None))
     else {
@@ -130,6 +130,7 @@ pub(super) fn read_file_types(source: &str) -> FileTypes {
     };
     let mut walk = Walk {
         source,
+        eloquent,
         types: &mut types,
         classes: Vec::new(),
         scopes: Vec::new(),
@@ -141,6 +142,7 @@ pub(super) fn read_file_types(source: &str) -> FileTypes {
 
 struct Walk<'s, 't> {
     source: &'s str,
+    eloquent: Eloquent<'t>,
     types: &'t mut FileTypes,
     classes: Vec<String>,
     scopes: Vec<usize>,
@@ -386,7 +388,9 @@ impl<'s> Walk<'s, '_> {
         if call.kind() != "member_call_expression" {
             return None;
         }
-        let many = relation_constructor(self.text(call.child_by_field_name("name")?))?;
+        let many = self
+            .eloquent
+            .relation_constructor(self.text(call.child_by_field_name("name")?))?;
         let first = call.child_by_field_name("arguments")?.named_child(0)?;
         let value = first.named_child(0).unwrap_or(first);
         let related = match value.kind() {
@@ -671,6 +675,7 @@ fn is_class_name(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analyze::rules::models;
 
     #[test]
     fn reads_written_types() {
@@ -707,7 +712,7 @@ class Note extends Model
     }
 }
 "#;
-        let types = read_file_types(source);
+        let types = read_file_types(source, Eloquent::from_models(models::global()));
         let note = &types.classes["Note"];
         let class = |written: &Written| written.members.clone();
         assert_eq!(

@@ -9,7 +9,20 @@ use tree_sitter::Node;
 use super::mad::{ImportOptions, import_dir};
 use super::matcher::facts::FileFacts;
 use super::matcher::{CallFacts, FileContext, Tier};
-use super::{LanguageModels, Model, ModelDb, ModelLanguage, Pos, Role, parse_models, write_models};
+use super::{
+    FactRole,
+    LanguageModels,
+    Model,
+    ModelDb,
+    ModelLanguage,
+    Pos,
+    Role,
+    TypeFacts,
+    parse_facts,
+    parse_models,
+    write_facts,
+    write_models,
+};
 use crate::analyze::rules::check::check_rules;
 use crate::analyze::rules::compile::RuleSet;
 use crate::extraction::create_parser;
@@ -231,13 +244,82 @@ fn import_reports_and_writes_attributed_files() {
 #[test]
 fn model_files_round_trip() {
     let db = ModelDb::vendored();
-    for language in ModelLanguage::ALL {
+    for language in ModelLanguage::CODEQL {
         let models = &db.language(language).expect("vendored").models;
         assert!(!models.is_empty(), "{language:?} has models");
         let text = write_models("preamble\nsecond line", models);
         assert_eq!(&parse_models(&text), models, "{language:?}");
     }
+    let facts = &db
+        .language(ModelLanguage::Php)
+        .expect("vendored")
+        .facts
+        .facts;
+    assert!(!facts.is_empty());
+    assert_eq!(&parse_facts(&write_facts("preamble", facts)), facts);
     assert!(super::NOTICE.contains("MIT"));
+}
+
+/// A later layer's rows replace the earlier rows of the same key; the rest
+/// stay, and a file's language is its name up to the first `-`.
+#[test]
+fn layers_override_by_key() {
+    let dir = std::env::temp_dir().join(format!("cg-models-layer-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("php-app.tsv"),
+        "method\tIlluminate\\Database\\Eloquent\tBuilder\t1\tlatest\t-\t-\t-\tmodel\t-\n\
+         alias\t\tFoo\t0\t\t-\t-\t-\tApp\\Support\\Foo\t-\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("cobol.tsv"), "").unwrap();
+    let db = ModelDb::from_layers(
+        "test".into(),
+        [super::vendored_layer(), super::read_layer(&dir).unwrap()],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let facts = &db.language(ModelLanguage::Php).unwrap().facts;
+    let builder = "Illuminate\\Database\\Eloquent\\Builder";
+    let kind = |name: &str| {
+        facts
+            .member(builder, FactRole::Method, name)
+            .map(|f| f.kind.clone())
+    };
+    assert_eq!(kind("latest").as_deref(), Some("model"));
+    assert_eq!(kind("oldest").as_deref(), Some("builder"));
+    assert_eq!(facts.alias("foo"), Some("App\\Support\\Foo"));
+    assert_eq!(
+        facts
+            .facts
+            .iter()
+            .filter(|f| f.name == "latest" && f.type_name == "Builder")
+            .count(),
+        1
+    );
+}
+
+/// A type's own exact row, then its prefix rows, then the type it forwards
+/// to; `extends` follows the chain.
+#[test]
+fn type_facts_lookup() {
+    let text = "method\tN\tA\t1\twhereKey\t-\t-\t-\tmodel\t-\n\
+                method\tN\tA\t1\twhere*\t-\t-\t-\tbuilder\t-\n\
+                forward\tN\tA\t1\t\t-\t-\t-\tN\\B\t-\n\
+                method\tN\tB\t1\tget\t-\t-\t-\tcollection\t-\n\
+                extends\tN\tC\t1\t\t-\t-\t-\tN\\D\t-\n\
+                extends\tN\tD\t1\t\t-\t-\t-\tN\\A\t-\n";
+    let facts = TypeFacts::new(parse_facts(text), "\\");
+    let kind = |name: &str| {
+        facts
+            .member("N\\A", FactRole::Method, name)
+            .map(|f| f.kind.as_str())
+    };
+    assert_eq!(kind("whereKey"), Some("model"));
+    assert_eq!(kind("whereName"), Some("builder"));
+    assert_eq!(kind("get"), Some("collection"));
+    assert_eq!(kind("first"), None);
+    assert!(facts.extends("n\\c", "N\\A"));
+    assert!(!facts.extends("N\\B", "N\\A"));
 }
 
 /// A parsed snippet and its call nodes.
