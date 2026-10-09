@@ -1,6 +1,6 @@
 use super::ResolverContext;
 use crate::error::log_warn;
-use crate::types::{Node, NodeKind};
+use crate::types::{Language, Node, NodeKind};
 
 impl ResolverContext {
     pub(super) fn cached_nodes_in_file(&self, file_path: &str) -> Vec<Node> {
@@ -10,6 +10,7 @@ impl ResolverContext {
             let nodes = self
                 .queries
                 .get_nodes_by_file(file_path)
+                .map(code_nodes)
                 .unwrap_or_else(|error| {
                     log_warn(
                         "Failed to load nodes for file during resolution",
@@ -37,6 +38,7 @@ impl ResolverContext {
         let result = self
             .queries
             .get_nodes_by_name(name)
+            .map(code_nodes)
             .unwrap_or_else(|error| {
                 log_warn(
                     "Failed to load nodes by name during resolution",
@@ -56,6 +58,7 @@ impl ResolverContext {
         let result = self
             .queries
             .get_nodes_by_qualified_name_exact(qualified_name)
+            .map(code_nodes)
             .unwrap_or_else(|error| {
                 log_warn(
                     "Failed to load nodes by qualified name during resolution",
@@ -75,6 +78,7 @@ impl ResolverContext {
     pub(super) fn nodes_by_kind(&self, kind: NodeKind) -> Vec<Node> {
         self.queries
             .get_nodes_by_kind(kind)
+            .map(code_nodes)
             .unwrap_or_else(|error| {
                 log_warn(
                     "Failed to load nodes by kind during resolution",
@@ -92,6 +96,7 @@ impl ResolverContext {
         let result = self
             .queries
             .get_nodes_by_lower_name(lower_name)
+            .map(code_nodes)
             .unwrap_or_else(|error| {
                 log_warn(
                     "Failed to load nodes by lower name during resolution",
@@ -105,4 +110,12 @@ impl ResolverContext {
         self.lower_name_cache.borrow_mut().set(key, result.clone());
         result
     }
+}
+
+/// The nodes resolution may land on: as the snapshot
+/// ([`QueryBuilder::get_all_nodes`](crate::db::QueryBuilder::get_all_nodes)),
+/// none of a Markdown document's.
+fn code_nodes(mut nodes: Vec<Node>) -> Vec<Node> {
+    nodes.retain(|node| node.language != Language::Markdown);
+    nodes
 }
