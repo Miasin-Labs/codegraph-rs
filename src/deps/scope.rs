@@ -201,6 +201,7 @@ enum Rules {
         host_os: &'static str,
         host_arch: &'static str,
     },
+    Composer,
 }
 
 /// Top-level crate directories that are never library code.
@@ -232,6 +233,21 @@ const NPM_NON_LIBRARY_DIRS: &[&str] = &[
 
 const GO_NON_LIBRARY_DIRS: &[&str] = &["testdata", "vendor", "examples", "example", "cmd"];
 
+/// PHP package directories that are never library code, at any depth
+/// (compared case-insensitively: `Tests` is as common as `tests`).
+const COMPOSER_NON_LIBRARY_DIRS: &[&str] = &[
+    "tests",
+    "test",
+    "vendor",
+    "docs",
+    "doc",
+    "examples",
+    "example",
+    "benchmarks",
+    "fixtures",
+    "stubs",
+];
+
 impl Rules {
     fn for_package(ecosystem: Ecosystem, root: &Path) -> Self {
         match ecosystem {
@@ -244,6 +260,7 @@ impl Rules {
                 host_os: go_host_os(),
                 host_arch: go_host_arch(),
             },
+            Ecosystem::Composer => Self::Composer,
         }
     }
 
@@ -269,6 +286,9 @@ impl Rules {
                     // A nested module is another dependency, not this one.
                     || entry.path().join("go.mod").is_file())
             }
+            Self::Composer => !COMPOSER_NON_LIBRARY_DIRS
+                .iter()
+                .any(|dir| name.eq_ignore_ascii_case(dir)),
         }
     }
 
@@ -292,6 +312,7 @@ impl Rules {
                     && !file.ends_with("_test.go")
                     && go_file_matches_host(file, host_os, host_arch)
             }
+            Self::Composer => file.ends_with(".php") && !file.ends_with("Test.php"),
         }
     }
 
@@ -585,6 +606,27 @@ mod tests {
         assert_eq!(
             s.files.contains(&"sys_linux_amd64.go".to_string()),
             host_os == "linux" && host_arch == "amd64"
+        );
+    }
+
+    #[test]
+    fn composer_skips_tests_and_nested_vendor() {
+        let dir = tree(&[
+            ("composer.json", 10),
+            ("src/Illuminate/Auth/SessionGuard.php", 10),
+            ("src/Illuminate/Foundation/Testing/TestCase.php", 10),
+            ("src/Illuminate/Foundation/Console/stubs/model.php", 10),
+            ("Tests/GuardTest.php", 10),
+            ("src/HelperTest.php", 10),
+            ("vendor/x/y/z.php", 10),
+        ]);
+        let s = select(Ecosystem::Composer, dir.path(), &ShardLimits::default());
+        assert_eq!(
+            s.files,
+            vec![
+                "src/Illuminate/Auth/SessionGuard.php",
+                "src/Illuminate/Foundation/Testing/TestCase.php",
+            ]
         );
     }
 

@@ -3,11 +3,12 @@
 //! Registry crates and Go modules come from the machine-wide caches cargo
 //! and go already filled (`$CARGO_HOME`, `$GOMODCACHE`), so one located
 //! source serves every project pinning that version. JS packages are found
-//! inside the project's own `node_modules`. A source that isn't there is
+//! inside the project's own `node_modules`, PHP packages in its `vendor/`. A source that isn't there is
 //! *unavailable* — recorded, never an error. Path dependencies are never
 //! located: they are the atlas's, not shared shards.
 
 mod cargo;
+mod composer;
 pub(crate) mod go;
 mod npm;
 
@@ -83,6 +84,7 @@ impl SourceRoots {
                 &self.cargo_registry_dirs,
             ),
             Ecosystem::Npm => npm::locate(dep, project_root),
+            Ecosystem::Composer => composer::locate(dep, project_root),
             Ecosystem::Go => go::locate(dep, project_root, self.go_mod_cache.as_deref()),
             // Recorded with its library directory ([`Self::toolchain`]).
             Ecosystem::Rust => self

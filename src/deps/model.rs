@@ -20,14 +20,17 @@ pub enum Ecosystem {
     /// The Rust toolchain's own library (`std`/`core`/`alloc` from
     /// `rust-src`), one per toolchain ([`super::toolchain`]).
     Rust,
+    /// PHP packages (composer.lock; the project's `vendor/`).
+    Composer,
 }
 
 impl Ecosystem {
-    pub const ALL: [Ecosystem; 4] = [
+    pub const ALL: [Ecosystem; 5] = [
         Ecosystem::Crates,
         Ecosystem::Npm,
         Ecosystem::Go,
         Ecosystem::Rust,
+        Ecosystem::Composer,
     ];
 
     /// Stable id: the registry column value and the shard subdirectory.
@@ -37,6 +40,7 @@ impl Ecosystem {
             Self::Npm => "npm",
             Self::Go => "go",
             Self::Rust => "rust",
+            Self::Composer => "composer",
         }
     }
 }
@@ -56,8 +60,9 @@ impl FromStr for Ecosystem {
             "npm" | "node" | "js" | "javascript" | "typescript" => Ok(Self::Npm),
             "go" | "golang" => Ok(Self::Go),
             "rust" | "std" | "toolchain" => Ok(Self::Rust),
+            "composer" | "php" => Ok(Self::Composer),
             other => Err(format!(
-                "unknown ecosystem `{other}` (expected crates, npm, go, rust)"
+                "unknown ecosystem `{other}` (expected crates, npm, go, rust, composer)"
             )),
         }
     }
@@ -159,18 +164,22 @@ impl DepKey {
     }
 
     /// The shard directory name under `deps/<ecosystem>/`: `<name>-<version>`
-    /// with `/` (npm scopes, Go module paths) folded to `+`, which neither
-    /// ecosystem allows in a name, and Go's upper case escaped the way the
+    /// with `/` (npm scopes, Go module paths, Composer `vendor/name`) folded
+    /// to `+`, which no ecosystem allows in a name, and Go's upper case escaped the way the
     /// module cache does (`!x`), so two keys never share a directory even on
     /// a case-insensitive filesystem.
     pub fn dir_name(&self) -> String {
         let name = match self.ecosystem {
             Ecosystem::Go => super::locate::go::escape_module_path(&self.name),
-            Ecosystem::Crates | Ecosystem::Npm | Ecosystem::Rust => self.name.clone(),
+            Ecosystem::Crates | Ecosystem::Npm | Ecosystem::Rust | Ecosystem::Composer => {
+                self.name.clone()
+            }
         };
         let version = match self.ecosystem {
             Ecosystem::Go => super::locate::go::escape_module_path(&self.version),
-            Ecosystem::Crates | Ecosystem::Npm | Ecosystem::Rust => self.version.clone(),
+            Ecosystem::Crates | Ecosystem::Npm | Ecosystem::Rust | Ecosystem::Composer => {
+                self.version.clone()
+            }
         };
         sanitize_segment(&format!("{name}-{version}"))
     }

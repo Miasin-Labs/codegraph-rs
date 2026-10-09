@@ -7,6 +7,7 @@
 
 mod bun;
 mod cargo;
+mod composer;
 mod go;
 mod js;
 mod npm;
@@ -32,6 +33,7 @@ pub enum LockfileKind {
     BunLock,
     YarnLock,
     GoMod,
+    ComposerLock,
 }
 
 impl LockfileKind {
@@ -40,6 +42,7 @@ impl LockfileKind {
             Self::CargoLock => Ecosystem::Crates,
             Self::PackageLock | Self::PnpmLock | Self::BunLock | Self::YarnLock => Ecosystem::Npm,
             Self::GoMod => Ecosystem::Go,
+            Self::ComposerLock => Ecosystem::Composer,
         }
     }
 
@@ -53,6 +56,7 @@ impl LockfileKind {
             "bun.lock" => Some(Self::BunLock),
             "yarn.lock" => Some(Self::YarnLock),
             "go.mod" => Some(Self::GoMod),
+            "composer.lock" => Some(Self::ComposerLock),
             _ => None,
         }
     }
@@ -216,17 +220,23 @@ pub fn parse_lockfile(root: &Path, lock: &Lockfile) -> Result<Vec<ResolvedDep>, 
             let sum = fs::read_to_string(abs_dir.join("go.sum")).ok();
             Ok(go::parse(&text, sum.as_deref(), &lock.rel_path))
         }
+        LockfileKind::ComposerLock => composer::parse(&text, &lock.rel_path, dir, abs_dir),
     }
 }
 
 /// A cheap fingerprint of a project's lockfiles (paths, sizes, mtimes, plus
-/// `go.sum` beside a `go.mod`): equal fingerprints mean nothing to re-parse.
+/// `go.sum` beside a `go.mod` and `vendor/composer/installed.json` beside a
+/// `composer.lock`): equal fingerprints mean nothing to re-parse.
 pub fn fingerprint(lockfiles: &[Lockfile]) -> String {
     let mut hasher = Sha256::new();
     for lock in lockfiles {
         let mut files = vec![lock.path.clone()];
-        if lock.kind == LockfileKind::GoMod {
-            files.push(lock.path.with_file_name("go.sum"));
+        match lock.kind {
+            LockfileKind::GoMod => files.push(lock.path.with_file_name("go.sum")),
+            LockfileKind::ComposerLock => {
+                files.push(lock.path.with_file_name("vendor/composer/installed.json"));
+            }
+            _ => {}
         }
         for file in files {
             hasher.update(file.to_string_lossy().as_bytes());
