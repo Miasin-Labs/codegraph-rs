@@ -467,7 +467,11 @@ impl FrameworkResolver for DrupalResolver {
 
         // _controller: '\Drupal\module\...\ClassName::methodName' (double colon) or the
         // single-colon controller-service form '\Drupal\...\ClassName:methodName'.
-        if let Some(controller_match) = CONTROLLER_FQCN_RE.captures(name) {
+        // A PHP `Class::m()` call is not a handler: it resolves on the class.
+        if let Some(controller_match) = CONTROLLER_FQCN_RE
+            .captures(name)
+            .filter(|_| reference.reference_kind != EdgeKind::Calls)
+        {
             let class_name = &controller_match[1];
             let method_name = &controller_match[2];
             let class_nodes = context.get_nodes_by_name(class_name);

@@ -1,0 +1,355 @@
+//! PHP classes as resolution sees them. A class name written in a file
+//! means the class its `use` imports or its namespace put there, and
+//! `Class::m()` runs `m` of that class, of a trait it uses, or of an
+//! ancestor — PHP's own lookup order. A name that is not a project class
+//! (a Laravel facade, a vendor class) runs no project method.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, LazyLock};
+
+use regex::Regex;
+
+use super::line_index::LineStarts;
+use super::strip_comments::{CommentLang, strip_comments_for_regex};
+use super::types::{ResolutionContext, UnresolvedRef};
+use crate::types::{EdgeKind, Language, Node, NodeKind};
+
+static NAMESPACE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^\s*namespace\s+([A-Za-z_][\w\\]*)\s*[;{]").expect("valid namespace regex")
+});
+static EXTENDS_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bextends\s+(\\?[A-Za-z_][\w\\]*)").expect("valid extends regex")
+});
+static TRAIT_USE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^\s*use\s+(\\?[A-Za-z_][\w\\]*(?:\s*,\s*\\?[A-Za-z_][\w\\]*)*)\s*[;{]")
+        .expect("valid trait-use regex")
+});
+
+/// What a class name written in a file denotes.
+pub(crate) enum ClassName {
+    Project(Box<Node>),
+    /// Not defined in the project: the fully qualified name.
+    External(String),
+}
+
+/// A class with what it inherits from inside the project, in method
+/// lookup order: the class, the traits it uses (and theirs), then its
+/// parent and the parent's traits, and so on. `external_parent` is the
+/// first ancestor the project does not define.
+pub(crate) struct Lineage {
+    pub(crate) members: Vec<Node>,
+    pub(crate) external_parent: Option<String>,
+}
+
+/// What a PHP `Scope::m()` call runs.
+pub(crate) enum StaticCall {
+    Method(Box<Node>),
+    /// `m` is not declared on the project class or what it inherits from
+    /// in the project.
+    Undeclared(Lineage),
+    /// The class is not a project class, or not known at all
+    /// (`$class::m()`).
+    Unknown,
+}
+
+#[derive(Default)]
+struct ClassHead {
+    extends: Option<String>,
+    traits: Vec<String>,
+}
+
+/// A PHP file's namespace declarations (by line) and the heads of its
+/// class-like declarations (by node id), read once per file.
+#[derive(Default)]
+struct FileFacts {
+    namespaces: Vec<(u32, String)>,
+    heads: HashMap<String, ClassHead>,
+}
+
+fn is_class_like(node: &Node) -> bool {
+    node.language == Language::Php
+        && matches!(
+            node.kind,
+            NodeKind::Class | NodeKind::Trait | NodeKind::Interface | NodeKind::Enum
+        )
+}
+
+fn with_facts<T>(
+    file: &str,
+    context: &dyn ResolutionContext,
+    read: impl FnOnce(&FileFacts) -> T,
+) -> T {
+    let facts = context.get_file_derived(file, "php-file-facts", &mut || {
+        Arc::new(derive_file_facts(file, context))
+    });
+    match facts.downcast_ref::<FileFacts>() {
+        Some(facts) => read(facts),
+        None => read(&FileFacts::default()),
+    }
+}
+
+fn derive_file_facts(file: &str, context: &dyn ResolutionContext) -> FileFacts {
+    let Some(source) = context.read_file_arc(file) else {
+        return FileFacts::default();
+    };
+    let source = strip_comments_for_regex(&source, CommentLang::Php);
+    let line_starts = LineStarts::new(&source);
+    let namespaces = NAMESPACE_RE
+        .captures_iter(&source)
+        .filter_map(|captures| {
+            let name = captures.get(1)?;
+            Some((line_starts.line_of(name.start()), name.as_str().to_string()))
+        })
+        .collect();
+    let heads = context
+        .get_nodes_in_file(file)
+        .into_iter()
+        .filter(is_class_like)
+        .map(|node| {
+            let start = (node.start_byte.unwrap_or(0) as usize).min(source.len());
+            let end = node
+                .end_byte
+                .map_or(source.len(), |end| (end as usize).min(source.len()));
+            let span = source.get(start..end).unwrap_or("");
+            let (header, body) = span.split_once('{').unwrap_or((span, ""));
+            let head = ClassHead {
+                extends: (node.kind == NodeKind::Class)
+                    .then(|| EXTENDS_RE.captures(header))
+                    .flatten()
+                    .map(|captures| captures[1].to_string()),
+                traits: TRAIT_USE_RE
+                    .captures_iter(body)
+                    .flat_map(|captures| {
+                        captures[1]
+                            .split(',')
+                            .map(|name| name.trim().to_string())
+                            .collect::<Vec<_>>()
+                    })
+                    .collect(),
+            };
+            (node.id, head)
+        })
+        .collect();
+    FileFacts { namespaces, heads }
+}
+
+fn with_head<T>(
+    node: &Node,
+    context: &dyn ResolutionContext,
+    read: impl FnOnce(&ClassHead) -> T,
+) -> T {
+    with_facts(&node.file_path, context, |facts| {
+        match facts.heads.get(&node.id) {
+            Some(head) => read(head),
+            None => read(&ClassHead::default()),
+        }
+    })
+}
+
+/// The namespace the code at `line` of `file` is in.
+fn namespace_at(file: &str, line: u32, context: &dyn ResolutionContext) -> Option<String> {
+    with_facts(file, context, |facts| {
+        facts
+            .namespaces
+            .iter()
+            .take_while(|(start, _)| *start <= line)
+            .last()
+            .map(|(_, name)| name.clone())
+    })
+}
+
+/// The class `written` names in `file` at `line`: `\A\B` as is, a name
+/// whose first segment a `use` imports through that import, anything
+/// else inside the file's namespace. `None` when several project classes
+/// share the qualified name.
+pub(crate) fn resolve_class_name(
+    written: &str,
+    file: &str,
+    line: u32,
+    context: &dyn ResolutionContext,
+) -> Option<ClassName> {
+    let qualified = if let Some(absolute) = written.strip_prefix('\\') {
+        absolute.to_string()
+    } else {
+        let (first, rest) = written
+            .split_once('\\')
+            .map_or((written, ""), |(first, rest)| (first, rest));
+        let imported = context
+            .get_import_mappings(file, Language::Php)
+            .into_iter()
+            // A bare `use Name;` is a class body using a trait (the
+            // import scan sees those too), not where `Name` lives.
+            .find(|import| {
+                import.source.contains('\\') && import.local_name.eq_ignore_ascii_case(first)
+            });
+        match imported {
+            Some(import) if rest.is_empty() => import.source,
+            Some(import) => format!("{}\\{rest}", import.source),
+            None => match namespace_at(file, line, context) {
+                Some(namespace) => format!("{namespace}\\{written}"),
+                None => written.to_string(),
+            },
+        }
+    };
+    let (namespace, name) = qualified
+        .rsplit_once('\\')
+        .map_or(("", qualified.as_str()), |(namespace, name)| {
+            (namespace, name)
+        });
+    let mut matches: Vec<Node> = context
+        .get_nodes_by_name(name)
+        .into_iter()
+        .filter(|node| {
+            is_class_like(node)
+                && namespace_at(&node.file_path, node.start_line, context)
+                    .unwrap_or_default()
+                    .eq_ignore_ascii_case(namespace)
+        })
+        .collect();
+    if matches.len() > 1 {
+        matches.retain(|node| node.file_path == file);
+    }
+    match matches.len() {
+        0 => Some(ClassName::External(qualified)),
+        1 => matches
+            .pop()
+            .map(|class| ClassName::Project(Box::new(class))),
+        _ => None,
+    }
+}
+
+/// `class` and what it inherits from in the project; see [`Lineage`].
+pub(crate) fn lineage(class: Node, context: &dyn ResolutionContext) -> Lineage {
+    let mut lineage = Lineage {
+        members: Vec::new(),
+        external_parent: None,
+    };
+    let mut seen = HashSet::new();
+    let mut next = Some(class);
+    while let Some(class) = next.take() {
+        if !seen.insert(class.id.clone()) {
+            break;
+        }
+        let (extends, traits) = with_head(&class, context, |head| {
+            (head.extends.clone(), head.traits.clone())
+        });
+        let file = class.file_path.clone();
+        let line = class.start_line;
+        lineage.members.push(class);
+        add_traits(
+            &traits,
+            &file,
+            line,
+            context,
+            &mut seen,
+            &mut lineage.members,
+        );
+        match extends.and_then(|parent| resolve_class_name(&parent, &file, line, context)) {
+            Some(ClassName::Project(parent)) => next = Some(*parent),
+            Some(ClassName::External(parent)) => lineage.external_parent = Some(parent),
+            None => {}
+        }
+    }
+    lineage
+}
+
+fn add_traits(
+    traits: &[String],
+    file: &str,
+    line: u32,
+    context: &dyn ResolutionContext,
+    seen: &mut HashSet<String>,
+    members: &mut Vec<Node>,
+) {
+    for name in traits {
+        let Some(ClassName::Project(used)) = resolve_class_name(name, file, line, context) else {
+            continue;
+        };
+        if !seen.insert(used.id.clone()) {
+            continue;
+        }
+        let used = *used;
+        let nested = with_head(&used, context, |head| head.traits.clone());
+        let (used_file, used_line) = (used.file_path.clone(), used.start_line);
+        members.push(used);
+        add_traits(&nested, &used_file, used_line, context, seen, members);
+    }
+}
+
+/// The method `method` that a call on `lineage`'s class runs.
+pub(crate) fn find_method(
+    lineage: &Lineage,
+    method: &str,
+    context: &dyn ResolutionContext,
+) -> Option<Node> {
+    lineage.members.iter().find_map(|member| {
+        let qualified = format!("{}::{method}", member.name);
+        context
+            .get_nodes_in_file_named(&member.file_path, method)
+            .into_iter()
+            .find(|node| node.kind == NodeKind::Method && node.qualified_name == qualified)
+    })
+}
+
+/// A PHP `Scope::m()` call (`None` for any other reference, a chain
+/// `A::b().c` included): what it runs. `self::`/`static::` name the
+/// enclosing class, `parent::` its parent; `$class::m()` is unknown.
+pub(crate) fn static_call(
+    reference: &UnresolvedRef,
+    context: &dyn ResolutionContext,
+) -> Option<StaticCall> {
+    if reference.language != Language::Php || reference.reference_kind != EdgeKind::Calls {
+        return None;
+    }
+    let (scope, method) = reference.reference_name.rsplit_once("::")?;
+    if !is_identifier(method) {
+        return None;
+    }
+    let class = match scope {
+        "self" | "static" | "parent" => {
+            let enclosing = context
+                .scopes_enclosing_line(&reference.file_path, reference.line)
+                .into_iter()
+                .find(is_class_like);
+            let Some(enclosing) = enclosing else {
+                return Some(StaticCall::Unknown);
+            };
+            if scope == "parent" {
+                let parent = with_head(&enclosing, context, |head| head.extends.clone());
+                parent.and_then(|parent| {
+                    resolve_class_name(&parent, &enclosing.file_path, enclosing.start_line, context)
+                })
+            } else {
+                Some(ClassName::Project(Box::new(enclosing)))
+            }
+        }
+        _ if is_class_path(scope) => {
+            resolve_class_name(scope, &reference.file_path, reference.line, context)
+        }
+        _ if scope.starts_with('$') => None,
+        _ => return None,
+    };
+    let Some(ClassName::Project(class)) = class else {
+        return Some(StaticCall::Unknown);
+    };
+    let lineage = lineage(*class, context);
+    Some(match find_method(&lineage, method, context) {
+        Some(method) => StaticCall::Method(Box::new(method)),
+        None => StaticCall::Undeclared(lineage),
+    })
+}
+
+fn is_identifier(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .is_some_and(|first| first == '_' || first.is_ascii_alphabetic())
+        && chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
+}
+
+fn is_class_path(text: &str) -> bool {
+    text.strip_prefix('\\')
+        .unwrap_or(text)
+        .split('\\')
+        .all(is_identifier)
+}

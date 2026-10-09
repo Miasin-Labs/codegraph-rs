@@ -401,7 +401,14 @@ impl<'a> TreeSitterExtractor<'a> {
                 "method_invocation" | "member_call_expression" | "scoped_call_expression"
             );
 
-        if is_receiver_call {
+        if is_receiver_call && node_type == "scoped_call_expression" {
+            // PHP `Class::m()`, `self::m()`, `parent::m()`, `$class::m()`:
+            // the scope is written out, so resolution can tell a static
+            // call from `$object->m()` and look `m` up on that class.
+            let scope = get_node_text(object_field.unwrap(), self.source);
+            let method_name = get_node_text(name_field.unwrap(), self.source);
+            callee_name = format!("{scope}::{method_name}");
+        } else if is_receiver_call {
             let name_field = name_field.unwrap();
             let object_field = object_field.unwrap();
             // Method call with explicit receiver: receiver.method() / $receiver->method() / ClassName::method()

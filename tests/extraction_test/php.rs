@@ -29,6 +29,38 @@ class UserController
 }
 
 #[test]
+fn php_scoped_calls_keep_their_scope() {
+    let code = r#"<?php
+
+class ContactController extends Controller
+{
+    public function show($id)
+    {
+        parent::show($id);
+        self::helper();
+        $class::make();
+        return \App\Models\Contact::query()->findOrFail($id);
+    }
+}
+"#;
+    let result = extract("ContactController.php", code);
+
+    let calls = ref_names(&refs_of_kind(&result, EdgeKind::Calls));
+    for expected in [
+        "parent::show",
+        "self::helper",
+        "$class::make",
+        "\\App\\Models\\Contact::query",
+        "\\App\\Models\\Contact::query().findOrFail",
+    ] {
+        assert!(
+            calls.contains(&expected.to_string()),
+            "{expected}: {calls:?}"
+        );
+    }
+}
+
+#[test]
 fn php_extracts_class_inheritance_extends_and_interface_implementation() {
     let code = r#"<?php
 
