@@ -10,7 +10,6 @@
 
 use std::cell::OnceCell;
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -26,6 +25,7 @@ use crate::types::{
     NodeKind,
     UnresolvedReference,
 };
+use crate::utils::now_ms;
 
 /// Match `{% render 'name' %}` or `{% include 'name' %}` with optional parameters
 /// (TS: `/\{%[-]?\s*(render|include)\s+['"]([^'"]+)['"]/g`).
@@ -47,13 +47,6 @@ static SCHEMA_RE: LazyLock<Regex> = LazyLock::new(|| {
 /// `\w` written as the explicit ASCII class to match JS semantics).
 static ASSIGN_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{%-?\s*assign\s+([0-9A-Za-z_]+)\s*=").expect("valid regex"));
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system time before epoch")
-        .as_millis() as i64
-}
 
 /// JS truthiness for a JSON value (used for the schema `name` field checks).
 fn js_truthy(value: &serde_json::Value) -> bool {

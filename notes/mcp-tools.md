@@ -90,11 +90,11 @@ output never tells the agent to use Read.
    order, which SQLite returns sorted anyway).
 2. **Backend line in `codegraph_status`.** TS hardcodes
    `**Backend:** node:sqlite (Node built-in) — full WAL + FTS5`. That statement
-   is false for the Rust build; PORTING.md rule 12 mandates the reported backend
+   is false for the Rust build; PORTING.md rule 11 mandates the reported backend
    string `"native"`. Port emits
    `**Backend:** native (rusqlite bundled SQLite) — full WAL + FTS5`
    (same line shape, backend token from `cg.get_backend().as_str()`).
-   **Flag for the orchestrator: if strict byte parity is preferred over rule 12,
+   **Flag for the orchestrator: if strict byte parity is preferred over rule 11,
    it's a one-line change.**
 3. **Catch-up gate** (TS `setCatchUpGate(Promise|null)`): sync port is a
    one-shot `Box<dyn FnOnce()>` run (and cleared) at the top of the next

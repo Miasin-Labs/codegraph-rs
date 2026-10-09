@@ -30,7 +30,7 @@ Read this BEFORE porting any module. The TS source of truth is `src/**/*.ts` in 
      `ExtractionResult`, `UnresolvedReference`, `Subgraph`, etc.
      All serde output is camelCase for JSON wire-parity with TS.
    - `crate::error` — `CodeGraphError`, `Result`, `log_warn`/`log_debug`/`log_error`.
-   - `crate::utils` — `sha256_hex`, `normalize_path`, `clamp`,
+   - `crate::utils` — `now_ms`, `sha256_hex`, `normalize_path`, `clamp`,
      `validate_path_within_root`, `is_path_within_root[_real]`,
      `validate_project_path`, `FileLock`, `is_process_alive`, `lexical_resolve`.
    - `crate::directory` — `.codegraph/` dir management.
@@ -42,27 +42,22 @@ Read this BEFORE porting any module. The TS source of truth is `src/**/*.ts` in 
    instead of constructing nested runtimes. Other blocking transports may use
    dedicated `std::thread`s.
 6. **Timestamps** are epoch milliseconds as `i64` (`Date.now()` parity):
-   `std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64`.
+   `crate::utils::now_ms()`.
 7. **JSON wire-parity matters.** MCP tool responses, `--json` CLI output, and
    anything an agent parses must match the TS shape (camelCase keys, same
    field names, same omission of absent optionals). Use the serde-derived
    types from `crate::types` wherever possible.
-8. **DO NOT edit:** `Cargo.toml`, `src/lib.rs`, `src/types.rs`, `src/error.rs`,
-   `src/utils.rs`, `src/directory.rs`, or any module directory you don't own.
-   If you're blocked on a missing dependency or a needed change to a shared
-   file, write it to `notes/<your-module>.md` and work around it locally
-   (e.g. a private helper) so you still compile.
-9. **Tests:** port the matching `__tests__/<area>.test.ts` cases as
+8. **Tests:** port the matching `__tests__/<area>.test.ts` cases as
    `#[cfg(test)]` unit tests in-module, plus `tests/<area>_test.rs` for
    integration-style suites. Use `tempfile::tempdir()` (mirrors `mkdtempSync`),
    real files, real SQLite — **no mocking**, same as the TS suite.
    Platform-specific behavior: gate with `#[cfg(unix)]` / `#[cfg(windows)]`.
-10. **Verify before finishing:** `cargo check` (and `cargo test -p codegraph
+9. **Verify before finishing:** `cargo check` (and `cargo test -p codegraph
     <your tests>` if integration allows) must pass for the whole crate from
     `rust/`. Concurrent cargo invocations serialize on the target-dir lock —
     if it blocks, it's another port agent compiling; just wait.
-11. **Env vars** (`CODEGRAPH_*`) keep their exact names and semantics.
-12. **Node-only constructs:** drop `MemoryMonitor`/`processInBatches`/
+10. **Env vars** (`CODEGRAPH_*`) keep their exact names and semantics.
+11. **Node-only constructs:** drop `MemoryMonitor`/`processInBatches`/
     `debounce`/`throttle`-style event-loop helpers unless the consumer module
     actually needs them (the watcher implements its own debounce). The
     better-sqlite3 vs node-sqlite3-wasm dual backend collapses to rusqlite —

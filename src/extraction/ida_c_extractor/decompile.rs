@@ -9,7 +9,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use cpp_demangle::{DemangleOptions, Symbol};
 use regex::Regex;
@@ -27,7 +26,7 @@ use crate::types::{
     Severity,
     UnresolvedReference,
 };
-use crate::utils::sha256_hex;
+use crate::utils::{now_ms, sha256_hex};
 
 const IDA_DUMP_EXTENSIONS: &[&str] = &[".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hxx"];
 const IDA_SAMPLE_BYTES: usize = 16 * 1024;
@@ -379,13 +378,6 @@ static X86_REGISTERS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     .into_iter()
     .collect()
 });
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system time before epoch")
-        .as_millis() as i64
-}
 
 /// `path.basename(p)` for the forward-slash paths codegraph uses.
 fn basename(file_path: &str) -> &str {

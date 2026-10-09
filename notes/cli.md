@@ -49,7 +49,7 @@ ported.
   nodeCount, edgeCount, dbSizeBytes, backend, journalMode, nodesByKind,
   languages, pendingChanges{added,modified,removed}, worktreeMismatch`;
   single line (serde_json `preserve_order` + `json!` literal order);
-  `backend` is `"native"` (PORTING.md rule 12); `lastIndexed` is
+  `backend` is `"native"` (PORTING.md rule 11); `lastIndexed` is
   `new Date(ms).toISOString()` parity via a hand-rolled civil-from-days
   formatter (`YYYY-MM-DDTHH:MM:SS.mmmZ` — no chrono dependency).
   Uninitialized shape `{initialized:false, version, projectPath, indexPath,
@@ -142,7 +142,7 @@ notes/mcp-server.md. No new env vars introduced.
      modules" banner — modules are statically linked.
 4. **`status` human Backend line**: TS hardcodes
    `node:sqlite — built-in (full WAL)`; the port prints
-   `native — built-in (full WAL)` (PORTING.md rule 12: report `"native"`).
+   `native — built-in (full WAL)` (PORTING.md rule 11: report `"native"`).
    `--json` is exactly `"backend":"native"`.
 5. **Map-iteration determinism**: `GraphStats` maps are `HashMap` (TS object
    insertion order is unrecoverable), so: `status` human breakdowns sort

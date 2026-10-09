@@ -25,13 +25,13 @@
 use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
 use crate::extraction::tree_sitter_helpers::generate_node_id;
 use crate::resolution::line_index::LineStarts;
 use crate::types::{EdgeKind, ExtractionResult, Language, Node, NodeKind, UnresolvedReference};
+use crate::utils::now_ms;
 
 /// `controller="X"` on the root VF/Aura tag.
 static CONTROLLER_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -58,13 +58,6 @@ static VF_BINDING_RE: LazyLock<Regex> =
 /// `{!c.handler}` — Aura client-controller action bindings.
 static AURA_ACTION_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{!\s*c\.(\w+)\s*\}").expect("valid regex"));
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system time before epoch")
-        .as_millis() as i64
-}
 
 pub struct SalesforceMarkupExtractor<'a> {
     file_path: String,

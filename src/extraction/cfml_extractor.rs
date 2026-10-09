@@ -1,7 +1,5 @@
 //! CFML extraction with automatic tag/script dialect switching.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use crate::extraction::grammars::create_parser;
 use crate::extraction::languages;
 use crate::extraction::tree_sitter_helpers::generate_node_id;
@@ -19,13 +17,7 @@ use crate::types::{
     UnresolvedReference,
     Visibility,
 };
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
-}
+use crate::utils::now_ms;
 
 /// Extracts both modern bare-script CFML and legacy tag-based CFML.
 pub struct CfmlExtractor<'a> {

@@ -21,7 +21,8 @@ use super::atlas_join::{LINKED_LINE_MAX, linked_line};
 use super::background::{history_enabled, is_stale, spawn_background_ingest};
 use super::memory::{DIGEST_BUDGET, DigestStatus, read_digest};
 use super::sources::key_hash;
-use super::{default_history_path, now_ms, repo_root_of};
+use super::{default_history_path, repo_root_of};
+use crate::utils::now_ms;
 
 /// Session markers older than this are pruned.
 const MARKER_TTL: Duration = Duration::from_secs(3 * 86_400);

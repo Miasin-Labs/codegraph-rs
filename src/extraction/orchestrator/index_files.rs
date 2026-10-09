@@ -13,7 +13,7 @@ use super::parse::{
     parse_batch,
 };
 use super::pipeline::ExtractionOrchestrator;
-use super::progress::{FileStats, IndexResult, now_ms};
+use super::progress::{FileStats, IndexResult};
 use crate::error::{CodeGraphError, Result, log_warn};
 use crate::extraction::grammars::{
     detect_language_with_overrides,
@@ -22,7 +22,7 @@ use crate::extraction::grammars::{
     is_language_supported,
 };
 use crate::types::{ExtractionError, ExtractionResult, Severity};
-use crate::utils::validate_path_within_root;
+use crate::utils::{now_ms, validate_path_within_root};
 
 impl<'a> ExtractionOrchestrator<'a> {
     /// Index specific files.

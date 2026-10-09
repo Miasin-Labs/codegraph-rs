@@ -85,11 +85,6 @@ pub fn parse_duration_ms(s: &str) -> Option<i64> {
     time::parse_duration_ms(s)
 }
 
-/// Current wall-clock time in epoch milliseconds.
-pub fn now_ms() -> i64 {
-    time::now_ms()
-}
-
 fn home_dir() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
