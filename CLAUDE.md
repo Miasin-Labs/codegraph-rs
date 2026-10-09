@@ -264,6 +264,19 @@ cargo test --workspace
   (`name_matcher/dependency_names.rs`; `recv.m()` needs exactly one such
   method): `node.walk()` in a file that never names `ModuleLocation` stays
   unresolved, `tile.window()` next to `Tile` still resolves.
+- **A call lands only on what it can run** (`resolution/call_target.rs`,
+  all languages): `admits` keeps a call off `import`/`export` bindings (even
+  same-file), off a field/property/constant/variable unless it is in the
+  caller's file or the import resolver found it (never from PHP/Java), and
+  off a language outside the caller's runtime (`share_runtime`: web, JVM,
+  .NET, native C-ABI incl. Rust/Swift, …; `unknown` excludes nothing).
+  Exact/fuzzy filter candidates so the next one wins; other strategies'
+  picks fall through. Framework resolvers (the deliberate bridges: Tauri,
+  Swift/ObjC, RN, LWC) are exempt; the JSX/Vue template synthesizers keep
+  to the template's runtime. Old-vs-new: PHP calls → import/field/constant/
+  other language 0 (were 886+13 monica, 851+82 foundations2), Rust edges
+  identical; known real losses: PyO3 Python→Rust, names only an unfollowed
+  workspace re-export binds.
 - **`new X(…).m()` resolves to `X::m`** (`name_matcher/constructed.rs`;
   Java/Kotlin/C#/JS/TS/PHP): the one method of project class `X`, the
   caller's file first, then the imported class; else nothing (older
