@@ -1,8 +1,6 @@
 //! Graph Traversal Algorithms
 //!
 //! BFS and DFS traversal for the code knowledge graph.
-//!
-//! Ported from `src/graph/traversal.ts`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -22,18 +20,18 @@ use crate::types::{
     TraversalOptions,
 };
 
-/// Default `limit` for traversal (mirrors `DEFAULT_OPTIONS.limit` in TS).
+/// Default `limit` for traversal.
 const DEFAULT_LIMIT: usize = 1000;
 
 /// Edge kinds followed by [`GraphTraverser::get_callers`] /
-/// [`GraphTraverser::get_callees`] (mirrors the inline list in TS).
+/// [`GraphTraverser::get_callees`].
 const RELATION_EDGE_KINDS: [EdgeKind; 3] =
     [EdgeKind::Calls, EdgeKind::References, EdgeKind::Imports];
 
 /// Default traversal options, resolved from the optional fields of
-/// [`TraversalOptions`] (mirrors `DEFAULT_OPTIONS` + the `{...}` spread in TS).
+/// [`TraversalOptions`].
 ///
-/// `max_depth: None` corresponds to the TS default of `Infinity`.
+/// `max_depth: None` means unbounded depth.
 struct ResolvedOptions {
     max_depth: Option<u32>,
     edge_kinds: Vec<EdgeKind>,
@@ -70,8 +68,7 @@ struct TraversalStep {
 
 /// One step of a path returned by [`GraphTraverser::find_path`].
 ///
-/// The first step's `edge` is `None` (TS: `edge: null`). Serialized with the
-/// explicit `null` to stay wire-compatible with the TS shape.
+/// The first step's `edge` is `None`, serialized as an explicit `null`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PathStep {
@@ -306,7 +303,7 @@ impl GraphTraverser {
     /// Find all callers of a function/method.
     ///
     /// * `node_id` - ID of the function/method node
-    /// * `max_depth` - Maximum depth to traverse (TS default: 1)
+    /// * `max_depth` - Maximum depth to traverse
     ///
     /// Returns the nodes that call this function (with the connecting edge).
     pub fn get_callers(&self, node_id: &str, max_depth: u32) -> Result<Vec<NodeRef>> {
@@ -321,7 +318,7 @@ impl GraphTraverser {
     /// Find all functions/methods called by a function.
     ///
     /// * `node_id` - ID of the function/method node
-    /// * `max_depth` - Maximum depth to traverse (TS default: 1)
+    /// * `max_depth` - Maximum depth to traverse
     ///
     /// Returns the nodes called by this function (with the connecting edge).
     pub fn get_callees(&self, node_id: &str, max_depth: u32) -> Result<Vec<NodeRef>> {
@@ -413,7 +410,7 @@ impl GraphTraverser {
     /// Get the call graph for a function (both callers and callees).
     ///
     /// * `node_id` - ID of the function/method node
-    /// * `depth` - Maximum depth in each direction (TS default: 2)
+    /// * `depth` - Maximum depth in each direction
     ///
     /// Returns a subgraph containing the call graph.
     pub fn get_call_graph(&self, node_id: &str, depth: u32) -> Result<Subgraph> {
@@ -454,13 +451,8 @@ impl GraphTraverser {
     ///
     /// * `node_id` - ID of the class/interface node
     ///
-    /// Returns a subgraph containing the type hierarchy.
-    ///
-    /// Faithful-port note: as in TS, the ancestors and descendants walks share
-    /// one `visited` set and ancestors runs first, marking the focal node
-    /// visited — so `get_type_descendants` returns immediately for the focal
-    /// node and descendants are never traversed. Preserved verbatim (port
-    /// faithfully, not creatively).
+    /// Returns a subgraph containing the type hierarchy: ancestors and
+    /// descendants of the node.
     pub fn get_type_hierarchy(&self, node_id: &str) -> Result<Subgraph> {
         let focal_node = match self.queries.get_node_by_id(node_id)? {
             Some(node) => node,
@@ -469,16 +461,16 @@ impl GraphTraverser {
 
         let mut nodes: HashMap<String, Node> = HashMap::new();
         let mut edges: Vec<Edge> = Vec::new();
-        let mut visited: HashSet<String> = HashSet::new();
 
         // Add focal node
         nodes.insert(focal_node.id.clone(), focal_node);
 
+        // Each walk has its own visited set: both start at the focal node.
         // Get ancestors (what this extends/implements)
-        self.get_type_ancestors(node_id, &mut nodes, &mut edges, &mut visited)?;
+        self.get_type_ancestors(node_id, &mut nodes, &mut edges, &mut HashSet::new())?;
 
         // Get descendants (what extends/implements this)
-        self.get_type_descendants(node_id, &mut nodes, &mut edges, &mut visited)?;
+        self.get_type_descendants(node_id, &mut nodes, &mut edges, &mut HashSet::new())?;
 
         Ok(Subgraph {
             nodes,
@@ -629,7 +621,7 @@ impl GraphTraverser {
     /// "which tests reach this" answer built on it) depended on edge order.
     ///
     /// * `node_id` - ID of the node
-    /// * `max_depth` - Maximum depth to traverse (TS default: 3)
+    /// * `max_depth` - Maximum depth to traverse
     pub fn get_impact_radius(&self, node_id: &str, max_depth: u32) -> Result<Subgraph> {
         let focal_node = match self.queries.get_node_by_id(node_id)? {
             Some(node) => node,
@@ -933,8 +925,7 @@ impl GraphTraverser {
     }
 }
 
-/// The opposite endpoint of an edge relative to `node_id`
-/// (TS: `e.source === node.id ? e.target : e.source`).
+/// The opposite endpoint of an edge relative to `node_id`.
 fn other_endpoint<'a>(edge: &'a Edge, node_id: &str) -> &'a str {
     if edge.source == node_id {
         &edge.target

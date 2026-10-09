@@ -1708,7 +1708,7 @@ impl ContextBuilder {
             if type_hierarchy_kinds.contains(&result.node.kind) {
                 let hierarchy = self.traverser.get_type_hierarchy(&result.node.id)?;
                 for id in ordered_ids_from_subgraph(&hierarchy) {
-                    if !nodes.contains(&id) {
+                    if !nodes.contains(&id) && hierarchy_nodes_added < max_hierarchy_nodes {
                         if let Some(node) = hierarchy.nodes.get(&id) {
                             nodes.insert(node.clone());
                             hierarchy_nodes_added += 1;
@@ -1716,7 +1716,10 @@ impl ContextBuilder {
                     }
                 }
                 for edge in &hierarchy.edges {
-                    if !edge_exists(&edges, edge) {
+                    if nodes.contains(&edge.source)
+                        && nodes.contains(&edge.target)
+                        && !edge_exists(&edges, edge)
+                    {
                         edges.push(edge.clone());
                     }
                 }
