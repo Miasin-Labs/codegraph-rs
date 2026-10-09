@@ -285,7 +285,7 @@ cargo test --workspace
   corpora, this repo left out of the Rust figures): typed and scoped
   strategies are 96–100% right; the guesses are not — receiver-word overlap
   (`instance-method@0.65`) 27–35% (Go 80%), the best of several same-named
-  (`exact-match@0.40/0.70`) 22–47% (Go 0.70: 98%), the sole same-named
+  (`exact-match@0.40/0.70`) 17–47% (Go 0.70: 98%), the sole same-named
   (`exact-match@0.90`) 80–97%; most misses are std/dependency methods (`.map`,
   `.get`, `.append`) landed on a same-named project method. Re-run it before
   changing a guess.
