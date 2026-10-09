@@ -93,6 +93,47 @@ impl QueryBuilder {
         rows.map(|r| r.map_err(Into::into)).collect()
     }
 
+    /// The calls and instantiations inside `from_node_ids` that resolved to
+    /// nothing, in source order.
+    pub fn get_unresolved_calls_from(
+        &self,
+        from_node_ids: &[String],
+    ) -> Result<Vec<UnresolvedReference>> {
+        let mut out = Vec::new();
+        for chunk in from_node_ids.chunks(SQLITE_PARAM_CHUNK_SIZE) {
+            let sql = format!(
+                "SELECT * FROM unresolved_refs WHERE from_node_id IN ({})
+                 AND reference_kind IN ('calls', 'instantiates') ORDER BY line, col",
+                placeholders(chunk.len())
+            );
+            let mut stmt = self.db.conn().prepare(&sql)?;
+            let rows = stmt.query_map(
+                params_from_iter(chunk.iter().map(|s| s.as_str())),
+                unresolved_from_row,
+            )?;
+            for row in rows {
+                out.push(row?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The unresolved calls and instantiations whose called name is `name`:
+    /// written bare, or last after a receiver or qualifier (`.`, `::`, `->`,
+    /// `\`). A suffix no index serves, so this scans the table once.
+    pub fn get_unresolved_calls_named(&self, name: &str) -> Result<Vec<UnresolvedReference>> {
+        let mut stmt = self.db.conn().prepare_cached(
+            "SELECT * FROM unresolved_refs
+             WHERE reference_kind IN ('calls', 'instantiates')
+               AND (reference_name = ?1
+                 OR (substr(reference_name, -length(?1)) = ?1
+                   AND substr(reference_name, -length(?1) - 1, 1) IN ('.', ':', '>', '\\')))
+             ORDER BY file_path, line",
+        )?;
+        let rows = stmt.query_map([name], unresolved_from_row)?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
     /// Get all unresolved references.
     pub fn get_unresolved_references(&self) -> Result<Vec<UnresolvedReference>> {
         let mut stmt = self

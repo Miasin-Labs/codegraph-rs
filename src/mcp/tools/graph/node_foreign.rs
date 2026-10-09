@@ -13,7 +13,7 @@
 
 use super::super::context::ToolHandler;
 use super::super::format::number_source_lines;
-use super::super::output::{ExternalRef, NodeDetailOutput, NodeOutput, SymbolRef, SymbolRow};
+use super::super::output::{CallRow, ExternalRef, NodeDetailOutput, NodeOutput, SymbolRow};
 use super::super::schema::ToolResult;
 use super::federated::availability_note;
 use super::node::{TRAIL_CAP, already_sent_note, was_sent};
@@ -221,7 +221,7 @@ impl ToolHandler {
             detail.callers = callers
                 .callers
                 .iter()
-                .map(|caller| SymbolRef::from(&caller.node))
+                .map(|caller| CallRow::from(&caller.node))
                 .collect();
             detail.callers_omitted = callers.omitted;
         }
