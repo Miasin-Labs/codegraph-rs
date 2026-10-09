@@ -1,18 +1,7 @@
 //! Grammar Loading and Language Detection
 //!
-//! Ported from `src/extraction/grammars.ts`. The TS implementation loads
-//! WASM grammars lazily through web-tree-sitter; here every grammar is a
-//! native crate linked at build time, so the whole async-init/lazy-load/
-//! cache/reset machinery collapses:
-//!
-//! - `initGrammars` / `loadGrammarsForLanguages` / `loadAllGrammars` /
-//!   `isGrammarsInitialized` — no-ops kept for call-site parity.
-//! - `getParser` → [`create_parser`] (constructs a fresh `Parser`; native
-//!   parser construction is cheap and `Parser` is not `Sync`, so the TS
-//!   per-language parser cache is dropped).
-//! - `resetParser` / `clearParserCache` — no-ops (no WASM heap to reclaim).
-//! - `getUnavailableGrammarErrors` — always empty (grammars are compiled in
-//!   and cannot fail to load at runtime).
+//! Every grammar is a native crate linked at build time, so there is nothing
+//! to load at runtime; [`create_parser`] builds a fresh `Parser` per call.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -24,8 +13,7 @@ use crate::types::{LANGUAGES, Language};
 
 /// File extension to Language mapping.
 ///
-/// Kept as an ordered slice (TS object-literal insertion order) plus the
-/// [`language_for_extension`] lookup. Keys are lowercase extensions
+/// An ordered slice plus the [`language_for_extension`] lookup. Keys are lowercase extensions
 /// including the leading dot.
 pub const EXTENSION_MAP: &[(&str, Language)] = &[
     (".ts", Language::Typescript),
@@ -361,7 +349,7 @@ pub fn grammar_language(language: Language) -> Option<tree_sitter::Language> {
         Language::C => tree_sitter_c::LANGUAGE,
         Language::Cpp => tree_sitter_cpp::LANGUAGE,
         Language::Csharp => tree_sitter_c_sharp::LANGUAGE,
-        // PHP grammar with embedded HTML support (matches the TS wasm build).
+        // PHP grammar with embedded HTML support.
         Language::Php => tree_sitter_php::LANGUAGE_PHP,
         Language::Ruby => tree_sitter_ruby::LANGUAGE,
         Language::Swift => tree_sitter_swift::LANGUAGE,
@@ -410,11 +398,8 @@ pub fn grammar_language(language: Language) -> Option<tree_sitter::Language> {
     Some(tree_sitter::Language::new(lang_fn))
 }
 
-/// Get a parser for the specified language (TS `getParser`).
-///
-/// Native deviation: returns a fresh `Parser` per call instead of a cached
-/// instance — `tree_sitter::Parser` is cheap to construct and not `Sync`,
-/// so the TS per-language cache (a WASM-heap optimization) is unnecessary.
+/// Get a fresh parser for the specified language. `tree_sitter::Parser` is
+/// cheap to construct and not `Sync`, so parsers are not cached.
 pub fn create_parser(language: Language) -> Option<Parser> {
     let lang = grammar_language(language)?;
     let mut parser = Parser::new();
@@ -485,9 +470,8 @@ pub fn detect_language_with_overrides(
         }
         return Language::Erlang;
     }
-    // TS `filePath.substring(filePath.lastIndexOf('.'))` — when there is no
-    // dot, JS clamps -1 to 0, so the "extension" is the whole path (which
-    // never matches the map → unknown). Extension overrides and built-ins must
+    // Without a dot the whole path is the lookup key, which matches no
+    // extension. Extension overrides and built-ins must
     // win before conventional README/LICENSE fallbacks: `license_service.rs`
     // is Rust source, not a Markdown document.
     let ext = match file_path.rfind('.') {
@@ -557,34 +541,14 @@ pub fn get_supported_languages() -> Vec<Language> {
         .collect()
 }
 
-/// Initialize the tree-sitter runtime (TS `initGrammars`).
-/// Native no-op — grammars are compiled in. Kept for call-site parity.
+/// No-op: grammars are compiled in.
 pub fn init_grammars() {}
 
-/// Load grammars for specific languages (TS `loadGrammarsForLanguages`).
-/// Native no-op — grammars are compiled in. Kept for call-site parity.
+/// No-op: grammars are compiled in.
 pub fn load_grammars_for_languages(_languages: &[Language]) {}
 
-/// Load ALL grammars (TS `loadAllGrammars`). Native no-op.
+/// No-op: grammars are compiled in.
 pub fn load_all_grammars() {}
-
-/// Check if grammars have been initialized. Native: always true.
-pub fn is_grammars_initialized() -> bool {
-    true
-}
-
-/// Reset the cached parser for a language (TS `resetParser`).
-/// Native no-op — there is no parser cache or WASM heap to reclaim.
-pub fn reset_parser(_language: Language) {}
-
-/// Clear parser/grammar caches (TS `clearParserCache`). Native no-op.
-pub fn clear_parser_cache() {}
-
-/// Report grammars that failed to load (TS `getUnavailableGrammarErrors`).
-/// Native: grammars are compiled in and cannot fail to load — always empty.
-pub fn get_unavailable_grammar_errors() -> HashMap<Language, String> {
-    HashMap::new()
-}
 
 /// Get language display name
 pub fn get_language_display_name(language: Language) -> &'static str {

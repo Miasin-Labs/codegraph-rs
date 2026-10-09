@@ -20,13 +20,8 @@ use super::scan::scan_directory_with_config;
 use super::store::hash_content;
 use crate::db::QueryBuilder;
 use crate::error::{Result, log_debug};
-use crate::extraction::grammars::{
-    detect_language_with_overrides,
-    init_grammars,
-    load_grammars_for_languages,
-};
 use crate::project_config::ProjectConfig;
-use crate::types::{FileRecord, Language};
+use crate::types::FileRecord;
 
 // =============================================================================
 // Filesystem-vs-index diff
@@ -144,11 +139,10 @@ impl<'a> ExtractionOrchestrator<'a> {
     /// changes. This works in non-git projects and catches committed changes from
     /// `git pull`/`checkout`/`merge`/`rebase` that `git status` cannot see.
     pub async fn sync(&self, on_progress: Option<&dyn Fn(&IndexProgress)>) -> Result<SyncResult> {
-        init_grammars();
         let start_time = now_ms();
         let mut nodes_updated = 0usize;
         let mut changed_file_paths: Vec<String> = Vec::new();
-        // TS uses a Set — preserve first-insertion order.
+        // Deduplicated, in first-insertion order.
         let mut changed_node_names: Vec<String> = Vec::new();
         let mut changed_seen: HashSet<String> = HashSet::new();
 
@@ -194,27 +188,6 @@ impl<'a> ExtractionOrchestrator<'a> {
             }
             restore_unresolved_refs_for_removed_targets(self.queries, file_path, &removed_nodes)?;
             self.queries.delete_file(file_path)?;
-        }
-
-        // Load only grammars needed for changed files (no-op shim natively)
-        if !files_to_index.is_empty() {
-            let mut needed_languages: Vec<Language> = Vec::new();
-            for f in &files_to_index {
-                let lang = detect_language_with_overrides(
-                    f,
-                    None,
-                    self.project_config.extension_overrides(),
-                );
-                if !needed_languages.contains(&lang) {
-                    needed_languages.push(lang);
-                }
-            }
-            // .h files default to 'c' but may be C++ — ensure cpp grammar is loaded
-            if needed_languages.contains(&Language::C) && !needed_languages.contains(&Language::Cpp)
-            {
-                needed_languages.push(Language::Cpp);
-            }
-            load_grammars_for_languages(&needed_languages);
         }
 
         // Capture the old state before any changed file is replaced. A rename
