@@ -5,13 +5,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use super::{Checker, Diagnostic, cargo, parse, tsc};
 use crate::directory::get_codegraph_dir;
-use crate::utils::is_process_alive;
+use crate::utils::{is_process_alive, now_ms};
 
 /// A result younger than this is returned instead of starting another run,
 /// so an agent that asks twice in a row does not rebuild twice.
@@ -59,12 +59,6 @@ struct RunState {
 /// (a finished-but-unreaped child still looks alive to a pid probe).
 static CHILDREN: LazyLock<Mutex<HashMap<PathBuf, Child>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
-}
 
 struct Paths {
     state: PathBuf,
@@ -286,7 +280,7 @@ fn run_job(
     let deadline = Instant::now() + wait;
     let key = paths.state.clone();
     let finish = |paths: Paths, mut state: RunState, code: Option<i32>| {
-        state.finished_ms = Some(now_ms());
+        state.finished_ms = Some(now_ms() as u64);
         state.exit_code = code;
         let _ = store(&paths, &state);
         Outcome {
@@ -329,10 +323,9 @@ fn run_job(
             return Ok(finish(paths, state, None));
         }
         // 3. A result fresh enough to reuse.
-        if state
-            .finished_ms
-            .is_some_and(|done| now_ms().saturating_sub(done) < REUSE_WITHIN.as_millis() as u64)
-        {
+        if state.finished_ms.is_some_and(|done| {
+            (now_ms() as u64).saturating_sub(done) < REUSE_WITHIN.as_millis() as u64
+        }) {
             return Ok(Outcome {
                 paths,
                 state,
@@ -354,7 +347,7 @@ fn run_job(
         .map_err(|e| format!("could not start {}: {e}", job.name()))?;
     let state = RunState {
         pid: child.id(),
-        started_ms: now_ms(),
+        started_ms: now_ms() as u64,
         finished_ms: None,
         exit_code: None,
     };

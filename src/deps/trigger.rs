@@ -18,6 +18,7 @@ use super::project::{canonical_root, record_project};
 use super::registry::{PendingScope, RecordSummary, Registry};
 use super::store::{DepsHome, StoreLock};
 use crate::sync::background::{BackgroundSync, background_disabled, cli_binary};
+use crate::utils::now_ms;
 
 /// Default wall-clock budget of a background build.
 pub const DEFAULT_BACKGROUND_BUDGET_MS: u64 = 300_000;
@@ -198,12 +199,6 @@ pub fn queue_reresolution_with(
             (root, outcome)
         })
         .collect()
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
 }
 
 fn env_flag(name: &str) -> bool {
