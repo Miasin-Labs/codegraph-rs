@@ -518,7 +518,7 @@ fn backend_reports_native_in_wal_mode() {
 
 #[test]
 fn fts5_module_is_available_in_bundled_sqlite() {
-    // PORTING.md key detail: rusqlite is "bundled" — verify FTS5 exists.
+    // rusqlite is built "bundled"; search depends on FTS5 being compiled in.
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     conn.execute_batch("CREATE VIRTUAL TABLE t USING fts5(x)")
         .expect("bundled SQLite must ship FTS5");

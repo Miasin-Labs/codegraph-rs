@@ -7,11 +7,9 @@ the knowledge graph to AI agents (Claude Code, Cursor, Codex CLI, opencode, …)
 MCP. Per-project data lives in `.codegraph/`; extraction is deterministic — derived
 from the AST, never LLM-summarized.
 
-The implementation tracks the TypeScript reference closely: the same algorithms,
-constants, node-ID hashing, and JSON wire shapes, with Rust-specific analysis,
-decompiler, GPU, Salesforce, and MCP capabilities layered on top.
-See [`PORTING.md`](PORTING.md) for the conventions and [`notes/`](notes/) for
-per-module porting notes and documented deviations.
+The Rust implementation is now the source of truth; it no longer tracks the
+TypeScript version. See [`CLAUDE.md`](CLAUDE.md) for the conventions and
+[`docs/architecture/`](docs/architecture/) for design notes.
 
 ## Build, test, run
 
@@ -93,17 +91,17 @@ OpenTofu share the HCL grammar and one `terraform` graph language ID.
 | `src/installer/` | `src/installer/` | `codegraph install`: target registry + one file per agent (`claude`, `cursor`, `codex`, `opencode`, `gemini`, `kiro`, `antigravity`, `hermes`), surgical JSON/JSONC/TOML/YAML config editing |
 | `src/bin/codegraph.rs` | `src/bin/codegraph.ts` | CLI (clap; commander in TS) — same subcommands, same flags, plus the Rust-only `analyze` family |
 | `src/ui/` | `src/ui/` | Terminal UI: shimmer progress, glyph fallbacks (ASCII/Unicode) |
-| `src/analysis_bridge.rs`, `src/analyze/`, `src/analyze_ir.rs` | — (Rust-only) | Bridge from the SQLite index into the `codegraph-analysis` engine + the report runners behind `codegraph analyze`; `src/analyze/reports/` owns the report-family modules |
+| `src/analysis_bridge/`, `src/analyze/`, `src/analyze_ir/` | — (Rust-only) | Bridge from the SQLite index into the `codegraph-analysis` engine + the report runners behind `codegraph analyze`; `src/analyze/reports/` owns the report-family modules |
 | `analysis/` | — (Rust-only) | The `codegraph-analysis` crate (migrated jfc-graph): petgraph code graph, query DSL, graph algorithms, IR/CFG/dataflow analyses |
 
 ## Analysis engine (`codegraph analyze`)
 
 The full **jfc-graph analysis engine** lives in this workspace as the
-[`analysis/`](analysis/) crate (`codegraph-analysis`; see
-[`notes/jfc-graph-migration.md`](notes/jfc-graph-migration.md) for the
-migration record). `src/analysis_bridge.rs` materializes an analysis graph
-from an already-indexed `.codegraph/` SQLite database — no re-parsing, pure
-read — and `src/analyze/mod.rs` plus `src/analyze/reports/` run the
+[`analysis/`](analysis/) crate (`codegraph-analysis`).
+`src/analysis_bridge/` materializes an analysis graph from an already-indexed
+`.codegraph/` SQLite database (see
+[`docs/architecture/analysis-bridge.md`](docs/architecture/analysis-bridge.md)
+for what it leaves out) — and `src/analyze/mod.rs` plus `src/analyze/reports/` run the
 engine's public capabilities over it.
 The `codegraph analyze` subcommands expose them on the CLI; the same
 functions are library API (`codegraph::analyze`). The MCP tool surface is
@@ -275,10 +273,7 @@ than over-claiming):
   `note`/`granularity` fields — function-level hops along call edges, never
   pretended value tracking.
 
-## Key architectural deviations from the TS implementation
-
-Collected from [`notes/*.md`](notes/); each module's notes file documents its own
-deviations exhaustively. The big ones:
+## Implementation notes
 
 - **Tokio orchestration with synchronous kernels.** CLI and MCP binaries own one
   multi-thread runtime. File parsing and reference resolution use bounded
@@ -286,31 +281,15 @@ deviations exhaustively. The big ones:
   processing; SQLite persistence remains serialized on its owning thread.
   Watcher and MCP worker threads borrow the same runtime handle, while blocking
   transports retain dedicated `std::thread`s.
-- **Single SQLite backend.** The TS dual backend (better-sqlite3 native with a
-  node-sqlite3-wasm fallback) collapses to rusqlite with bundled SQLite + FTS5.
-  `codegraph status` still reports the backend string as `"native"` for output
-  parity — there is no wasm slow path to fall back to.
-- **Native tree-sitter grammars instead of wasm.** Grammar crates are compiled in
-  (see `Cargo.toml`); `web-tree-sitter`'s async `Parser.init()` and the
-  `dist/*.wasm` copy step disappear entirely. No runtime grammar loading.
-- **Node-isms dropped.** `MemoryMonitor`, `processInBatches`, event-loop
-  `debounce`/`throttle` helpers, and the parse worker-thread pool are gone or
-  replaced by their Rust equivalents (the watcher implements its own debounce;
-  Tokio's blocking pool runs synchronous parser jobs). The Node 25 hard-exit
-  check is irrelevant and not ported.
-- **String offsets are UTF-8 bytes, not UTF-16 code units.** Affects only
-  column-ish internals on non-ASCII lines; line numbers (what the graph stores)
-  are identical.
-- **Daemon/proxy socket is Unix-only.** The TS daemon listens on a named pipe on
-  Windows via Node's `net`; Rust std has no named-pipe listener, so on Windows the
-  MCP server runs in direct (in-process) mode, as if `CODEGRAPH_NO_DAEMON=1`.
-  Lockfile arbitration got *stronger* than TS: the pidfile is hard-linked into
-  place fully written (no empty-file race window).
-- **Errors are `Result`, not exceptions.** Where TS throws, Rust returns
-  `crate::error::Result`; user-visible messages are kept identical.
-- **JSON output omits absent optionals** (serde `skip_serializing_if`) where TS
-  sometimes serializes `null` (e.g. `"visibility": null` in `query --json`). Key
-  names, casing, and ordering otherwise match the TS wire format.
+- **One SQLite backend**: rusqlite with bundled SQLite + FTS5. `codegraph
+  status` reports the backend as `"native"`.
+- **Native tree-sitter grammars**, compiled in (see `Cargo.toml`); no runtime
+  grammar loading.
+- **String offsets are UTF-8 bytes.**
+- **The daemon/proxy socket is Unix-only.** On Windows the MCP server runs in
+  direct (in-process) mode, as if `CODEGRAPH_NO_DAEMON=1`. The pidfile is
+  hard-linked into place fully written (no empty-file race window).
+- **JSON output omits absent optionals** (serde `skip_serializing_if`).
 
 ## Verification
 
@@ -324,21 +303,4 @@ cargo test --workspace
 ```
 
 Tests use temporary directories, real files, and real SQLite databases rather
-than mocks. The June 6 test totals and row-level results remain recorded in the
-historical parity report; they are not a claim about the current worktree.
-
-## Parity with the TS implementation
-
-The original row-level comparison remains in [`notes/parity.md`](notes/parity.md)
-(2026-06-06). It is intentionally preserved as a reproducible historical
-snapshot rather than rewritten after every upstream commit.
-
-The July 9 parity wave closes the later upstream gaps that snapshot did not
-cover: schema v8 reconciles the incompatible Rust/TypeScript schema-7 lineages
-and enforces unique logical edges; indexing records extraction version, state,
-and file accounting; resolver snapshots and synthesized-edge writes are bounded;
-receiver inference handles scoped locals, typed parameters, and chained calls;
-the expanded framework/dynamic-dispatch matrix is registered; `codegraph.json`,
-`explore`, `node`, `daemon`, telemetry, upgrade, explicit version aliases, and the
-Claude prompt hook are available. The Rust-only analysis/decompiler/GPU surfaces
-remain additive rather than parity requirements.
+than mocks.

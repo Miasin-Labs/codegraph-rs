@@ -1,13 +1,7 @@
 //! Sync Module Tests
 //!
-//! Ports of:
-//! - `__tests__/watcher.test.ts` (FileWatcher: lifecycle, debounce, filtering,
-//!   pending-file tracking #403, callbacks, lock-retry #449)
-//! - `__tests__/watch-policy.test.ts` ("FileWatcher honors the watch policy" —
-//!   the pure `watchDisabledReason` cases live as unit tests in
-//!   `src/sync/watch_policy.rs`)
-//! - `__tests__/worktree-detection.test.ts` (the direct-detection suite; the
-//!   ToolHandler half needs the MCP port — see rust/notes/sync.md)
+//! FileWatcher lifecycle, debounce, filtering, pending-file tracking,
+//! callbacks, lock retry, watch policy, and worktree detection.
 //!
 //! **Why inert mode + the synthetic event seam**: under a parallel test runner
 //! the OS watch subsystems serve many tests at once and event-delivery latency

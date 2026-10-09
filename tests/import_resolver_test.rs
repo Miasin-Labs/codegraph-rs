@@ -1,19 +1,6 @@
-//! Import-resolution integration tests.
-//!
-//! Ports the import-resolution-targeted cases of `__tests__/resolution.test.ts`
-//! — the ones that call `resolveImportPath` / `extractImportMappings` /
-//! `resolveJvmImport` / `loadCppIncludeDirs` / `clearCppIncludeDirCache`
-//! directly with a stub `ResolutionContext`:
-//!
-//! - "Import Resolver" (4 cases)
-//! - "JVM FQN Import Resolution" (9 cases)
-//! - "C/C++ Import Resolution" (all direct cases)
-//!
-//! The full-pipeline cases in that file (everything driven through
-//! `CodeGraph.init` — Integration Tests, tsconfig path aliases,
-//! re-export chain following, the C/C++ `connects #include … end-to-end`
-//! case) belong to the resolver-stitch agent (see
-//! `notes/resolution-import.md`).
+//! Import-resolution tests that call the resolver directly with a stub
+//! `ResolutionContext`: import paths, JVM FQN imports, C/C++ include dirs.
+//! Full-pipeline cases are in the CodeGraph API tests.
 
 use std::collections::HashMap;
 use std::fs;
