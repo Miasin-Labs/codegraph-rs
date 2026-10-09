@@ -76,7 +76,13 @@ pub(super) fn pick_exact(
 ) -> Option<ResolvedRef> {
     let (target, guess) = match candidates {
         [] => return None,
-        [only] if only.language == reference.language => (only, Guess::Sole),
+        [only] if only.language == reference.language => {
+            if receiver_was_dropped(reference.metadata.as_ref()) {
+                (only, Guess::SoleOnUnknownReceiver)
+            } else {
+                (only, Guess::Sole)
+            }
+        }
         [only] => (only, Guess::SoleOtherLanguage),
         _ => {
             let best = find_best_match(reference, candidates, context)?;

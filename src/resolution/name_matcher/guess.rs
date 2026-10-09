@@ -18,6 +18,9 @@ use crate::types::Language;
 pub(super) enum Guess {
     /// The only node named like the call.
     Sole,
+    /// The only node named like a method call whose receiver extraction
+    /// dropped (`a.b().m()`).
+    SoleOnUnknownReceiver,
     /// The only node named like the call, in another language.
     SoleOtherLanguage,
     /// The nearest of several named like the call, in a nearby directory.
@@ -46,14 +49,17 @@ pub(super) fn confidence(language: Language, guess: Guess) -> Option<f64> {
         // Word overlap 49% (1,106 judged), another case 6% (605).
         Language::Typescript | Language::Tsx | Language::Javascript | Language::Jsx => {
             match guess {
-                Sole | Far | ClassNamed | SoleMethod => Some(0.85),
+                Sole => Some(0.95),
+                Far | ClassNamed | SoleMethod => Some(0.85),
                 SoleOtherLanguage | Near | InstanceNamed => Some(0.8),
+                SoleOnUnknownReceiver => Some(0.5),
                 WordOverlap | OtherCase | OtherCaseOtherLanguage => return None,
             }
         }
         // Word overlap 27% (115), another case 15% (39).
         Language::Python => match guess {
             Sole => Some(0.95),
+            SoleOnUnknownReceiver => Some(0.85),
             Near | Far => Some(0.7),
             SoleMethod => Some(0.65),
             ClassNamed => Some(0.5),
@@ -61,10 +67,13 @@ pub(super) fn confidence(language: Language, guess: Guess) -> Option<f64> {
             WordOverlap | OtherCase | OtherCaseOtherLanguage => return None,
             SoleOtherLanguage => None,
         },
-        // Word overlap 53% (98).
+        // Word overlap 53% (98). The sole method was right 98% of the time
+        // (167), but 0.9 marks a call typed by its receiver (`rust_call`).
         Language::Rust => match guess {
-            Sole | SoleMethod => Some(0.75),
+            SoleMethod => Some(0.85),
+            SoleOnUnknownReceiver => Some(0.75),
             InstanceNamed => Some(0.7),
+            Sole => Some(0.65),
             Near | Far => Some(0.5),
             WordOverlap | OtherCase | OtherCaseOtherLanguage => return None,
             ClassNamed | SoleOtherLanguage => None,
@@ -72,7 +81,7 @@ pub(super) fn confidence(language: Language, guess: Guess) -> Option<f64> {
         // Another case: no judged edge, every one a lowercase namesake of
         // an exported name.
         Language::Go => match guess {
-            Sole | Near | SoleMethod => Some(0.95),
+            Sole | SoleOnUnknownReceiver | Near | SoleMethod => Some(0.95),
             ClassNamed | InstanceNamed => Some(0.8),
             WordOverlap => Some(0.7),
             OtherCase | OtherCaseOtherLanguage => return None,
@@ -88,7 +97,7 @@ pub(super) fn confidence(language: Language, guess: Guess) -> Option<f64> {
         _ => None,
     };
     Some(measured.unwrap_or(match guess {
-        Sole => 0.9,
+        Sole | SoleOnUnknownReceiver => 0.9,
         SoleOtherLanguage => 0.5,
         Near => 0.7,
         Far => 0.4,

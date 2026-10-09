@@ -139,7 +139,7 @@ pub(in crate::resolution::name_matcher) fn match_own_instance_call(
         }
         for parent in parents(&class, context)? {
             match project_class(&parent, &class, context) {
-                Parent::Project(node) => pending.push(node),
+                Parent::Project(node) => pending.push(*node),
                 Parent::Outside => {}
                 Parent::Unknown => return None,
             }
@@ -158,7 +158,7 @@ fn parents(class: &Node, context: &dyn ResolutionContext) -> Option<Vec<String>>
     if class.language == Language::Python {
         let Some(bases) = python_header_re()
             .captures(&header)
-            .filter(|captures| &captures[1] == class.name)
+            .filter(|captures| captures[1] == class.name)
         else {
             return Some(Vec::new());
         };
@@ -216,7 +216,7 @@ fn last_segment(path: &str) -> String {
 }
 
 enum Parent {
-    Project(Node),
+    Project(Box<Node>),
     /// No project class has the name: a library's.
     Outside,
     /// Several project classes have it.
@@ -237,7 +237,7 @@ fn project_class(name: &str, child: &Node, context: &dyn ResolutionContext) -> P
         .filter(|node| node.file_path == child.file_path);
     match (same_file.next(), same_file.next(), classes.as_slice()) {
         (_, _, []) => Parent::Outside,
-        (Some(node), None, _) | (None, None, [node]) => Parent::Project(node.clone()),
+        (Some(node), None, _) | (None, None, [node]) => Parent::Project(Box::new(node.clone())),
         _ => Parent::Unknown,
     }
 }
