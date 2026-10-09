@@ -1,19 +1,12 @@
-#[cfg(not(feature = "gpu"))]
 use std::sync::Arc;
 
 use super::ReferenceResolver;
-#[cfg(not(feature = "gpu"))]
 use super::snapshot::{ResolverSnapshot, SnapshotContext};
 use crate::error::Result;
-use crate::resolution::types::ResolutionResult;
-#[cfg(not(feature = "gpu"))]
-use crate::resolution::types::UnresolvedRef;
-#[cfg(not(feature = "gpu"))]
-use crate::types::Language;
-use crate::types::UnresolvedReference;
+use crate::resolution::types::{ResolutionResult, UnresolvedRef};
+use crate::types::{Language, UnresolvedReference};
 
 impl ReferenceResolver {
-    #[cfg(not(feature = "gpu"))]
     fn materialize_refs_with_snapshot(
         &self,
         unresolved_refs: &[UnresolvedReference],
@@ -47,7 +40,6 @@ impl ReferenceResolver {
             .collect()
     }
 
-    #[cfg(not(feature = "gpu"))]
     pub(super) async fn resolve_snapshot_batch(
         &self,
         unresolved_refs: &[UnresolvedReference],
@@ -67,17 +59,8 @@ impl ReferenceResolver {
         unresolved_refs: &[UnresolvedReference],
         on_progress: Option<&mut dyn FnMut(usize, usize)>,
     ) -> Result<ResolutionResult> {
-        #[cfg(feature = "gpu")]
-        {
-            self.resolve_all(unresolved_refs, on_progress).await
-        }
-
-        #[cfg(not(feature = "gpu"))]
-        {
-            let snapshot =
-                ResolverSnapshot::build(&self.context.project_root, &self.context.queries)?;
-            self.resolve_snapshot_batch(unresolved_refs, &snapshot, on_progress)
-                .await
-        }
+        let snapshot = ResolverSnapshot::build(&self.context.project_root, &self.context.queries)?;
+        self.resolve_snapshot_batch(unresolved_refs, &snapshot, on_progress)
+            .await
     }
 }

@@ -1,6 +1,5 @@
 use super::super::callback_synthesizer::synthesize_callback_edges;
 use super::ReferenceResolver;
-#[cfg(not(feature = "gpu"))]
 use super::snapshot::ResolverSnapshot;
 use crate::db::ResolvedRefKey;
 use crate::error::Result;
@@ -50,7 +49,6 @@ impl ReferenceResolver {
     ) -> Result<ResolutionResult> {
         let batch_size = batch_size.unwrap_or(5000);
         let total = self.context.queries.get_unresolved_references_count()? as usize;
-        #[cfg(not(feature = "gpu"))]
         let snapshot = if total > 0 {
             Some(ResolverSnapshot::build(
                 &self.context.project_root,
@@ -74,9 +72,6 @@ impl ReferenceResolver {
             }
             last_seen_ref_id = batch_page.last_id;
 
-            #[cfg(feature = "gpu")]
-            let result = self.resolve_all(&batch, None).await?;
-            #[cfg(not(feature = "gpu"))]
             let result = match snapshot.as_ref() {
                 Some(snapshot) => self.resolve_snapshot_batch(&batch, snapshot, None).await?,
                 None => self.resolve_all(&batch, None).await?,

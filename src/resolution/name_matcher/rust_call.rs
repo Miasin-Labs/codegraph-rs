@@ -167,7 +167,7 @@ pub(super) fn match_rust_call(
         return Some(None);
     }
     let candidates = built_alternatives(reference, context, candidates, false);
-    Some(pick_exact(reference, &candidates, context, None))
+    Some(pick_exact(reference, &candidates, context))
 }
 
 /// Whether a Rust call could run `target` given its syntax: always for a
@@ -275,7 +275,7 @@ pub(super) fn match_rust_reference(
             .into_iter()
             .filter(|node| node.language == Language::Rust)
             .collect();
-        return Some(pick_exact(reference, &macros, context, None));
+        return Some(pick_exact(reference, &macros, context));
     }
     // A generic parameter (`R` in `impl<R: Read>`) shadows every item.
     if names_generic_param(reference, context) {
@@ -309,7 +309,7 @@ pub(super) fn match_rust_reference(
         return Some(None);
     }
     let admitted = built_alternatives(reference, context, admitted, false);
-    Some(pick_exact(reference, &admitted, context, None))
+    Some(pick_exact(reference, &admitted, context))
 }
 
 /// Whether a bare-named Rust reference could name `target` given its role:
@@ -393,7 +393,7 @@ fn pick_alternative(
 ) -> Option<ResolvedRef> {
     // The one the default build has, when a `cfg` rules the others out.
     let alternatives = built_alternatives(reference, context, alternatives.to_vec(), true);
-    pick_exact(reference, &alternatives, context, None).map(|picked| ResolvedRef {
+    pick_exact(reference, &alternatives, context).map(|picked| ResolvedRef {
         resolved_by: ResolvedBy::Import,
         ..picked
     })
@@ -443,7 +443,7 @@ fn bound_to(
         .collect();
     let twins = built_alternatives(reference, context, twins, false);
     let target = (twins.len() > 1)
-        .then(|| pick_exact(reference, &twins, context, None))
+        .then(|| pick_exact(reference, &twins, context))
         .flatten()
         .map_or_else(|| node.id.clone(), |picked| picked.target_node_id);
     ResolvedRef {
