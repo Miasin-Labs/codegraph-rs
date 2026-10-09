@@ -106,6 +106,18 @@ Lookups are source-ordered since 2026-10; one pinned and two multi-threaded `ini
 edges (104,935). Before, two runs of one binary on 62487f7 differed in 119/105,518 edges (name-match ties); that
 drift did not reproduce on 6ce89e5 either (8 runs).
 
+### Python super
+
+scip-python oracle, `super()` call edges: portage 0 correct / 50 wrong / 33 dispatch (all the caller's own
+override) → 83 correct, 0 wrong; ipykernel 0 / 12 / 19 → 20 correct, 0 wrong; the rest stay unresolved and the
+oracle calls them external (`object`, library bases) (2026-10).
+
+### C callback synthesis
+
+nvkm `init`: the parallel resolve took about 10 s; `c_fnptr` synthesis about 17 s single-threaded, mostly a
+per-call `Regex::new` with Unicode `\w`. Cached per name (ASCII): CPU 66.0 → 48.9 s, edges identical (240,476).
+Remaining serial work: `c_fnptr` itself and the extraction store's SQLite writes (2026-10).
+
 ## Resolution: Rust
 
 ### Rust bare names
@@ -182,6 +194,12 @@ project imports as direct:
 foundations2 +14 packages (Filament forms/tables,
 symfony/*), +28 MiB, 11 s of builds, 1,530 of the 1,771 refs only all-packages
 builds resolved.
+
+### Composer ancestors
+
+foundations2: direct Composer packages 54 → 55 (filament/support, the parent of filament/forms' components);
++1 shard 1.4 MB, 1.7 s; 168 external edges into it (as many as building every package). Closure cost ≈ 0
+(`deps list` 0.11 s total) (2026-10).
 
 ## Cross-graph
 
@@ -329,3 +347,11 @@ cached rerun ~1 s; disk: Java db 307 MiB, JS 81 MiB, SARIF 26 MiB. Juliet Java
 (default 22-CWE sample): CodeQL 41.6/86.9, rules 99.1/27.9, union 45.6/88.4,
 intersection 100/14.4; CWE-matched per function, union lifts rules' TPR 27.7%
 → 35.5% at 2.9% FPR.
+
+## Indexing, watcher and sync
+
+### Symlinks
+
+Walk mode kept the first path `read_dir` reached (anthropic-sdk-typescript's `packages/*/src/internal ->
+../../../src/internal` put all of `src/internal` under the alias), and a symlinked file was indexed twice in
+both modes. Since 2026-10 only real paths are indexed (fixture test, walk + git).

@@ -20,7 +20,7 @@ Two crates (`[workspace] members = ["analysis"]`):
 - **`codegraph-rs`** (root, lib name `codegraph`, edition 2021) — extraction
   (tree-sitter, 12+ languages), SQLite persistence (`src/db/`), resolution,
   the MCP server, the CLI, and the bridge to the analysis crate.
-  - bins: `src/bin/codegraph.rs` (CLI), `src/bin/codegraph-mcp-server.rs` (MCP).
+  - bin: `src/bin/codegraph.rs` (CLI and `codegraph serve --mcp`).
 - **`codegraph-analysis`** (`analysis/`, edition 2024) — the pure analysis
   library: CFG, dataflow, points-to, slicing, dominators, taint, complexity,
   co-change, the DSL, and the concurrency lint (`analysis/src/concurrency.rs`).
@@ -207,6 +207,10 @@ Detail: docs/architecture/sync.md.
   (`codegraph.rs::lock_failure_sync_result`, all zeros): the watcher reads it
   as lock-unavailable and reschedules, so a real sync keeps
   `files_checked > 0`. Pending-file pruning prefers a false "stale".
+- **A file is indexed once, at its real path**
+  (`file_selection::is_indexable_existing_file`): a path through a symlink (dir
+  or file) is never indexed, in walk, git and watcher alike; the target is
+  indexed where it lives, or not at all if ignored. Evidence: docs/evidence.md#symlinks.
 
 ## Extraction
 
@@ -284,6 +288,9 @@ Detail: docs/architecture/resolution.md.
   `via`, `registeredAt = "file:line"` — matched as strings in context, MCP
   output and the compiler layer; rename all together. Synthesis is best
   effort: an error is counted, never fails indexing (`resolver/persist.rs`).
+- **Python `super().m()` runs a base's `m`, never the caller's**
+  (`resolution/python_super.rs`): bases depth first through project classes; a
+  non-project base leaves it unresolved. Evidence: docs/evidence.md#python-super.
 
 ## Resolution: Rust
 
@@ -406,6 +413,10 @@ Detail: docs/architecture/dependencies.md.
 - **Version stamps**: bump `SUMMARY_VERSION` (dependency taint summaries)
   when lowering, engine or stored facts change; std gets no summaries (raw
   pointers/intrinsics) — it stays a library call.
+- **A transitive Composer package the project reaches is direct**: one it names
+  (imports, `\A\B`), or one holding an ancestor/trait of such a class, read from
+  `vendor/` class heads (`deps::project::mark_imported_composer_packages`).
+  Evidence: docs/evidence.md#composer-ancestors.
 
 ## Cross-graph (atlas, external resolution, federation)
 
