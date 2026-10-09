@@ -20,22 +20,6 @@ use super::{
 // affected command
 // =============================================================================
 
-/// Convert the `--filter` glob to a regex (TS inline converter:
-/// `** → .+`, `* → [^/]*`, `. → \.`).
-fn affected_filter_to_regex_str(filter: &str) -> String {
-    // .replace(/[+[\]{}()^$|\\]/g, '\\$&')
-    let mut escaped = String::new();
-    for c in filter.chars() {
-        if "+[]{}()^$|\\".contains(c) {
-            escaped.push('\\');
-        }
-        escaped.push(c);
-    }
-    let escaped = escaped.replace('.', "\\.");
-    let escaped = escaped.replace("**", ".+");
-    escaped.replace('*', "[^/]*")
-}
-
 fn normalize_index_path(file_path: &str, project_path: &Path) -> Option<String> {
     let normalized = file_path.trim().replace('\\', "/");
     if normalized.is_empty() {
@@ -136,7 +120,8 @@ pub(crate) fn cmd_affected(
         // Custom filter pattern
         let custom_filter: Option<regex::Regex> = match filter {
             Some(f) => Some(
-                regex::Regex::new(&affected_filter_to_regex_str(f)).map_err(|e| e.to_string())?,
+                regex::Regex::new(&crate::codegraph_cli::files::glob_to_regex_str(f))
+                    .map_err(|e| e.to_string())?,
             ),
             None => None,
         };
@@ -239,6 +224,7 @@ mod tests {
     use std::path::Path;
 
     use super::normalize_index_path;
+    use crate::codegraph_cli::files::glob_to_regex_str;
 
     #[test]
     fn outside_absolute_path_cannot_alias_an_indexed_relative_path() {
@@ -246,5 +232,13 @@ mod tests {
             normalize_index_path("/tmp/src/value.ts", Path::new("/home/user/project")),
             None
         );
+    }
+
+    #[test]
+    fn filter_globstar_matches_test_files_at_the_root() {
+        let re = regex::Regex::new(&glob_to_regex_str("**/*.spec.ts")).unwrap();
+        assert!(re.is_match("app.spec.ts"));
+        assert!(re.is_match("e2e/app.spec.ts"));
+        assert!(!re.is_match("app.ts"));
     }
 }

@@ -18,7 +18,7 @@ mod tree;
 
 use tree::print_file_tree;
 
-fn glob_to_regex_str(pattern: &str) -> String {
+pub(crate) fn glob_to_regex_str(pattern: &str) -> String {
     let chars: Vec<char> = pattern.chars().collect();
     let mut out = String::new();
     let mut i = 0;
