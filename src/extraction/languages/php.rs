@@ -49,6 +49,7 @@ impl LanguageExtractor for PhpExtractor {
         &[
             "function_call_expression",
             "member_call_expression",
+            "nullsafe_member_call_expression",
             "scoped_call_expression",
         ]
     }

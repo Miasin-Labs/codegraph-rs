@@ -398,7 +398,10 @@ impl<'a> TreeSitterExtractor<'a> {
             && object_field.is_some()
             && matches!(
                 node_type,
-                "method_invocation" | "member_call_expression" | "scoped_call_expression"
+                "method_invocation"
+                    | "member_call_expression"
+                    | "nullsafe_member_call_expression"
+                    | "scoped_call_expression"
             );
 
         if is_receiver_call && node_type == "scoped_call_expression" {
