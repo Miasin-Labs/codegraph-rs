@@ -89,6 +89,16 @@ same-named project method.
 `new X(…).m()` → `X::m`. Old-vs-new: OWASP +880, Juliet Java CWE89 +976 call
 edges, none lost.
 
+### One resolution path
+
+The `gpu` feature (cudarc) was deleted 2026-10: it was never faster, and its
+sequential path gave this repo 128 different edges.
+
+### Nondeterministic init
+
+Two multi-threaded `init` runs on this repo differed in 119 of 105,518 edges,
+all name-match ties.
+
 ## Resolution: Rust
 
 ### Rust bare names

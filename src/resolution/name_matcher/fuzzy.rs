@@ -9,27 +9,6 @@ pub fn match_fuzzy(
     reference: &UnresolvedRef,
     context: &dyn ResolutionContext,
 ) -> Option<ResolvedRef> {
-    match_fuzzy_hinted(reference, context, None)
-}
-
-/// `match_fuzzy` with an optional GPU-precomputed uniqueness verdict:
-/// `Some(None)` = the kernel proved no unique callable candidate exists;
-/// `Some(Some((node, cross_language)))` = the unique winner.
-pub fn match_fuzzy_hinted(
-    reference: &UnresolvedRef,
-    context: &dyn ResolutionContext,
-    fuzzy: Option<Option<(&Node, bool)>>,
-) -> Option<ResolvedRef> {
-    if let Some(precomputed) = fuzzy {
-        return precomputed
-            .filter(|(node, _)| call_target::admits(reference, node, ResolvedBy::Fuzzy))
-            .map(|(node, cross)| ResolvedRef {
-                original: reference.clone(),
-                target_node_id: node.id.clone(),
-                confidence: if cross { 0.3 } else { 0.5 },
-                resolved_by: ResolvedBy::Fuzzy,
-            });
-    }
     let lower_name = reference.reference_name.to_lowercase();
 
     // Use pre-built lowercase index for O(1) lookup instead of scanning all nodes

@@ -47,7 +47,6 @@ cargo test --workspace
   `rustfmt.toml` + global `~/.rustfmt.toml`).
 - For fast local iteration, scope to a crate: `cargo test -p codegraph-analysis`,
   `cargo test -p codegraph-rs --lib`, `cargo build --bin codegraph`.
-- GPU code is behind the `gpu` feature (cudarc); default builds are CPU-only.
 - Tests use real files (`tempfile`), real SQLite and spawned binaries; no
   mocks. Tests that mutate process env or cwd join their binary's lock
   (`tests/installer_targets_test/support.rs::ENV_MUTEX`,
@@ -105,9 +104,8 @@ cargo test --workspace
 - **Reports state their own precision**: an analysis lacking data returns a
   one-line capability note, never a silent empty result (`analyze_ir`
   `granularity`, `analysis/src/partial.rs`).
-- **Recursive AST/graph walkers must call `ensure_sufficient_stack`** (crate
-  root fn) at the recursion head — depth is bounded by input, not thread
-  stack; a deep input otherwise aborts the process.
+- **Recursive AST/graph walkers call `ensure_sufficient_stack`** at the
+  recursion head — depth is bounded by input; a deep input otherwise aborts.
 - **Work run per declaration, reference, node or match must not be O(file).**
   Use the file-level indexes instead: `resolution::line_index`
   (`Lines`/`LineSpan` for lines, `LineStarts` for offset→line, `slice_lines`,
@@ -120,11 +118,10 @@ cargo test --workspace
   children, so never call it per child. Check a change with an old-vs-new
   index of a real corpus: the graph tables must stay byte-identical. Evidence:
   docs/evidence.md#per-item-work.
-- **Per-language behavior lives in static rules tables**, looked up by
-  language id: `cfg_rules.rs`, `dataflow_rules.rs`, `concurrency_rules.rs`
-  (`for_language(lang)`). Add a language by extending these, not by branching
-  in the walkers.
-- **No TypeScript parity.** Behaviour is Rust's own: no JS-semantics emulation
+- **Per-language behavior lives in static rules table- **Per-language behavior lives in static rules tables** (`cfg_rules.rs`,
+  `dataflow_rules.rs`, `concurrency_rules.rs`, `for_language(lang)`): add a
+  language there, not by branching in the walkers.
+no JS-semantics emulation
   (truthiness, UTF-16 lengths, `parseInt`/`toFixed`, `indexOf` offsets), no
   fields or shims kept "for parity", no "Ported from x.ts"/"TS:" comments. A
   comment explains the Rust code; numeric CLI args are typed clap args
@@ -238,17 +235,15 @@ Detail: docs/architecture/extraction.md.
   layer adds them).
 - **`NodeKind` has 27 variants**; `Macro` and `Section` (Markdown heading)
   map to `None` in `map_node_kind` — neither is callable analysis code.
-- **Language additions pin sizes with count tests** (nodes/edges a fixture
-  yields).
+- **Language additions pin sizes with count tests** (nodes/edges a fixture yields).
 - **Changing what extraction records bumps `EXTRACTION_VERSION`**
   (`src/extraction/extraction_version.rs`), e.g. Rust's compact `receiver`
   text (`extraction/languages/rust/receiver_text.rs`). What Rust extraction
   keeps: docs/architecture/extraction.md.
 - **Markdown nodes are kept out of code**: `QueryBuilder::get_all_nodes`
-  skips them, a doc block's own references are dropped, every node from a
-  `.md` file is `language: markdown`; citations bind in
-  `markdown::links::resolve_document_links` before general resolution. Per-file
-  bounds in docs/architecture/markdown.md.
+  skips them, doc blocks' own references are dropped, nodes are `language:
+  markdown`; citations bind in `markdown::links::resolve_document_links`
+  before general resolution (docs/architecture/markdown.md).
 
 ## Resolution (all languages)
 
@@ -273,6 +268,12 @@ Detail: docs/architecture/resolution.md.
   contexts' per-file caches); a context that wraps another must delegate
   `get_file_derived` and `get_nodes_by_name_and_kind` (never copy every
   same-named node).
+- **In-project resolution has one path**: `ResolverSnapshot` and the
+  parallel resolver (`resolver/parallel.rs::resolve_all`), with no
+  feature-gated alternative. Evidence: docs/evidence.md#one-resolution-path.
+- **Multi-threaded `init` is not deterministic** (name-match ties): compare
+  binaries under `taskset -c N`.
+  Evidence: docs/evidence.md#nondeterministic-init.
 - **Synthesized edges have a fixed shape** (`callback_synthesizer/
   synthesizer.rs`): `Calls`, `provenance: Heuristic`, metadata `synthesizedBy`,
   `via`, `registeredAt = "file:line"` — matched as strings in context, MCP
