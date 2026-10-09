@@ -323,6 +323,16 @@ cargo test --workspace
   unresolved as written, for external resolution. Old-vs-new: bare calls →
   methods 0 (were 4 monica, 1,053 foundations2, 4,947 laravel/framework, all
   wrong); project-function edges kept (222 monica), +2,096 laravel/framework.
+- **Laravel routes are read from the syntax tree** (`frameworks/laravel/routes.rs`;
+  framework resolvers get the parsed tree through `FrameworkResolver::extract_parsed`,
+  the others still read text). A route node is `METHOD /full/path` (group
+  `prefix`/`name`/`middleware`/`controller`/`namespace`, chained or array form; resources
+  expand to one node per action, `PUT|PATCH` style), its `decorators` are its middleware
+  as written, outer groups first (`can()` → `can:a,m`); `post_extract` applies the
+  prefix/middleware of files `bootstrap/app.php` (`withRouting`) or a provider
+  (`->group(base_path(..))`) mount, and `require`d route files. Node ids hold the URI as
+  the route call writes it, so mounts never change them. Handlers are `Class@method`,
+  resolved through the route file's imports.
 - **Rust `recv.m()` resolves on the receiver's inferred type, `Type::m()` only
   on a project type named `Type`** (`name_matcher/rust_method.rs`, inference
   in `name_matcher/receiver/rust/`). A type the project doesn't define runs no
