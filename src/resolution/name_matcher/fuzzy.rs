@@ -1,5 +1,6 @@
 //! Fuzzy fallback matching strategy.
 
+use super::guess::{self, Guess};
 use crate::resolution::call_target;
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::types::{Node, NodeKind};
@@ -14,13 +15,15 @@ pub fn match_fuzzy(
     // Use pre-built lowercase index for O(1) lookup instead of scanning all nodes
     let candidates = context.get_nodes_by_lower_name(&lower_name);
 
-    // Filter to callable kinds only (function, method, class)
+    // Callable kinds named in another case only: the exact name was the
+    // exact-name strategy's to take or leave.
     let callable_candidates: Vec<&Node> = candidates
         .iter()
         .filter(|n| {
-            (n.kind == NodeKind::Function
-                || n.kind == NodeKind::Method
-                || n.kind == NodeKind::Class)
+            n.name != reference.reference_name
+                && (n.kind == NodeKind::Function
+                    || n.kind == NodeKind::Method
+                    || n.kind == NodeKind::Class)
                 && call_target::admits(reference, n, ResolvedBy::Fuzzy)
         })
         .collect();
@@ -37,15 +40,18 @@ pub fn match_fuzzy(
         &callable_candidates
     };
 
-    if final_candidates.len() == 1 {
-        let is_cross_language = final_candidates[0].language != reference.language;
-        return Some(ResolvedRef {
-            original: reference.clone(),
-            target_node_id: final_candidates[0].id.clone(),
-            confidence: if is_cross_language { 0.3 } else { 0.5 },
-            resolved_by: ResolvedBy::Fuzzy,
-        });
-    }
-
-    None
+    let [only] = final_candidates else {
+        return None;
+    };
+    let guess = if only.language == reference.language {
+        Guess::OtherCase
+    } else {
+        Guess::OtherCaseOtherLanguage
+    };
+    Some(ResolvedRef {
+        original: reference.clone(),
+        target_node_id: only.id.clone(),
+        confidence: guess::confidence(reference.language, guess)?,
+        resolved_by: ResolvedBy::Fuzzy,
+    })
 }

@@ -259,9 +259,14 @@ Detail: docs/architecture/resolution.md.
   caller's file or the import resolver (never PHP/Java), never another
   runtime (`share_runtime`). Framework bridges (Tauri, Swift/ObjC, RN, LWC)
   are exempt. Evidence: docs/evidence.md#call-targets.
-- **Name guesses are measured against a compiler**
-  (`tools/resolution-precision/`, SCIP oracles). Re-run it before changing a
-  guess. Evidence: docs/evidence.md#name-guesses.
+- **Name guesses live in one table** (`name_matcher/guess.rs`): per language, a
+  guess's confidence is its measured precision (`tools/resolution-precision/`,
+  SCIP oracles; Wilson low end, 0.05 steps); a guess wrong more often than right
+  is off. Change a row only with a fresh harness run. A call on a dropped
+  receiver (`receiverDropped`: JS/TS, Python, Go, Rust) gets no best-of-several
+  pick and no guess for a standard-library method name (generated lists,
+  `tests/library_method_names.rs`); `this.m()`/`self.m()` resolve on the class
+  lineage (`receiver/own.rs`). Evidence: docs/evidence.md#name-guesses.
 - **`new X(…).m()` resolves to `X::m`** (`name_matcher/constructed.rs`) or to
   nothing. Evidence: docs/evidence.md#constructed-receivers.
 - **Per-file facts are derived once per file** (`get_file_derived`, the
@@ -271,9 +276,9 @@ Detail: docs/architecture/resolution.md.
 - **In-project resolution has one path**: `ResolverSnapshot` and the
   parallel resolver (`resolver/parallel.rs::resolve_all`), with no
   feature-gated alternative. Evidence: docs/evidence.md#one-resolution-path.
-- **Multi-threaded `init` is not deterministic** (name-match ties): compare
-  binaries under `taskset -c N`.
-  Evidence: docs/evidence.md#nondeterministic-init.
+- **Name lookups return nodes in source order** (file path, position, id: the
+  snapshot arena and the SQL lookups), so every first-of-equals pick is
+  deterministic. Evidence: docs/evidence.md#nondeterministic-init.
 - **Synthesized edges have a fixed shape** (`callback_synthesizer/
   synthesizer.rs`): `Calls`, `provenance: Heuristic`, metadata `synthesizedBy`,
   `via`, `registeredAt = "file:line"` — matched as strings in context, MCP

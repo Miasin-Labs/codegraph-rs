@@ -27,7 +27,7 @@
 //! reachable unqualified only through a `use`.
 
 use super::dependency_names::FileText;
-use super::exact::pick_exact;
+use super::exact::{guess_exact, pick_exact};
 use super::receiver::{
     RustType,
     external_path,
@@ -167,7 +167,7 @@ pub(super) fn match_rust_call(
         return Some(None);
     }
     let candidates = built_alternatives(reference, context, candidates, false);
-    Some(pick_exact(reference, &candidates, context))
+    Some(guess_exact(reference, &candidates, context))
 }
 
 /// Whether a Rust call could run `target` given its syntax: always for a

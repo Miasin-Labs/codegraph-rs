@@ -84,6 +84,12 @@ right; the guesses are not — receiver-word overlap (`instance-method@0.65`)
 misses are std/dependency methods (`.map`, `.get`, `.append`) landed on a
 same-named project method.
 
+Guessing round (2026-10, 10 corpora, master 6ce89e5 → f63db9a): call-edge precision JS/TS 80.4% → 95.4%
+(wrong/external/abstract 3,210 → 455; 1,036 right edges lost, 546 of them to word overlap at 49%), Python
+81.4% → 96.6% (1,860 → 233; 131 lost), Go 94.9% → 99.2% (793 → 98; 144 lost), Rust tokio+reqwest 93.7% →
+96.2% (980 → 565; 211 lost), this repo 99.7% unchanged. Several candidates on a dropped receiver were 7–31%
+right; `this.m()` on the lineage added 210 (TS) / 90 (Python) right edges. PHP: 0 edges changed.
+
 ### Constructed receivers
 
 `new X(…).m()` → `X::m`. Old-vs-new: OWASP +880, Juliet Java CWE89 +976 call
@@ -96,8 +102,9 @@ sequential path gave this repo 128 different edges.
 
 ### Nondeterministic init
 
-Two multi-threaded `init` runs on this repo differed in 119 of 105,518 edges,
-all name-match ties.
+Lookups are source-ordered since 2026-10; one pinned and two multi-threaded `init`s of this repo give identical
+edges (104,935). Before, two runs of one binary on 62487f7 differed in 119/105,518 edges (name-match ties); that
+drift did not reproduce on 6ce89e5 either (8 runs).
 
 ## Resolution: Rust
 

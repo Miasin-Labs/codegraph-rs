@@ -13,7 +13,10 @@ mod exact;
 pub(crate) mod external;
 mod file;
 mod fuzzy;
+mod guess;
+mod library_methods;
 mod method;
+mod python_library_methods;
 mod qualified;
 mod razor;
 mod receiver;
@@ -24,6 +27,7 @@ mod rust_path;
 mod std_method_names;
 mod std_methods;
 mod support;
+mod typescript_library_methods;
 
 #[cfg(test)]
 mod tests;
@@ -100,6 +104,11 @@ pub fn match_reference(
     }
     // PHP `$x->m()`: the method of the receiver's type, when it can be typed.
     if let Some(decided) = receiver::match_php_instance_call(reference, context) {
+        return decided;
+    }
+
+    // JS/TS `this.m()`, Python `self.m()`: the enclosing class's lineage.
+    if let Some(decided) = receiver::match_own_instance_call(reference, context) {
         return decided;
     }
 

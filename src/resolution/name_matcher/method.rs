@@ -1,5 +1,7 @@
 //! Method-call matching strategy.
 
+use super::guess::{self, Guess};
+use super::library_methods::is_library_method_name;
 use super::receiver::{
     infer_cpp_receiver_type,
     infer_java_field_receiver_type,
@@ -204,14 +206,15 @@ pub fn match_method_call(
         }
     }
 
-    // Strategy 1: Direct class name match (existing logic)
+    // The receiver names a class (`Store.get`), or is an instance named
+    // after its class (`permissionEngine.check` on `PermissionEngine`).
     let mut class_candidates = context.get_nodes_by_name(object_or_class);
     class_candidates.sort_by_key(|node| node.file_path != reference.file_path);
 
     // Apex: case-folded receiver lookup when the exact one finds nothing
     // (`accountservice.create` → class `AccountService`). Restricted to Apex
-    // nodes; also subsumes the capitalized-receiver heuristic of strategy 2
-    // for instance variables (`acctService` folds onto `AcctService`).
+    // nodes; this also covers instance variables (`acctService` folds onto
+    // `AcctService`).
     if apex && class_candidates.is_empty() {
         class_candidates = context
             .get_nodes_by_lower_name(&object_or_class.to_lowercase())
@@ -233,17 +236,35 @@ pub fn match_method_call(
         }
     }
 
-    for class_node in class_candidate_order {
-        if class_node.kind == NodeKind::Class
-            || class_node.kind == NodeKind::Struct
-            || class_node.kind == NodeKind::Union
-            || class_node.kind == NodeKind::Interface
-        {
-            // Skip cross-language class matches
-            if class_node.language != reference.language {
+    let capitalized_receiver = capitalize_first(object_or_class);
+    let mut instance_classes = if capitalized_receiver != object_or_class {
+        context.get_nodes_by_name(&capitalized_receiver)
+    } else {
+        Vec::new()
+    };
+    instance_classes.sort_by_key(|node| node.file_path != reference.file_path);
+
+    let receiver_classes = [
+        (
+            class_candidate_order,
+            Guess::ClassNamed,
+            ResolvedBy::QualifiedName,
+        ),
+        (
+            instance_classes.iter().collect(),
+            Guess::InstanceNamed,
+            ResolvedBy::InstanceMethod,
+        ),
+    ];
+    for (classes, guess, resolved_by) in receiver_classes {
+        for class_node in classes {
+            if !matches!(
+                class_node.kind,
+                NodeKind::Class | NodeKind::Struct | NodeKind::Union | NodeKind::Interface
+            ) || class_node.language != reference.language
+            {
                 continue;
             }
-
             let candidates =
                 methods_named_in_file(context, &class_node.file_path, method_name, apex);
             let method_node = candidates.iter().find(|n| {
@@ -251,65 +272,24 @@ pub fn match_method_call(
                     && names_eq(&n.name, method_name)
                     && n.qualified_name.contains(&class_node.name)
             });
-
             if let Some(method_node) = method_node {
                 return Some(ResolvedRef {
                     original: reference.clone(),
                     target_node_id: method_node.id.clone(),
-                    confidence: 0.85,
-                    resolved_by: ResolvedBy::QualifiedName,
+                    confidence: guess::confidence(reference.language, guess)?,
+                    resolved_by,
                 });
             }
         }
     }
 
-    // Strategy 2: Instance variable receiver - try capitalized form to find class
-    // e.g., "permissionEngine" → look for classes containing "PermissionEngine"
-    let capitalized_receiver = capitalize_first(object_or_class);
-    if capitalized_receiver != object_or_class {
-        let mut fuzzy_class_candidates = context.get_nodes_by_name(&capitalized_receiver);
-        fuzzy_class_candidates.sort_by_key(|node| node.file_path != reference.file_path);
-        for class_node in &fuzzy_class_candidates {
-            if class_node.kind == NodeKind::Class
-                || class_node.kind == NodeKind::Struct
-                || class_node.kind == NodeKind::Union
-                || class_node.kind == NodeKind::Interface
-            {
-                // Skip cross-language class matches
-                if class_node.language != reference.language {
-                    continue;
-                }
-
-                let candidates =
-                    methods_named_in_file(context, &class_node.file_path, method_name, apex);
-                let method_node = candidates.iter().find(|n| {
-                    n.kind == NodeKind::Method
-                        && names_eq(&n.name, method_name)
-                        && n.qualified_name.contains(&class_node.name)
-                });
-
-                if let Some(method_node) = method_node {
-                    return Some(ResolvedRef {
-                        original: reference.clone(),
-                        target_node_id: method_node.id.clone(),
-                        confidence: 0.8,
-                        resolved_by: ResolvedBy::InstanceMethod,
-                    });
-                }
-            }
-        }
-    }
-
-    // Strategy 3: Find methods by name across the codebase, match by receiver
-    // name similarity with the containing class. Handles abbreviated variable
-    // names like permissionEngine → PermissionRuleEngine. Not for PHP: there
-    // the name is mostly a framework method the project happens to define
-    // (`$model->save()` on `UploadFile::save`, `$ids->toArray()` on a
-    // resource's): the sole same-named method was ~36% right on two Laravel
-    // apps, the word-overlap pick ~20% once receivers are typed (2026-10).
-    if !method_name.is_empty() && reference.language != Language::Php {
+    // The method of that name elsewhere: the only one, else the one whose
+    // class shares the most words with the receiver (`permissionEngine` →
+    // `PermissionRuleEngine`). Not when the standard library has a method of
+    // that name: an untyped receiver more likely runs it.
+    if !method_name.is_empty() {
         let mut method_candidates = context.get_nodes_by_name(method_name);
-        // Apex case-folded fallback, mirroring the strategy-1 retry above.
+        // Apex case-folded fallback, mirroring the receiver retry above.
         if apex && method_candidates.is_empty() {
             method_candidates = context
                 .get_nodes_by_lower_name(&method_name.to_lowercase())
@@ -334,18 +314,21 @@ pub fn match_method_call(
             &methods
         };
 
-        // If only one same-language method with this name exists, use it.
+        let library = is_library_method_name(reference.language, method_name);
         if target_methods.len() == 1 && target_methods[0].language == reference.language {
+            let confidence =
+                guess::confidence(reference.language, Guess::SoleMethod).filter(|_| !library)?;
             return Some(ResolvedRef {
                 original: reference.clone(),
                 target_node_id: target_methods[0].id.clone(),
-                confidence: 0.7,
+                confidence,
                 resolved_by: ResolvedBy::InstanceMethod,
             });
         }
 
-        // Multiple methods: score by receiver name word overlap with class name
-        if target_methods.len() > 1 {
+        let word_overlap = guess::confidence(reference.language, Guess::WordOverlap)
+            .filter(|_| !library && target_methods.len() > 1);
+        if let Some(confidence) = word_overlap {
             let receiver_words = split_camel_case(object_or_class);
             let mut best_match: Option<&Node> = None;
             let mut best_score: i64 = 0;
@@ -375,7 +358,7 @@ pub fn match_method_call(
                     return Some(ResolvedRef {
                         original: reference.clone(),
                         target_node_id: best.id.clone(),
-                        confidence: 0.65,
+                        confidence,
                         resolved_by: ResolvedBy::InstanceMethod,
                     });
                 }
