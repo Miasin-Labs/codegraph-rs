@@ -45,9 +45,9 @@ fn is_callable_kind(kind: NodeKind) -> bool {
 }
 
 /// `= identifier`, optionally with a cast or trailing semicolon, and nothing
-/// else. Identifier classes are ASCII-only (`[A-Za-z0-9_$]`).
+/// else.
 static BARE_ALIAS_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^=\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:as\s+[A-Za-z0-9_.<>\[\]]+\s*)?;?$")
+    Regex::new(r"^=\s*([\p{XID_Start}_$][\p{XID_Continue}$]*)\s*(?:as\s+[\w.<>\[\]]+\s*)?;?$")
         .expect("valid regex")
 });
 
@@ -64,7 +64,7 @@ pub fn alias_target_name(signature: Option<&str>, member_name: Option<&str>) -> 
     if let Some(member_name) = member_name {
         let key = regex::escape(member_name);
         let explicit = Regex::new(&format!(
-            r"[{{,]\s*{key}\s*:\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*[,}}]"
+            r"[{{,]\s*{key}\s*:\s*([\p{{XID_Start}}_$][\p{{XID_Continue}}$]*)\s*[,}}]"
         ))
         .expect("valid regex");
         if let Some(caps) = explicit.captures(initializer) {
@@ -151,11 +151,12 @@ pub fn extract_local_export_aliases(content: &str) -> Vec<LocalExportAlias> {
         Regex::new(r"export\s*\{([^}]*)\}\s*([;\n]|from\b)").expect("valid regex")
     });
     static RENAMED_RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^([A-Za-z_$][A-Za-z0-9_$]*)\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)$")
+        Regex::new(r"^([\p{XID_Start}_$][\p{XID_Continue}$]*)\s+as\s+([\p{XID_Start}_$][\p{XID_Continue}$]*)$")
             .expect("valid regex")
     });
-    static PLAIN_RE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^[A-Za-z_$][A-Za-z0-9_$]*$").expect("valid regex"));
+    static PLAIN_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[\p{XID_Start}_$][\p{XID_Continue}$]*$").expect("valid regex")
+    });
     static TYPE_RE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^type\s").expect("valid regex"));
 

@@ -216,3 +216,22 @@ fn python_single_line_from_import_still_extracts() {
         .expect("aliased name");
     assert_eq!(alias.exported_name, "other");
 }
+
+#[test]
+fn import_names_may_be_non_ascii() {
+    let content = "from paquete.módulo import función as fn_local\nimport größe as gr\n";
+    let mappings = extract_import_mappings("main.py", content, Language::Python);
+    let function = mappings
+        .iter()
+        .find(|m| m.local_name == "fn_local")
+        .expect("aliased name");
+    assert_eq!(
+        (function.exported_name.as_str(), function.source.as_str()),
+        ("función", "paquete.módulo")
+    );
+    assert!(
+        mappings
+            .iter()
+            .any(|m| m.local_name == "gr" && m.source == "größe")
+    );
+}

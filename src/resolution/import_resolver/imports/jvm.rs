@@ -25,7 +25,7 @@ pub(super) fn extract_java_imports(content: &str) -> Vec<ImportMapping> {
     static IMPORT_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
             r"(?m)^\s*import\s+(static\s+)?([{w}.]+(?:\.\*)?)(?:\s+as\s+([{w}]+))?\s*;?\s*$",
-            w = "0-9A-Za-z_"
+            w = r"\w"
         ))
         .expect("valid regex")
     });

@@ -15,7 +15,7 @@ pub(super) fn extract_python_imports(content: &str) -> Vec<ImportMapping> {
     static FROM_IMPORT_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
             r"from\s+([{w}.]+)\s+import\s+(?:\(([\s\S]*?)\)|([^#\n]+))",
-            w = "0-9A-Za-z_"
+            w = r"\w"
         ))
         .expect("valid regex")
     });
@@ -24,7 +24,7 @@ pub(super) fn extract_python_imports(content: &str) -> Vec<ImportMapping> {
     static IMPORT_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
             r"(?m)^import\s+([{w}.]+)(?:\s+as\s+({W}+))?",
-            w = "0-9A-Za-z_"
+            w = r"\w"
         ))
         .expect("valid regex")
     });
