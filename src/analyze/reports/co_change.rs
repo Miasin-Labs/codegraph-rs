@@ -54,12 +54,6 @@ pub struct CoChangeReport {
 /// Mine commit history with `git log --name-only`, record-separated so the
 /// parse is unambiguous. Returns an empty list when git is unavailable or
 /// the directory is not a repository.
-///
-/// Host-side replacement for the engine's `co_change::fetch_git_history`:
-/// that helper feeds `--format=%H` output (hash, *blank line*, files) into a
-/// parser that expects hash-then-files-then-blank, so against real git it
-/// mistakes the first file of every commit for the next commit's hash.
-/// Recorded in `notes/close-tier1-needs.md`; swap back once fixed.
 fn fetch_commit_history(workspace_root: &Path, max_commits: usize) -> Vec<CommitInfo> {
     let output = codegraph_analysis::git_env::git()
         .args([

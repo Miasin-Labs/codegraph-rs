@@ -1,18 +1,6 @@
-//! MCP server integration tests.
-//!
-//! Ports (real files, real SQLite, real spawned server processes — no mocks):
-//! - `__tests__/mcp-initialize.test.ts` (issue #172 handshake contract, #621
-//!   resources/prompts probes)
-//! - `__tests__/mcp-roots.test.ts` (issue #196 roots/list project resolution)
-//! - `__tests__/mcp-staleness-banner.test.ts` (issue #403 per-file staleness)
-//! - `__tests__/mcp-catchup-gate.test.ts` (server-side remainder — the gate
-//!   lives in ToolHandler, the engine pokes it; see notes/mcp-daemon.md)
-//! - `__tests__/security.test.ts` "MCP Input Validation" describe (deferred
-//!   from the foundation wave per notes/ui.md)
-//!
-//! The TS suites spawn `dist/bin/codegraph.js serve --mcp`; here we spawn the
-//! `codegraph-mcp-server` helper binary (same `MCPServer` entry the CLI's
-//! `serve --mcp` will construct) over stdio via `CARGO_BIN_EXE_*`.
+//! MCP server integration tests: real files, real SQLite, and the spawned
+//! `codegraph-mcp-server` binary over stdio (`CARGO_BIN_EXE_*`) — initialize
+//! handshake, roots/list, staleness banner, catch-up gate, input validation.
 //!
 //! Env-var discipline: tests that MUTATE process env take the ENV_LOCK write
 //! lock; everything else takes the
@@ -1769,8 +1757,7 @@ async fn gate_that_fails_does_not_break_the_tool_call() {
 }
 
 // =============================================================================
-// MCP Input Validation — __tests__/security.test.ts (deferred to the MCP wave
-// per notes/ui.md)
+// MCP Input Validation
 // =============================================================================
 
 async fn security_fixture() -> (TempDir, Rc<CodeGraph>, ToolHandler) {
