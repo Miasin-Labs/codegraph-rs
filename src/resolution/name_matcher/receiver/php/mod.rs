@@ -34,6 +34,7 @@ use crate::resolution::frameworks::laravel::eloquent::{
     local_scope,
     query_returns,
     record_returns,
+    relation_constructor,
 };
 use crate::resolution::php_classes::{
     class_named,
@@ -43,7 +44,7 @@ use crate::resolution::php_classes::{
     lineage,
 };
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
-use crate::types::{EdgeKind, Language, Node};
+use crate::types::{EdgeKind, Language, Node, NodeKind, is_php_function_call};
 
 /// How many bindings, assignments and calls a type is followed through.
 const MAX_DEPTH: u8 = 8;
@@ -90,7 +91,14 @@ pub(in crate::resolution::name_matcher) fn match_instance_call(
     if reference.language != Language::Php || reference.reference_kind != EdgeKind::Calls {
         return None;
     }
-    let (receiver, method) = reference.reference_name.rsplit_once('.')?;
+    // `$this->m()` reaches resolution as `m`, unlike a function call `m()`.
+    let (receiver, method) = match reference.reference_name.rsplit_once('.') {
+        Some(split) => split,
+        None if !is_php_function_call(reference.metadata.as_ref()) => {
+            ("$this", reference.reference_name.as_str())
+        }
+        None => return None,
+    };
     if !is_identifier(method) {
         return None;
     }
@@ -101,6 +109,9 @@ pub(in crate::resolution::name_matcher) fn match_instance_call(
         line: reference.line,
     };
     let receiver = infer.chain(&chain, at, 0)?;
+    // In a trait `$this` is whichever class uses it, with that class's
+    // other traits and parents.
+    let in_trait = matches!(&receiver, PhpType::Object(class) if class.kind == NodeKind::Trait);
     // A record reached by a call (`Contact::find($id)->update(..)`) shares
     // the chain's edge identity with that lookup, which must keep it.
     let loaded = matches!(chain.head, Head::This | Head::Var(_))
@@ -108,7 +119,10 @@ pub(in crate::resolution::name_matcher) fn match_instance_call(
             .links
             .iter()
             .all(|link| matches!(link, Link::Property(_)));
-    Some(infer.call(receiver, method, loaded, reference))
+    match infer.call(receiver, method, loaded, reference) {
+        None if in_trait => None,
+        decided => Some(decided),
+    }
 }
 
 struct Infer<'c> {
@@ -463,7 +477,7 @@ impl Infer<'_> {
                 }
                 if query_returns(method).is_some() {
                     Some(eloquent::edge(reference, &class, method, Over::Model, &[]))
-                } else if loaded && is_forwarded(method) {
+                } else if loaded && is_forwarded(method) && relation_constructor(method).is_none() {
                     Some(eloquent::edge(reference, &class, method, Over::Record, &[]))
                 } else {
                     None
