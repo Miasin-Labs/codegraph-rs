@@ -397,3 +397,59 @@ fn entry_not_leaves_out_routes_with_matching_middleware() {
             .contains("`entry-not` goes with `reached-from`")
     );
 }
+
+#[test]
+fn entry_binds_keeps_parameters_their_own_route_binds() {
+    let route = |handler: &str, line: u32, middleware: &[&str]| RouteHandler {
+        handler_id: handler.into(),
+        route: format!("GET /{handler}/{{x}}"),
+        file: "src/main.rs".into(),
+        line,
+        middleware: middleware.iter().map(|m| m.to_string()).collect(),
+    };
+    let found_with = |routes: Vec<RouteHandler>| {
+        let (_dir, project) = project();
+        let project = project.with_entries(routes, &[]);
+        let rules = load(
+            r#"
+id: bound
+language: rust
+check-patterns:
+  - query: "(parameter pattern: (identifier) @param)"
+    at: param
+    where:
+      - reached-from: route
+        entry-not: '^can:'
+        entry-binds: param
+examples:
+  bad:
+    - code: "fn f(x: u8) {}"
+      reached: true
+"#,
+        );
+        let semantics = IndexSemantics::for_tests(&project);
+        let mut found = scan(&project, &semantics, &rules, &BugsOptions::default()).findings;
+        found.sort_by_key(|f| f.line);
+        found
+    };
+
+    // `serve` binds `l` itself; `session`, which it calls, binds nothing.
+    let found = found_with(vec![route("serve", 40, &["auth", "bind:l"])]);
+    assert_eq!(lines(&found), [23], "{found:#?}");
+    assert!(
+        found[0].evidence.iter().any(|e| e.note
+            == "route `GET /serve/{x}` (`serve`) binds `l` to a record it loads by the path's key"),
+        "{found:#?}"
+    );
+    // A route that binds another parameter, or authorizes, does not count.
+    let found = found_with(vec![
+        route("serve", 40, &["bind:other"]),
+        route("session", 41, &["bind:s", "can:read,s"]),
+    ]);
+    assert!(found.is_empty(), "{found:#?}");
+
+    assert!(
+        load_error("id: a\nlanguage: rust\ncheck-patterns:\n  - query: (identifier) @i\n    where:\n      - reached-from: route\n        entry-binds: j\nexamples: {bad: ['fn f() { x; }']}\n")
+            .contains("names no capture")
+    );
+}

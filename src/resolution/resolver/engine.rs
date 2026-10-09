@@ -95,6 +95,10 @@ where
         });
     }
 
+    // PHP `$x->p`, `X::$p`: the member the receiver's type has, else none.
+    if let Some(access) = name_matcher::match_php_access(reference, context) {
+        return access;
+    }
     if policy.is_built_in_or_external(reference) {
         return None;
     }

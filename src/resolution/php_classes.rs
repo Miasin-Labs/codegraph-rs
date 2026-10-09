@@ -13,6 +13,7 @@ use super::import_resolver::extract_import_mappings;
 use super::line_index::LineStarts;
 use super::strip_comments::{CommentLang, strip_comments_for_regex};
 use super::types::{ImportMapping, ResolutionContext, UnresolvedRef};
+use crate::analyze::rules::models::ModelLanguage;
 use crate::types::{EdgeKind, Language, Node, NodeKind};
 
 static NAMESPACE_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -214,12 +215,29 @@ pub(crate) fn resolve_class_name(
         matches.retain(|node| node.file_path == file);
     }
     match matches.len() {
-        0 => Some(ClassName::External(qualified)),
+        0 => Some(ClassName::External(
+            global_alias(&qualified, context).unwrap_or(qualified),
+        )),
         1 => matches
             .pop()
             .map(|class| ClassName::Project(Box::new(class))),
         _ => None,
     }
+}
+
+/// The class a global name no class answers is an alias of (Laravel's
+/// `AliasLoader`: `DB`, `Log` in a file with no namespace or import), by the
+/// loaded models' `alias` facts.
+fn global_alias(qualified: &str, context: &dyn ResolutionContext) -> Option<String> {
+    if qualified.contains('\\') {
+        return None;
+    }
+    context
+        .models()?
+        .language(ModelLanguage::Php)?
+        .facts
+        .alias(qualified)
+        .map(str::to_string)
 }
 
 /// The fully qualified name `written` denotes in `file` at `line`: `\A\B`

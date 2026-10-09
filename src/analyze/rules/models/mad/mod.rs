@@ -291,6 +291,7 @@ fn row_models(
         ModelLanguage::Java | ModelLanguage::Cpp => java_row(role, fields)?,
         ModelLanguage::Rust => rust_row(role, fields)?,
         ModelLanguage::Python | ModelLanguage::JavaScript => api_row(role, fields)?,
+        ModelLanguage::Php => return Err("no CodeQL models for PHP".into()),
     };
     let generated = row.provenance.contains("generated");
     if generated && !options.generated && matches!(role, Role::Summary | Role::Neutral) {
@@ -628,7 +629,7 @@ pub fn write_import(import: &Import, root: &Path, dir: &Path) -> std::io::Result
     std::fs::create_dir_all(dir)?;
     let commit = import.commit.as_deref().unwrap_or("unknown");
     let mut written = Vec::new();
-    for language in ModelLanguage::ALL {
+    for language in ModelLanguage::CODEQL {
         let models = import
             .models
             .get(&language)

@@ -367,6 +367,12 @@ pub trait ResolutionContext {
     }
     /// Get project root
     fn get_project_root(&self) -> &str;
+    /// The library models and type facts resolution reads (the project's
+    /// layers over the user's and the vendored ones); `None` when models
+    /// are off. Defaulted to the process's models for lightweight contexts.
+    fn models(&self) -> Option<&crate::analyze::rules::models::ModelDb> {
+        crate::analyze::rules::models::global()
+    }
     /// Get all files
     fn get_all_files(&self) -> Vec<String>;
     /// Get nodes by lowercase name (O(1) lookup for fuzzy matching)

@@ -89,6 +89,10 @@ impl ResolutionContext for ExternalContext<'_> {
         self.project.get_project_aliases()
     }
 
+    fn models(&self) -> Option<&crate::analyze::rules::models::ModelDb> {
+        self.project.models()
+    }
+
     fn get_go_module(&self) -> Option<&GoModule> {
         self.project.get_go_module()
     }
