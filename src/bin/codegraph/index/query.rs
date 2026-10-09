@@ -101,14 +101,14 @@ pub(crate) fn cmd_query(
                 if let Some(signature) = &node.signature {
                     println!("{}", dim(&format!("  {signature}")));
                 }
-                if let Some(middleware) = node
+                if let Some(decorators) = node
                     .decorators
                     .as_ref()
                     .filter(|_| node.kind == NodeKind::Route)
                 {
                     println!(
                         "{}",
-                        dim(&format!("  middleware: {}", middleware.join(", ")))
+                        dim(&format!("  decorators: {}", decorators.join(", ")))
                     );
                 }
                 println!();

@@ -444,7 +444,7 @@ mod tests {
                 container: None,
                 file: "src/a.rs".into(),
                 line: 1,
-                middleware: Vec::new(),
+                decorators: Vec::new(),
             },
             SymbolRef {
                 name: "parse".into(),
@@ -452,7 +452,7 @@ mod tests {
                 container: Some("Parser".into()),
                 file: "src/b.rs".into(),
                 line: 2,
-                middleware: Vec::new(),
+                decorators: Vec::new(),
             },
         ];
         let value = fitted(
