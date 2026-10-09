@@ -2,7 +2,14 @@ use super::context::find_named_child;
 use super::extractor::TreeSitterExtractor;
 use crate::extraction::tree_sitter_helpers::{get_child_by_field, get_node_text};
 use crate::extraction::tree_sitter_types::SyntaxNode;
-use crate::types::{EdgeKind, Language, Metadata, UnresolvedReference, dropped_receiver_metadata};
+use crate::types::{
+    EdgeKind,
+    Language,
+    Metadata,
+    UnresolvedReference,
+    dropped_receiver_metadata,
+    php_function_call_metadata,
+};
 
 /// Tree-sitter node kinds that represent constructor invocations
 /// (`new Foo()` and friends). Used by extract_instantiation to emit
@@ -585,6 +592,9 @@ impl<'a> TreeSitterExtractor<'a> {
                     callee_name = get_node_text(func, self.source).to_string();
                 } else {
                     callee_name = get_node_text(func, self.source).to_string();
+                    if node_type == "function_call_expression" {
+                        metadata = Some(php_function_call_metadata());
+                    }
                 }
             }
         }
