@@ -1,12 +1,8 @@
 //! Database layer — SQLite-backed storage for the knowledge graph.
 //!
-//! Mirrors `src/db/` in the TS implementation:
-//! - `connection` ← `index.ts` (DatabaseConnection + pragmas + bootstrap)
-//!   and the surviving surface of `sqlite-adapter.ts` (backend reporting —
-//!   the dual better-sqlite3/wasm backend collapses to rusqlite/"native").
-//! - `queries` ← `queries.ts` (QueryBuilder, the full prepared-statement
-//!   surface).
-//! - `migrations` ← `migrations.ts`.
+//! - `connection`: DatabaseConnection, pragmas, bootstrap, backend reporting.
+//! - `queries`: QueryBuilder, the full prepared-statement surface.
+//! - `migrations`: schema versioning.
 
 pub mod connection;
 pub mod migrations;

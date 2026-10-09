@@ -1,7 +1,5 @@
 //! Context building — combines FTS search with graph traversal to produce
 //! rich, ready-to-inject context for AI agents.
-//!
-//! Mirrors `src/context/index.ts` re-exports.
 
 pub mod builder;
 pub mod formatter;

@@ -153,8 +153,8 @@ pub fn worktree_auto_sync_reason(m: &WorktreeIndexMismatch) -> String {
     )
 }
 
-/// Resolve symlinks where possible so tmp/realpath quirks don't break equality.
-/// (TS: `fs.realpathSync(path.resolve(p))`, falling back to `path.resolve(p)`.)
+/// Resolve symlinks where possible so tmp/realpath quirks don't break equality;
+/// falls back to the absolute path.
 fn realpath(p: &Path) -> PathBuf {
     let absolute = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
     std::fs::canonicalize(&absolute).unwrap_or(absolute)

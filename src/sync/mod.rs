@@ -1,7 +1,7 @@
 //! Sync Module
 //!
 //! Provides synchronization functionality for keeping the code graph
-//! up-to-date with file system changes. (Port of `src/sync/index.ts`.)
+//! up-to-date with file system changes.
 //!
 //! Components:
 //! - [`FileWatcher`]: Debounced native file watching (notify) that

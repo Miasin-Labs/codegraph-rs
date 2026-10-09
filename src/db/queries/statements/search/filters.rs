@@ -112,11 +112,10 @@ pub(super) fn name_substring_candidate_limit(result_limit: usize) -> usize {
 }
 
 // =============================================================================
-// Inline helpers — defined inline in TS `src/db/queries.ts` as well (they are
-// NOT part of the shared search/extraction modules).
+// Path and term filters local to the query layer
 // =============================================================================
 
-/// TS `isLowValueFile` patterns, applied to the lowercased path.
+/// Test/spec path patterns, applied to the lowercased path.
 static LOW_VALUE_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
         r"(?:^|/)(tests?|__tests?__|spec)/",
@@ -150,7 +149,7 @@ static FTS_OPERATOR_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^(AND|OR|NOT|NEAR)$").expect("static regex"));
 
 /// Whether a term is an FTS5 boolean operator (stripped to prevent query
-/// manipulation) — TS inline `/^(AND|OR|NOT|NEAR)$/i`.
+/// manipulation).
 pub(super) fn is_fts_operator(term: &str) -> bool {
     FTS_OPERATOR_RE.is_match(term)
 }
@@ -175,7 +174,7 @@ mod tests {
         assert!(is_low_value_file("src/__tests__/foo.ts"));
         assert!(is_low_value_file("pkg/server_test.go"));
         assert!(is_low_value_file("lib/foo.spec.tsx"));
-        // Generated protobuf stubs (the etcd rpc.pb.go case from the TS docs)
+        // Generated protobuf stubs (e.g. etcd's rpc.pb.go)
         assert!(is_low_value_file("api/etcdserverpb/rpc.pb.go"));
         assert!(is_generated_file("gen/types.pb.go"));
         assert!(is_generated_file("client_grpc_pb.js"));

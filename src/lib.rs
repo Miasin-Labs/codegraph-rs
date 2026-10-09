@@ -1,7 +1,6 @@
 //! CodeGraph — local-first code intelligence library.
 //!
-//! Rust port of the TypeScript implementation in `../src/`. Parses any
-//! supported codebase with tree-sitter, stores symbols/edges/files in SQLite
+//! Parses any supported codebase with tree-sitter, stores symbols/edges/files in SQLite
 //! (FTS5), and exposes a knowledge graph to AI agents over MCP.
 //!
 //! The public API surface is the [`CodeGraph`] struct, which wires all the

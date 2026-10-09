@@ -148,8 +148,7 @@ impl QueryBuilder {
             return Ok(None);
         }
         // Identify the file holding the most handlers (the "primary handler
-        // file"). Insertion-ordered so ties resolve to the first-seen file,
-        // matching the TS Map iteration order.
+        // file"). Insertion-ordered so ties resolve to the first-seen file.
         let mut file_counts: Vec<(String, u64)> = Vec::new();
         for entry in &filtered {
             match file_counts

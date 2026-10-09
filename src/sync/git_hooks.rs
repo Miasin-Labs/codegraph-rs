@@ -68,8 +68,7 @@ pub struct GitHookResult {
 }
 
 /// Run `git <args>` in `cwd` and return trimmed stdout, or `None` on any
-/// failure (git missing, non-zero exit, unreadable cwd). Mirrors the TS
-/// `execFileSync(..., { stdio: ['ignore','pipe','ignore'], windowsHide: true })`.
+/// failure (git missing, non-zero exit, unreadable cwd).
 pub(crate) fn git_output(args: &[&str], cwd: &Path) -> Option<String> {
     let mut cmd = codegraph_analysis::git_env::git();
     cmd.args(args)
@@ -112,7 +111,7 @@ fn git_hooks_dir(project_root: &Path) -> Option<PathBuf> {
 }
 
 /// The shell snippet (between markers) injected into each hook.
-/// Byte-identical to the TS implementation so existing installed hooks match.
+/// Keep it byte-stable so already-installed hooks are recognised.
 fn marker_block() -> String {
     [
         MARKER_BEGIN,
@@ -283,9 +282,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn marker_block_bytes_match_the_ts_snippet() {
-        // Keep hook script bytes identical to the TS implementation so
-        // previously-installed hooks round-trip through install/uninstall.
+    fn marker_block_bytes_are_stable() {
+        // Already-installed hooks must round-trip through install/uninstall.
         let expected = "# >>> codegraph sync hook >>>\n\
 # Keeps the CodeGraph index fresh while the live file watcher is off\n\
 # (e.g. WSL2 /mnt drives). Runs in the background so it never blocks git.\n\
