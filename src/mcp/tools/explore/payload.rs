@@ -16,6 +16,7 @@ use super::types::{
 };
 use crate::error::{CodeGraphError, Result};
 use crate::mcp::tools::format::{OrderedNodeMap, output_char_cap};
+use crate::mcp::tools::output::EdgeNote;
 use crate::types::{Edge, EdgeKind};
 
 pub(in crate::mcp::tools::explore) struct ExplorePayloadInput<'a> {
@@ -270,6 +271,7 @@ pub(in crate::mcp::tools::explore) fn relationship_payloads(
                 kind: edge.kind.as_str().to_string(),
                 source: source.qualified_name.clone(),
                 target: target.qualified_name.clone(),
+                edge: EdgeNote::of(edge),
             })
         })
         .collect()

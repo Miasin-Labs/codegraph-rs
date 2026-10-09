@@ -24,16 +24,20 @@ pub(in crate::mcp::tools) use graph::{
     CallsOutput,
     CrossCallersOutput,
     CrossImpactOutput,
+    EdgeNote,
     ForeignCallsOutput,
     ForeignImpactOutput,
     ImpactOutput,
+    PossibleCallersOutput,
     Trim,
+    UnresolvedRow,
+    call_row_schema,
     calls_output_schema,
-    dispatch_label,
     fitted,
     foreign_ref,
     group_by_file,
     impact_output_schema,
+    unresolved_row_schema,
 };
 #[allow(unused_imports)]
 pub(in crate::mcp::tools) use insight::*;
@@ -171,13 +175,18 @@ pub(in crate::mcp::tools) struct NodeDetailOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outline: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub callers: Vec<SymbolRef>,
+    pub callers: Vec<CallRow>,
     #[serde(skip_serializing_if = "is_zero")]
     pub callers_omitted: usize,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub callees: Vec<SymbolRef>,
+    pub callees: Vec<CallRow>,
     #[serde(skip_serializing_if = "is_zero")]
     pub callees_omitted: usize,
+    /// The definition's calls that resolved to nothing, unknown ones first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unresolved: Vec<UnresolvedRow>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub unresolved_omitted: usize,
     /// The graph this definition lives in when it is not this project's —
     /// a dependency (`serde_json@1.0.150`) or a linked project — in which
     /// case `file` is absolute and `callers` are this project's call sites.
@@ -205,6 +214,8 @@ impl NodeDetailOutput {
             callers_omitted: 0,
             callees: Vec::new(),
             callees_omitted: 0,
+            unresolved: Vec::new(),
+            unresolved_omitted: 0,
             graph: None,
             external: Vec::new(),
             external_omitted: 0,
@@ -630,14 +641,19 @@ fn node_symbol_output_schema() -> Value {
         ("outline", json!({ "type": "string" })),
         (
             "callers",
-            json!({ "type": "array", "items": symbol_ref_schema() }),
+            json!({ "type": "array", "items": call_row_schema() }),
         ),
         ("callersOmitted", json!({ "type": "integer" })),
         (
             "callees",
-            json!({ "type": "array", "items": symbol_ref_schema() }),
+            json!({ "type": "array", "items": call_row_schema() }),
         ),
         ("calleesOmitted", json!({ "type": "integer" })),
+        (
+            "unresolved",
+            json!({ "type": "array", "items": unresolved_row_schema() }),
+        ),
+        ("unresolvedOmitted", json!({ "type": "integer" })),
         ("graph", json!({ "type": "string" })),
         (
             "external",
@@ -894,7 +910,10 @@ fn relationship_schema() -> Value {
         "properties": {
             "kind": { "type": "string" },
             "source": { "type": "string" },
-            "target": { "type": "string" }
+            "target": { "type": "string" },
+            "dispatch": { "enum": ["dynamic", "generic", "implementation", "eloquent"] },
+            "confidence": { "type": "number" },
+            "resolvedBy": { "type": "string" }
         },
         "required": ["kind", "source", "target"]
     })

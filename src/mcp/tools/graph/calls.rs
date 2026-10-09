@@ -17,11 +17,13 @@ use super::super::output::{
     CallRow,
     CallsOutput,
     CrossCallersOutput,
+    EdgeNote,
     ExternalRef,
     ForeignCallsOutput,
+    PossibleCallersOutput,
     SymbolRef,
     Trim,
-    dispatch_label,
+    UnresolvedRow,
     fitted,
     foreign_ref,
 };
@@ -37,7 +39,13 @@ use super::federated::{
 use crate::codegraph::CodeGraph;
 use crate::error::Result;
 use crate::federation::{Followed, ForeignSymbol, GraphId, GraphSet};
-use crate::types::{Node, NodeRef};
+use crate::resolution::unresolved_calls::{
+    PossibleCallers,
+    UnresolvedCall,
+    possible_callers,
+    unresolved_calls,
+};
+use crate::types::{Node, NodeKind, NodeRef};
 use crate::utils::clamp;
 
 /// In-project definitions whose dependents are looked up across projects.
@@ -45,6 +53,9 @@ const CROSS_TARGETS: usize = 8;
 
 /// The most hops `depth` follows.
 const MAX_DEPTH: f64 = 5.0;
+
+/// Possible callers listed as written; the rest are counted.
+const POSSIBLE_CALLER_SITES: usize = 5;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Direction {
@@ -161,6 +172,40 @@ impl ToolHandler {
         if all_matches.nodes.len() > 1 {
             output.matches = all_matches.nodes.iter().map(SymbolRef::from).collect();
         }
+        let blind = match direction {
+            Direction::Callees => {
+                let ids: Vec<String> = all_matches.nodes.iter().map(|n| n.id.clone()).collect();
+                let calls = unresolved_calls(&cg, &ids)?;
+                output.unresolved_omitted = calls.len().saturating_sub(limit);
+                output.unresolved = calls
+                    .iter()
+                    .take(limit)
+                    .map(|call| {
+                        let target = targets.as_ref().and_then(|labels| {
+                            let at = ids.iter().position(|id| *id == call.source)?;
+                            Some(labels[at].clone())
+                        });
+                        UnresolvedRow::new(call, target)
+                    })
+                    .collect();
+                unresolved_section(&calls, limit)
+            }
+            Direction::Callers => {
+                let callable = all_matches
+                    .nodes
+                    .iter()
+                    .find(|node| matches!(node.kind, NodeKind::Function | NodeKind::Method));
+                match callable {
+                    Some(node) => {
+                        let possible = possible_callers(&cg, node, POSSIBLE_CALLER_SITES)?;
+                        output.possible_callers =
+                            (possible.count > 0).then(|| PossibleCallersOutput::from(&possible));
+                        possible_callers_section(&node.name, &possible)
+                    }
+                    None => String::new(),
+                }
+            }
+        };
 
         let federated = match &fed {
             Some(fed) => match direction {
@@ -194,7 +239,7 @@ impl ToolHandler {
             None => String::new(),
         };
 
-        if related.is_empty() && federated.is_empty() {
+        if related.is_empty() && federated.is_empty() && blind.is_empty() {
             return self.calls_result(
                 &format!(
                     "No {} found for \"{symbol}\"{}",
@@ -213,7 +258,7 @@ impl ToolHandler {
                 depth,
             )
         };
-        let formatted = format!("{own}{federated}{}", all_matches.note);
+        let formatted = format!("{own}{blind}{federated}{}", all_matches.note);
         self.calls_result(&formatted, &output)
     }
 
@@ -228,6 +273,7 @@ impl ToolHandler {
                 Trim::plain("foreign"),
                 Trim::plain("otherProjects"),
                 Trim::counted("external", "externalOmitted"),
+                Trim::counted("unresolved", "unresolvedOmitted"),
                 Trim::counted("results", "resultsOmitted"),
             ],
         );
@@ -271,7 +317,7 @@ fn target_labels(matches: &[Node]) -> Option<Vec<String>> {
 struct Reached {
     node: Node,
     target: usize,
-    dispatch: Option<&'static str>,
+    edge: EdgeNote,
     hop: u32,
     via: Option<String>,
 }
@@ -283,19 +329,21 @@ impl Reached {
         CallRow {
             symbol: SymbolRef::from(&self.node),
             target,
-            dispatch: self.dispatch,
+            edge: self.edge.clone(),
             hop: (depth > 1).then_some(self.hop),
             via: self.via.clone(),
         }
     }
 
-    /// What the text adds to the row's line past the first hop.
+    /// What the text adds to the row's line: how its edge was resolved when
+    /// that is not sure, and past the first hop its hop.
     fn note(&self, depth: u32) -> String {
-        match (&self.via, depth > 1) {
+        let hop = match (&self.via, depth > 1) {
             (Some(via), _) => format!(" — hop {}, via {via}", self.hop),
             (None, true) => format!(" — hop {}", self.hop),
             (None, false) => String::new(),
-        }
+        };
+        format!("{}{hop}", self.edge.text())
     }
 }
 
@@ -313,7 +361,7 @@ fn with_hops(start: &str, refs: Vec<NodeRef>, direction: Direction, target: usiz
             let (previous_hop, previous_name) = &layer_of[previous];
             let reached = Reached {
                 target,
-                dispatch: dispatch_label(&edge),
+                edge: EdgeNote::of(&edge),
                 hop: previous_hop + 1,
                 via: (*previous_hop > 0).then(|| previous_name.clone()),
                 node,
@@ -346,6 +394,64 @@ fn call_list(rows: &[Reached], title: &str, depth: u32) -> String {
             row.note(depth)
         )
     }));
+    lines.join("\n")
+}
+
+/// The unresolved calls, one line per status: `- unknown: name (lines), …`.
+fn unresolved_section(calls: &[UnresolvedCall], limit: usize) -> String {
+    if calls.is_empty() {
+        return String::new();
+    }
+    let listed = &calls[..calls.len().min(limit)];
+    let mut lines = vec![
+        String::new(),
+        format!("### Unresolved calls ({})", calls.len()),
+        String::new(),
+    ];
+    for (status, external) in [("unknown", false), ("external", true)] {
+        let entries: Vec<String> = listed
+            .iter()
+            .filter(|call| call.external == external)
+            .map(|call| {
+                let at: Vec<String> = call.lines.iter().map(u32::to_string).collect();
+                format!("{} ({})", call.name, at.join(", "))
+            })
+            .collect();
+        if !entries.is_empty() {
+            lines.push(format!("- {status}: {}", entries.join(", ")));
+        }
+    }
+    if calls.len() > listed.len() {
+        lines.push(format!("- … +{} more", calls.len() - listed.len()));
+    }
+    lines.join("\n")
+}
+
+/// Unresolved calls elsewhere that name the symbol.
+fn possible_callers_section(name: &str, possible: &PossibleCallers) -> String {
+    if possible.count == 0 {
+        return String::new();
+    }
+    let mut lines = vec![
+        String::new(),
+        format!(
+            "### Possible callers ({} unresolved calls name `{name}`)",
+            possible.count
+        ),
+        String::new(),
+    ];
+    lines.extend(
+        possible
+            .sites
+            .iter()
+            .map(|site| format!("- {}:{} `{}`", site.file, site.line, site.name)),
+    );
+    if possible.count > possible.sites.len() {
+        lines.push(format!(
+            "- … +{} more",
+            possible.count - possible.sites.len()
+        ));
+    }
     lines.join("\n")
 }
 

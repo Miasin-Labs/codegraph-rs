@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use serde::Serialize;
 
 use crate::mcp::explore_session::LineRange;
+use crate::mcp::tools::output::EdgeNote;
 use crate::types::Node;
 
 /// Seed sets selected directly by the query and by nearby glue symbols.
@@ -199,6 +200,8 @@ pub(in crate::mcp::tools::explore) struct ExploreRelationship {
     pub kind: String,
     pub source: String,
     pub target: String,
+    #[serde(flatten)]
+    pub edge: EdgeNote,
 }
 
 #[derive(Serialize)]

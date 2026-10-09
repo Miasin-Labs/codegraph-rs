@@ -141,6 +141,15 @@ impl QueryBuilder {
         rows.map(|r| r.map_err(Into::into)).collect()
     }
 
+    /// The nodes of one kind in a file.
+    pub fn get_nodes_by_file_and_kind(&self, file_path: &str, kind: NodeKind) -> Result<Vec<Node>> {
+        let mut stmt = self.db.conn().prepare_cached(
+            "SELECT * FROM nodes WHERE file_path = ? AND kind = ? ORDER BY start_line",
+        )?;
+        let rows = stmt.query_map([file_path, kind.as_str()], node_from_row)?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
     /// Get all nodes of a specific kind.
     pub fn get_nodes_by_kind(&self, kind: NodeKind) -> Result<Vec<Node>> {
         let mut stmt = self

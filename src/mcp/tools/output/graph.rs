@@ -23,7 +23,8 @@ use super::{
 use crate::federation::render::availability_note;
 use crate::federation::{Caller, CrossCallers, CrossImpact, Followed, SkippedProject};
 use crate::mcp::tools::format::json_len;
-use crate::types::Node;
+use crate::resolution::unresolved_calls::{PossibleCallers, UnresolvedCall};
+use crate::types::{Edge, Node, Provenance};
 
 impl From<&Followed> for ExternalRef {
     fn from(followed: &Followed) -> Self {
@@ -91,40 +92,167 @@ pub(in crate::mcp::tools) fn group_by_file<'a>(
 
 /// A caller or callee; `target` is the definition it reaches, given only when
 /// the name matched several (`sync` on two types): without it the rows of
-/// unrelated same-named definitions read as one list. `dispatch` says the
-/// hop is not a static call: `dynamic` (a call on `dyn Trait`), `generic`
-/// (on a `T: Trait`), `implementation` (a trait method to an
-/// implementation of it, which such calls may run), `eloquent` (a Laravel
-/// model's static call its query builder runs, `User::find(..)`). When
-/// `depth` is above 1 each row has its `hop`, and from hop 2 on `via`: the
-/// qualified name of the previous hop's row it was reached through.
+/// unrelated same-named definitions read as one list. The [`EdgeNote`] says
+/// how the edge was found. When `depth` is above 1 each row has its `hop`,
+/// and from hop 2 on `via`: the qualified name of the previous hop's row it
+/// was reached through.
 #[derive(Debug, Clone, Serialize)]
 pub(in crate::mcp::tools) struct CallRow {
     #[serde(flatten)]
     pub symbol: SymbolRef,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub dispatch: Option<&'static str>,
+    #[serde(flatten)]
+    pub edge: EdgeNote,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hop: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
 }
 
-/// How the edge `edge` dispatches, for [`CallRow::dispatch`]: `None` for a
+impl CallRow {
+    /// The row of `node`, reached over `edge`.
+    pub fn reached(node: &Node, edge: &Edge) -> Self {
+        Self {
+            edge: EdgeNote::of(edge),
+            ..Self::from(node)
+        }
+    }
+}
+
+impl From<&Node> for CallRow {
+    fn from(node: &Node) -> Self {
+        Self {
+            symbol: SymbolRef::from(node),
+            target: None,
+            edge: EdgeNote::default(),
+            hop: None,
+            via: None,
+        }
+    }
+}
+
+/// What a row says about the edge that reached it. `dispatch`: the hop is
+/// not a static call — `dynamic` (a call on `dyn Trait`), `generic` (on a
+/// `T: Trait`), `implementation` (a trait method to an implementation of
+/// it, which such calls may run), `eloquent` (a Laravel model's static call
+/// its query builder runs, `User::find(..)`). `confidence` and `resolvedBy`
+/// (the strategy: `exact-match`, `instance-method`, `fuzzy`, …) only below
+/// [`SURE_CONFIDENCE`]; a synthesized edge with no confidence that `dispatch` does not
+/// name has its synthesizer as `resolvedBy` (`event-emitter`, `jsx-render`).
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::mcp::tools) struct EdgeNote {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dispatch: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved_by: Option<String>,
+}
+
+impl EdgeNote {
+    pub fn of(edge: &Edge) -> Self {
+        let dispatch = dispatch_label(edge);
+        let (confidence, resolved_by) = match edge.guess() {
+            Some((confidence, by)) => (Some(confidence), by.map(str::to_string)),
+            None if dispatch.is_none() && edge.provenance == Some(Provenance::Heuristic) => (
+                None,
+                edge.metadata
+                    .as_ref()
+                    .and_then(|metadata| metadata.get("synthesizedBy"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            ),
+            None => (None, None),
+        };
+        Self {
+            dispatch,
+            confidence,
+            resolved_by,
+        }
+    }
+
+    /// The text a row's line adds: ` [exact-match 0.4]`, or nothing.
+    pub fn text(&self) -> String {
+        match (&self.resolved_by, self.confidence) {
+            (Some(by), Some(confidence)) => format!(" [{by} {confidence}]"),
+            (Some(by), None) => format!(" [{by}]"),
+            (None, Some(confidence)) => format!(" [{confidence}]"),
+            (None, None) => String::new(),
+        }
+    }
+}
+
+/// How the edge `edge` dispatches, for [`EdgeNote::dispatch`]: `None` for a
 /// static call.
-pub(in crate::mcp::tools) fn dispatch_label(edge: &crate::types::Edge) -> Option<&'static str> {
+fn dispatch_label(edge: &Edge) -> Option<&'static str> {
     let metadata = edge.metadata.as_ref()?;
-    match metadata.get("dispatch").and_then(serde_json::Value::as_str) {
+    match metadata.get("dispatch").and_then(Value::as_str) {
         Some("dynamic") => Some("dynamic"),
         Some("generic") => Some("generic"),
         Some("eloquent") => Some("eloquent"),
-        _ => (metadata
-            .get("synthesizedBy")
-            .and_then(serde_json::Value::as_str)
-            == Some("interface-impl"))
-        .then_some("implementation"),
+        _ => (metadata.get("synthesizedBy").and_then(Value::as_str) == Some("interface-impl"))
+            .then_some("implementation"),
+    }
+}
+
+/// A call inside the symbol that resolved to nothing, as written, with
+/// every line it is made on. `status`: `external` — the name it hangs on is
+/// not the project's (a vendor class or import, or nothing in the project
+/// bears the called name), so it runs no project code; `unknown` — the
+/// project defines the called name and the call may run it, unseen by the
+/// graph. `target` as on [`CallRow`].
+#[derive(Debug, Clone, Serialize)]
+pub(in crate::mcp::tools) struct UnresolvedRow {
+    pub name: String,
+    pub lines: Vec<u32>,
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
+impl UnresolvedRow {
+    pub fn new(call: &UnresolvedCall, target: Option<String>) -> Self {
+        Self {
+            name: call.name.clone(),
+            lines: call.lines.clone(),
+            status: if call.external { "external" } else { "unknown" },
+            target,
+        }
+    }
+}
+
+/// Unresolved calls elsewhere that name the symbol and may run it (see
+/// [`crate::resolution::unresolved_calls::possible_callers`]): how many,
+/// and the first few as written.
+#[derive(Debug, Clone, Serialize)]
+pub(in crate::mcp::tools) struct PossibleCallersOutput {
+    pub count: usize,
+    pub sites: Vec<UnresolvedSiteOutput>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(in crate::mcp::tools) struct UnresolvedSiteOutput {
+    pub name: String,
+    pub file: String,
+    pub line: u32,
+}
+
+impl From<&PossibleCallers> for PossibleCallersOutput {
+    fn from(possible: &PossibleCallers) -> Self {
+        Self {
+            count: possible.count,
+            sites: possible
+                .sites
+                .iter()
+                .map(|site| UnresolvedSiteOutput {
+                    name: site.name.clone(),
+                    file: site.file.clone(),
+                    line: site.line,
+                })
+                .collect(),
+        }
     }
 }
 
@@ -307,6 +435,15 @@ pub(in crate::mcp::tools) struct CallsOutput {
     /// result's `target` says which one it belongs to).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub matches: Vec<SymbolRef>,
+    /// Callees: the calls of the matched definitions that resolved to
+    /// nothing, unknown ones first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unresolved: Vec<UnresolvedRow>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub unresolved_omitted: usize,
+    /// Callers: unresolved calls that name the symbol and may run it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub possible_callers: Option<PossibleCallersOutput>,
     /// Callees in other graphs (dependencies, linked projects).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub external: Vec<ExternalRef>,
@@ -332,6 +469,9 @@ impl CallsOutput {
             results: Vec::new(),
             results_omitted: 0,
             matches: Vec::new(),
+            unresolved: Vec::new(),
+            unresolved_omitted: 0,
+            possible_callers: None,
             external: Vec::new(),
             external_omitted: 0,
             cross: CrossCallersOutput::default(),
@@ -592,16 +732,59 @@ fn cross_impact_properties() -> serde_json::Map<String, Value> {
     properties
 }
 
-/// Output schema of `codegraph_callers` (`kind: "callers"`) or
-/// `codegraph_callees` (`kind: "callees"`).
-pub(in crate::mcp::tools) fn calls_output_schema(kind: &str) -> Value {
+/// A [`CallRow`].
+pub(in crate::mcp::tools) fn call_row_schema() -> Value {
     let mut call_row = symbol_ref_schema();
     call_row["properties"]["target"] = json!({ "type": "string" });
     call_row["properties"]["dispatch"] =
         json!({ "enum": ["dynamic", "generic", "implementation", "eloquent"] });
+    call_row["properties"]["confidence"] = json!({ "type": "number" });
+    call_row["properties"]["resolvedBy"] = json!({ "type": "string" });
     call_row["properties"]["hop"] = json!({ "type": "integer" });
     call_row["properties"]["via"] = json!({ "type": "string" });
-    let rows = json!({ "type": "array", "items": call_row });
+    call_row
+}
+
+/// An [`UnresolvedRow`].
+pub(in crate::mcp::tools) fn unresolved_row_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "name": { "type": "string" },
+            "lines": { "type": "array", "items": { "type": "integer" } },
+            "status": { "enum": ["external", "unknown"] },
+            "target": { "type": "string" }
+        },
+        "required": ["name", "lines", "status"]
+    })
+}
+
+fn possible_callers_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "count": { "type": "integer" },
+            "sites": { "type": "array", "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "name": { "type": "string" },
+                    "file": { "type": "string" },
+                    "line": { "type": "integer" }
+                },
+                "required": ["name", "file", "line"]
+            }}
+        },
+        "required": ["count", "sites"]
+    })
+}
+
+/// Output schema of `codegraph_callers` (`kind: "callers"`) or
+/// `codegraph_callees` (`kind: "callees"`).
+pub(in crate::mcp::tools) fn calls_output_schema(kind: &str) -> Value {
+    let rows = json!({ "type": "array", "items": call_row_schema() });
 
     let mut foreign = cross_callers_properties();
     foreign.insert("symbol".into(), external_ref_schema());
@@ -619,6 +802,12 @@ pub(in crate::mcp::tools) fn calls_output_schema(kind: &str) -> Value {
             "matches",
             json!({ "type": "array", "items": symbol_ref_schema() }),
         ),
+        (
+            "unresolved",
+            json!({ "type": "array", "items": unresolved_row_schema() }),
+        ),
+        ("unresolvedOmitted", json!({ "type": "integer" })),
+        ("possibleCallers", possible_callers_schema()),
         (
             "external",
             json!({ "type": "array", "items": external_ref_schema() }),
@@ -771,7 +960,7 @@ mod tests {
             .map(|i| CallRow {
                 symbol: SymbolRef::from(&node(&format!("caller_{i}"), "src/lib.rs", i)),
                 target: None,
-                dispatch: None,
+                edge: EdgeNote::default(),
                 hop: None,
                 via: None,
             })

@@ -28,6 +28,7 @@ pub mod rust_deps;
 pub mod strip_comments;
 pub mod swift_objc_bridge;
 pub mod types;
+pub mod unresolved_calls;
 pub mod workspace_packages;
 
 // Re-export types (TS `export * from './types'`)
