@@ -35,10 +35,12 @@ pub(crate) enum ClassName {
 /// A class with what it inherits from inside the project, in method
 /// lookup order: the class, the traits it uses (and theirs), then its
 /// parent and the parent's traits, and so on. `external_parent` is the
-/// first ancestor the project does not define.
+/// first ancestor the project does not define; `external_traits` the
+/// traits members use that the project does not define, in lookup order.
 pub(crate) struct Lineage {
     pub(crate) members: Vec<Node>,
     pub(crate) external_parent: Option<String>,
+    pub(crate) external_traits: Vec<String>,
 }
 
 /// What a PHP `Scope::m()` call runs.
@@ -162,39 +164,15 @@ pub(crate) fn namespace_at(
     })
 }
 
-/// The class `written` names in `file` at `line`: `\A\B` as is, a name
-/// whose first segment a `use` imports through that import, anything
-/// else inside the file's namespace. `None` when several project classes
-/// share the qualified name.
+/// The class `written` names in `file` at `line` ([`qualified_name`]).
+/// `None` when several project classes share the qualified name.
 pub(crate) fn resolve_class_name(
     written: &str,
     file: &str,
     line: u32,
     context: &dyn ResolutionContext,
 ) -> Option<ClassName> {
-    let qualified = if let Some(absolute) = written.strip_prefix('\\') {
-        absolute.to_string()
-    } else {
-        let (first, rest) = written
-            .split_once('\\')
-            .map_or((written, ""), |(first, rest)| (first, rest));
-        let imported = context
-            .get_import_mappings(file, Language::Php)
-            .into_iter()
-            // A bare `use Name;` is a class body using a trait (the
-            // import scan sees those too), not where `Name` lives.
-            .find(|import| {
-                import.source.contains('\\') && import.local_name.eq_ignore_ascii_case(first)
-            });
-        match imported {
-            Some(import) if rest.is_empty() => import.source,
-            Some(import) => format!("{}\\{rest}", import.source),
-            None => match namespace_at(file, line, context) {
-                Some(namespace) => format!("{namespace}\\{written}"),
-                None => written.to_string(),
-            },
-        }
-    };
+    let qualified = qualified_name(written, file, line, context);
     let (namespace, name) = qualified
         .rsplit_once('\\')
         .map_or(("", qualified.as_str()), |(namespace, name)| {
@@ -222,11 +200,46 @@ pub(crate) fn resolve_class_name(
     }
 }
 
+/// The fully qualified name `written` denotes in `file` at `line`: `\A\B`
+/// as is, a name whose first segment a `use` imports through that import,
+/// anything else inside the file's namespace.
+pub(crate) fn qualified_name(
+    written: &str,
+    file: &str,
+    line: u32,
+    context: &dyn ResolutionContext,
+) -> String {
+    if let Some(absolute) = written.strip_prefix('\\') {
+        absolute.to_string()
+    } else {
+        let (first, rest) = written
+            .split_once('\\')
+            .map_or((written, ""), |(first, rest)| (first, rest));
+        let imported = context
+            .get_import_mappings(file, Language::Php)
+            .into_iter()
+            // A bare `use Name;` is a class body using a trait (the
+            // import scan sees those too), not where `Name` lives.
+            .find(|import| {
+                import.source.contains('\\') && import.local_name.eq_ignore_ascii_case(first)
+            });
+        match imported {
+            Some(import) if rest.is_empty() => import.source,
+            Some(import) => format!("{}\\{rest}", import.source),
+            None => match namespace_at(file, line, context) {
+                Some(namespace) => format!("{namespace}\\{written}"),
+                None => written.to_string(),
+            },
+        }
+    }
+}
+
 /// `class` and what it inherits from in the project; see [`Lineage`].
 pub(crate) fn lineage(class: Node, context: &dyn ResolutionContext) -> Lineage {
     let mut lineage = Lineage {
         members: Vec::new(),
         external_parent: None,
+        external_traits: Vec::new(),
     };
     let mut seen = HashSet::new();
     let mut next = Some(class);
@@ -240,14 +253,7 @@ pub(crate) fn lineage(class: Node, context: &dyn ResolutionContext) -> Lineage {
         let file = class.file_path.clone();
         let line = class.start_line;
         lineage.members.push(class);
-        add_traits(
-            &traits,
-            &file,
-            line,
-            context,
-            &mut seen,
-            &mut lineage.members,
-        );
+        add_traits(&traits, &file, line, context, &mut seen, &mut lineage);
         match extends.and_then(|parent| resolve_class_name(&parent, &file, line, context)) {
             Some(ClassName::Project(parent)) => next = Some(*parent),
             Some(ClassName::External(parent)) => lineage.external_parent = Some(parent),
@@ -263,11 +269,18 @@ fn add_traits(
     line: u32,
     context: &dyn ResolutionContext,
     seen: &mut HashSet<String>,
-    members: &mut Vec<Node>,
+    lineage: &mut Lineage,
 ) {
     for name in traits {
-        let Some(ClassName::Project(used)) = resolve_class_name(name, file, line, context) else {
-            continue;
+        let used = match resolve_class_name(name, file, line, context) {
+            Some(ClassName::Project(used)) => used,
+            Some(ClassName::External(used)) => {
+                if !lineage.external_traits.contains(&used) {
+                    lineage.external_traits.push(used);
+                }
+                continue;
+            }
+            None => continue,
         };
         if !seen.insert(used.id.clone()) {
             continue;
@@ -275,8 +288,8 @@ fn add_traits(
         let used = *used;
         let nested = with_head(&used, context, |head| head.traits.clone());
         let (used_file, used_line) = (used.file_path.clone(), used.start_line);
-        members.push(used);
-        add_traits(&nested, &used_file, used_line, context, seen, members);
+        lineage.members.push(used);
+        add_traits(&nested, &used_file, used_line, context, seen, lineage);
     }
 }
 

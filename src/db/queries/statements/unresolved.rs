@@ -93,6 +93,47 @@ impl QueryBuilder {
         rows.map(|r| r.map_err(Into::into)).collect()
     }
 
+    /// The calls and instantiations inside `from_node_ids` that resolved to
+    /// nothing, in source order.
+    pub fn get_unresolved_calls_from(
+        &self,
+        from_node_ids: &[String],
+    ) -> Result<Vec<UnresolvedReference>> {
+        let mut out = Vec::new();
+        for chunk in from_node_ids.chunks(SQLITE_PARAM_CHUNK_SIZE) {
+            let sql = format!(
+                "SELECT * FROM unresolved_refs WHERE from_node_id IN ({})
+                 AND reference_kind IN ('calls', 'instantiates') ORDER BY line, col",
+                placeholders(chunk.len())
+            );
+            let mut stmt = self.db.conn().prepare(&sql)?;
+            let rows = stmt.query_map(
+                params_from_iter(chunk.iter().map(|s| s.as_str())),
+                unresolved_from_row,
+            )?;
+            for row in rows {
+                out.push(row?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The unresolved calls and instantiations whose called name is `name`:
+    /// written bare, or last after a receiver or qualifier (`.`, `::`, `->`,
+    /// `\`). A suffix no index serves, so this scans the table once.
+    pub fn get_unresolved_calls_named(&self, name: &str) -> Result<Vec<UnresolvedReference>> {
+        let mut stmt = self.db.conn().prepare_cached(
+            "SELECT * FROM unresolved_refs
+             WHERE reference_kind IN ('calls', 'instantiates')
+               AND (reference_name = ?1
+                 OR (substr(reference_name, -length(?1)) = ?1
+                   AND substr(reference_name, -length(?1) - 1, 1) IN ('.', ':', '>', '\\')))
+             ORDER BY file_path, line",
+        )?;
+        let rows = stmt.query_map([name], unresolved_from_row)?;
+        rows.map(|r| r.map_err(Into::into)).collect()
+    }
+
     /// Get all unresolved references.
     pub fn get_unresolved_references(&self) -> Result<Vec<UnresolvedReference>> {
         let mut stmt = self
@@ -155,24 +196,26 @@ impl QueryBuilder {
         Ok(UnresolvedBatch { refs, last_id })
     }
 
-    /// [`Self::get_unresolved_references_batch_after_id`] for one language.
-    pub fn get_unresolved_references_for_language_after_id(
+    /// [`Self::get_unresolved_references_batch_after_id`] for some languages.
+    pub fn get_unresolved_references_for_languages_after_id(
         &self,
-        language: Language,
+        languages: &[Language],
         after_id: i64,
         limit: usize,
     ) -> Result<UnresolvedBatch> {
-        let mut stmt = self.db.conn().prepare_cached(
-            "SELECT * FROM unresolved_refs WHERE id > ? AND language = ? ORDER BY id LIMIT ?",
-        )?;
-        let rows = stmt.query_map(
-            rusqlite::params![after_id, language.as_str(), limit as i64],
-            |row| {
-                let id: i64 = row.get("id")?;
-                let reference = unresolved_from_row(row)?;
-                Ok((id, reference))
-            },
-        )?;
+        let names = languages
+            .iter()
+            .map(|language| format!("'{}'", language.as_str()))
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut stmt = self.db.conn().prepare_cached(&format!(
+            "SELECT * FROM unresolved_refs WHERE id > ? AND language IN ({names}) ORDER BY id LIMIT ?"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params![after_id, limit as i64], |row| {
+            let id: i64 = row.get("id")?;
+            let reference = unresolved_from_row(row)?;
+            Ok((id, reference))
+        })?;
         let mut refs = Vec::new();
         let mut last_id = after_id;
         for row in rows {

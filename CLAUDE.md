@@ -140,6 +140,25 @@ cargo test --workspace
   in `tests/mcp_tools_test.rs`. Heavy analyses may ALSO ship as
   `codegraph analyze …` CLI subcommands mirrored by `src/analyze/reports/`
   report fns.
+- **Call rows say how sure they are; callees say where the graph is blind**
+  (`resolution/unresolved_calls.rs`, `EdgeNote`). A callers/callees/node/
+  explore row carries `confidence` + `resolvedBy` only for a guess
+  (`Edge::guess`: confidence < `SURE_CONFIDENCE` 0.9 — a pick among
+  same-named candidates, word overlap, fuzzy, cross-language), or a
+  heuristic edge's synthesizer; sure rows stay bare. Callees (and node) list
+  the calls left in `unresolved_refs` — exactly the refs that resolved
+  nowhere, in-project or external — as written (args `(..)`, PHP `->`, a
+  dropped receiver `.m`), one entry per name with its lines, `unknown`
+  first: `external` when the qualifier is a PHP class or an import the
+  project does not define, or nothing in the project that such a call can
+  run (same runtime; a member call a method, a bare PHP call a function, a
+  PHP scope `scopeM` for `->m()`) bears the called name; else `unknown`.
+  Callers add `possibleCallers` (unresolved, non-external calls naming the
+  symbol; one table scan, ~10–30 ms on 50–90k refs). Query time only, no
+  index change. Measured (2026-10, 150 random PHP methods per corpus, fresh
+  index): monica 617 external / 583 unknown, foundations2 595 / 106; 90/90
+  sampled externals were vendor/builtin calls (local scopes called as
+  `->byReps()` were the one false class, 10/605, before the `scopeM` rule).
 - **Time-boxed callers must never do unbounded work.** Claude Code kills a
   `UserPromptSubmit` hook at 30s and MCP clients time out requests; a killed
   transaction rolls back, so inline work on a large index fails on every try.
@@ -574,15 +593,19 @@ cargo test --workspace
 
 - **Dependency graphs** (`src/deps/`, `codegraph deps list|status|record|build|gc|show|flow`):
   one read-only codegraph *shard* per dependency **version**, shared by every
-  project pinning it, under `codegraph_home()/deps/<crates|npm|go>/<name>-<version>/`
+  project pinning it, under `codegraph_home()/deps/<crates|npm|go|composer>/<name>-<version>/`
   (`codegraph.db` + `meta.json`; git sources key as `<ver>+git.<rev12>`, Go
   paths case-escaped `!x`, `/`→`+`). Other passes may drop per-package *files*
   beside the shard dirs (`deps/crates/<name>-<ver>.api`) — never delete or
   rewrite them; `gc` only removes directories holding a `meta.json`. Pipeline:
   `lockfile/` (Cargo.lock, package-lock v1–3, pnpm 5/6/9, bun.lock, yarn,
-  go.mod[+go.sum]) → `locate/` (`$CARGO_HOME` registry/git checkouts, project
-  `vendor/`, `node_modules` only when the installed version matches,
-  `$GOMODCACHE`; never the network; not found = `unavailable`, not an error;
+  go.mod[+go.sum], composer.lock) → `locate/` (`$CARGO_HOME` registry/git
+  checkouts, project `vendor/`, `node_modules` only when the installed
+  version matches, `$GOMODCACHE`, Composer's `vendor/<vendor>/<name>` —
+  keyed by the version `vendor/composer/installed.json` says is installed,
+  not the lock's: a checkout's `vendor/` often lags its lock (foundations2:
+  74 of 195, laravel/framework among them), and PHP runs `vendor/`;
+  `dev-x`/`9.x-dev` keyed by commit; never the network; not found = `unavailable`, not an error;
   path deps are recorded as `path` for the atlas, never built) → `scope.rs`
   (library sources only; file/source-byte budgets, then time and DB-size
   budgets enforced during extraction → `partial`, never a failure; generated
@@ -602,6 +625,12 @@ cargo test --workspace
   budget `CODEGRAPH_DEPS_BUDGET_MS`, default 5 min; it drains every
   project's queue) — direct dependencies only unless `CODEGRAPH_DEPS_ALL=1`
   (code calls its direct deps' APIs; `deps build --all` builds the rest).
+  A transitive Composer package counts as direct when the project's PHP
+  `use` imports or `\A\B` names (from its index) fall under one of its
+  autoload namespaces (`project::mark_imported_composer_packages`; PHP may
+  use any installed class): foundations2 +14 packages (Filament
+  forms/tables, symfony/*), +28 MiB, 11 s of builds, 1,530 of the 1,771
+  refs only all-packages builds resolved.
   Never from MCP or the prompt hook.
   `CODEGRAPH_NO_BACKGROUND_SYNC=1` stops the spawn, `CODEGRAPH_DEPS=0`
   the whole hook. **The toolchain's library** (`deps/toolchain.rs`,
@@ -1214,7 +1243,7 @@ be restored). In-project `edges` and in-project results are untouched: the
 external pass only reads `unresolved_refs`, and the in-project contexts'
 `ResolutionContext::foreign_types()` is `None`.
 
-- **Rust only** (`external/rust/`): paths and `use`d names go to the crate
+- **Rust** (`external/rust/`): paths and `use`d names go to the crate
   their first segment names (`crate::…` from its lib root via
   `match_rust_path`, then another crate's `pub use` ≤2 hops — at the root
   or through a module's own `pub use self::…` chain (≤4 in-crate hops:
@@ -1232,7 +1261,7 @@ external pass only reads `unresolved_refs`, and the in-project contexts'
   `cfg` twins count as one item. Private methods are admitted only inside a
   `trait`/`impl … for` (the index records trait-impl methods without `pub`).
   All of that is the fallback: **a graph with a rustdoc API index answers
-  from it alone** (`external/rust/api.rs`, `EXTERNAL_RESOLUTION_VERSION` 2).
+  from it alone** (`external/rust/api.rs`; `EXTERNAL_RESOLUTION_VERSION` 3).
   Paths walk its public paths (+ `defined`), `External` re-exports and
   `globs` hop across crates' indexes (≤8; a glob needs exactly one crate
   to answer), a trailing member is a variant, the one inherent item, else
@@ -1285,6 +1314,30 @@ external pass only reads `unresolved_refs`, and the in-project contexts'
   50-crate beliefs sample: std sites 1,503 → 3,459, beliefs 3 → 8.
   Pass time on codegraph-rs ~1.3 s (API indexes ~11 MB, loaded once per
   process).
+- **PHP into Composer shards** (`external/php/`; PHP references are examined
+  once a Composer shard is reachable): a class the project does not define
+  (`php_classes::resolve_class_name` → `External(fqn)`) is looked up in the
+  package whose `composer.json` `psr-4`/`psr-0` prefix holds it (classmap
+  packages for any class), its methods PHP's way across packages (lineage,
+  vendor traits, `external_parent`, ≤8 hops). Resolved: vendor `Class::m()`
+  (`qualified-name`, 0.9); what a project class inherits from a vendor
+  ancestor/trait — `$this->m()` (the call site's text starts `$this->`;
+  a bare name is recorded for both), `Job::dispatch()`, `parent::m()`
+  (`inherited`, 0.9); calls a vendor class forwards by
+  `__callStatic`/`__call` to the classes its docblocks name, `@see`
+  (static only) then `@mixin`, a class's method before an interface's,
+  `Testing` namespaces (fakes) last (`forwarded`, 0.75 — Laravel facades
+  and managers from vendor code, no facade table: `Auth::login` →
+  `SessionGuard::login`, `DB::table` → `Connection::table`); `phpFunction`
+  calls by `php_functions::candidate_names` to the one function of that
+  qualified name in a package's `autoload.files` (`function`, 0.9:
+  `collect`, `Safe\preg_match` only where `use function` imports it);
+  `extends`/`implements`/`new` of vendor classes (0.95). Measured (2026-10):
+  unresolved PHP refs foundations2 37,196 → 28,062 with composer.json's
+  direct deps' shards (39, 212 MiB, 3 min build) → 26,532 with imported
+  transitive ones (53) → 26,291 with all (+154, 127 MiB, 2.3 min), monica 21,760 → 12,909
+  (49, 122 MiB, 2 min) → 12,423 (+156, 141 MiB); pass ~3 s; 100 sampled
+  edges all right; in-project edges unchanged.
 - **When**: CLI `init|index|sync` after registration (full mode), the file
   watcher (incremental: only that sync's leftovers), and the detached `sync`
   that `deps build` queues for projects using a shard it built

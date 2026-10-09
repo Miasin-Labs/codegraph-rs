@@ -1838,6 +1838,27 @@ impl CodeGraph {
         self.queries.get_outgoing_external_edges(node_ids)
     }
 
+    /// The calls and instantiations inside `node_ids` that resolved to
+    /// nothing — in this project or another graph.
+    pub fn get_unresolved_calls_from(
+        &self,
+        node_ids: &[String],
+    ) -> Result<Vec<UnresolvedReference>> {
+        self.queries.get_unresolved_calls_from(node_ids)
+    }
+
+    /// The unresolved calls and instantiations that call `name` (bare or
+    /// after a receiver/qualifier). Scans the unresolved references once.
+    pub fn get_unresolved_calls_named(&self, name: &str) -> Result<Vec<UnresolvedReference>> {
+        self.queries.get_unresolved_calls_named(name)
+    }
+
+    /// The `import` nodes of a file.
+    pub fn get_imports_in_file(&self, file_path: &str) -> Result<Vec<Node>> {
+        self.queries
+            .get_nodes_by_file_and_kind(file_path, NodeKind::Import)
+    }
+
     /// Calculate the impact radius of a node.
     ///
     /// Returns all nodes that could be affected by changes to this node.
