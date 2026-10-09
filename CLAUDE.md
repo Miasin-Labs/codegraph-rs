@@ -424,6 +424,12 @@ Detail: docs/architecture/analyze.md (and compiler-detector.md).
 - **Every YAML rule carries `examples: {bad, good}`**, run by `--check` with
   no index; built-ins (`rules/builtin/*.yaml`) are tested by
   `rules_builtin_examples_pass`. Skill: `.claude/skills/rule-author/SKILL.md`.
+- **Verdicts outlive sweeps** (`rules/verdicts/`): a finding's id hashes rule +
+  file + enclosing function + the reported code without whitespace (never the
+  line); `findings judge <id> tp|fp|wontfix` stores it in
+  `~/.codegraph/findings.db` keyed by git remote; sweeps hide fp/wontfix unless
+  `--all`; precision comes from `findings stats`, never from rule YAML (rules
+  carry `provenance` only). Evidence: docs/evidence.md#finding-verdicts.
 - **Unresolved or unknown = NOT reached** (`bugs/reach.rs`); `resolves-to`
   sees an unresolved call as `<unresolved>`.
 - **Taint sweeps are bounded** (`BugsOptions::taint_budget`: ops, steps,

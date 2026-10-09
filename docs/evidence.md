@@ -250,6 +250,14 @@ findings, 11 real (impersonate any user, unscoped Orion models, policies, form
 downloads), 3 shared reference data; monica 1 (re-checked in the service) —
 131 before `can:` middleware counted.
 
+
+### Finding verdicts
+
+The 15 hand-judged `laravel-unscoped-model-lookup` findings of the IDOR audit (foundations2 14, monica 1;
+11 tp, 4 fp) were seeded as verdicts: `codegraph findings stats` → 73% (11 tp, 4 fp, 2 projects). A re-run
+hides the 4 fps (foundations2 37 → 34 findings, monica 4 → 3; `--all` restores them). After 5 lines were
+inserted above a judged lookup and its call was reformatted, the id was unchanged and the finding stayed fp.
+The store held 32 KB after the seed (2026-10).
 ### Compiler detector
 
 Measured: restriction lints were ~all guarded code on rms, codegraph-rs and 84
