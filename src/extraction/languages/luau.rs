@@ -1,7 +1,5 @@
 //! Luau language extraction config.
 //!
-//! Ported from `src/extraction/languages/luau.ts`.
-//!
 //! Luau (https://luau.org) is a gradually-typed superset of Lua. The
 //! tree-sitter-luau grammar reuses the same node names as the Lua grammar
 //! (function_declaration, variable_declaration, function_call,
@@ -11,22 +9,21 @@
 //!   - typed parameters and return types        → richer signatures
 //!
 //! require detection, receiver-splitting (t.f / t:m → methods), and local
-//! variable extraction are inherited unchanged from LuaExtractor (the TS
-//! `...luaExtractor` spread becomes explicit delegation). The shared
-//! `extractVariable` core branch is gated on `lua` || `luau`.
+//! variable extraction are delegated unchanged to LuaExtractor. The shared
+//! variable-extraction core branch is gated on `lua` || `luau`.
 
 use super::lua::LuaExtractor;
 use super::named_children;
 use crate::extraction::tree_sitter_helpers::{get_child_by_field, get_node_text};
 use crate::extraction::tree_sitter_types::{ExtractorContext, LanguageExtractor, SyntaxNode};
 
-/// Delegation target for the inherited (spread) Lua hooks.
+/// Delegation target for the hooks inherited from Lua.
 static LUA: LuaExtractor = LuaExtractor;
 
 pub struct LuauExtractor;
 
 impl LanguageExtractor for LuauExtractor {
-    // --- inherited from luaExtractor (TS object spread) ---
+    // --- delegated to LuaExtractor ---
     fn function_types(&self) -> &[&str] {
         LUA.function_types()
     }

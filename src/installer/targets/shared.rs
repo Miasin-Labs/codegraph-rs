@@ -1,7 +1,7 @@
 //! Helpers shared across `AgentTarget` implementations.
 //!
-//! Lifted from the original `config-writer.ts` so each target can
-//! compose them without inheritance. Kept deliberately small — the
+//! Free functions so each target can compose them without
+//! inheritance. Kept deliberately small — the
 //! targets are different enough (JSON vs TOML vs Markdown, varying
 //! idempotency markers) that a base class would force the awkward
 //! shape onto everyone.
@@ -20,9 +20,9 @@ use crate::installer::instructions_template::{
     CODEGRAPH_SECTION_START,
 };
 
-/// Node `os.homedir()` parity: `$HOME` first on POSIX (`%USERPROFILE%`
-/// on Windows), falling back to the OS account database. The test
-/// suite redirects home via these env vars, same as the TS suite.
+/// `$HOME` first on POSIX (`%USERPROFILE%` on Windows), falling back to
+/// the OS account database. The test suite redirects home via these env
+/// vars.
 pub(crate) fn home_dir() -> PathBuf {
     #[cfg(windows)]
     {
@@ -43,7 +43,7 @@ pub(crate) fn home_dir() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Node `process.cwd()` parity.
+/// The current directory, or `.` when it cannot be read.
 pub(crate) fn cwd() -> PathBuf {
     env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
@@ -55,7 +55,8 @@ pub(crate) fn nonblank_env_path(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// JS truthiness for a JSON value (`!!config.mcpServers?.codegraph`).
+/// Whether a JSON value counts as set: anything but `null`, `false`, `0`
+/// and `""`.
 pub(crate) fn is_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -64,6 +65,97 @@ pub(crate) fn is_truthy(value: &Value) -> bool {
         Value::String(s) => !s.is_empty(),
         Value::Array(_) | Value::Object(_) => true,
     }
+}
+
+/// Whether `config.<wrapper>.codegraph` is set (JS truthiness).
+pub(crate) fn has_codegraph_entry(config: &Map<String, Value>, wrapper: &str) -> bool {
+    config
+        .get(wrapper)
+        .and_then(|servers| servers.get("codegraph"))
+        .is_some_and(is_truthy)
+}
+
+/// The wrapper key most JSON agent configs keep MCP servers under.
+pub(crate) const MCP_SERVERS: &str = "mcpServers";
+
+/// Whether the JSON config at `file` has a `mcpServers.codegraph` entry.
+pub(crate) fn mcp_servers_configured(file: &Path) -> bool {
+    has_codegraph_entry(&read_json_file(file), MCP_SERVERS)
+}
+
+/// Set `mcpServers.codegraph` in the JSON config at `file` to `entry`,
+/// keeping every other key. `Unchanged` when the entry already matches.
+pub(crate) fn write_mcp_servers_entry(file: &Path, entry: Value) -> FileWrite {
+    let mut config = read_json_file(file);
+    let path = file.to_path_buf();
+    if config
+        .get(MCP_SERVERS)
+        .and_then(|servers| servers.get("codegraph"))
+        .is_some_and(|before| json_deep_equal(before, &entry))
+    {
+        return FileWrite {
+            path,
+            action: FileAction::Unchanged,
+        };
+    }
+    let action = if file.exists() {
+        FileAction::Updated
+    } else {
+        FileAction::Created
+    };
+    if !matches!(config.get(MCP_SERVERS), Some(Value::Object(_))) {
+        config.insert(MCP_SERVERS.to_string(), Value::Object(Map::new()));
+    }
+    if let Some(Value::Object(servers)) = config.get_mut(MCP_SERVERS) {
+        servers.insert("codegraph".to_string(), entry);
+    }
+    write_json_file(file, &config);
+    FileWrite { path, action }
+}
+
+/// What [`remove_mcp_servers_entry`] does with a config file it empties.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WhenEmptied {
+    /// Leave `{}` behind — the file belongs to the agent.
+    Keep,
+    /// Delete the file — nothing of the user's is left in it.
+    Delete,
+}
+
+/// Drop `mcpServers.codegraph` (and an emptied `mcpServers`) from the JSON
+/// config at `file`, keeping every other key. `NotFound` when absent.
+pub(crate) fn remove_mcp_servers_entry(file: &Path, when_emptied: WhenEmptied) -> FileWrite {
+    let path = file.to_path_buf();
+    let mut config = read_json_file(file);
+    if !has_codegraph_entry(&config, MCP_SERVERS) {
+        return FileWrite {
+            path,
+            action: FileAction::NotFound,
+        };
+    }
+    if let Some(Value::Object(servers)) = config.get_mut(MCP_SERVERS) {
+        servers.remove("codegraph");
+        if servers.is_empty() {
+            config.remove(MCP_SERVERS);
+        }
+    }
+    if config.is_empty() && when_emptied == WhenEmptied::Delete {
+        let _ = fs::remove_file(file);
+    } else {
+        write_json_file(file, &config);
+    }
+    FileWrite {
+        path,
+        action: FileAction::Removed,
+    }
+}
+
+/// `print_config` text: the `{ <wrapper>: { codegraph: entry } }` snippet
+/// to add to `file`.
+pub(crate) fn json_config_snippet(file: &Path, wrapper: &str, entry: Value) -> String {
+    let snippet = serde_json::to_string_pretty(&json!({ wrapper: { "codegraph": entry } }))
+        .unwrap_or_default();
+    format!("# Add to {}\n\n{snippet}\n", file.display())
 }
 
 /// The MCP-server config block codegraph injects. Same shape across
@@ -111,9 +203,8 @@ pub fn read_json_file(file_path: &Path) -> Map<String, Value> {
     };
     match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(map)) => map,
-        // Valid JSON that isn't an object — treat as empty config (the
-        // TS code would misbehave here too; nothing downstream supports
-        // a non-object root).
+        // Valid JSON that isn't an object — treat as empty config
+        // (nothing downstream supports a non-object root).
         Ok(_) => Map::new(),
         Err(err) => {
             warn_unparseable(file_path, &err.to_string());
@@ -157,7 +248,7 @@ pub fn atomic_write_file_sync(file_path: &Path, content: &str) -> std::io::Resul
 
 /// Atomic JSON write. Trailing newline matches the convention every
 /// existing target had — preserves diff-friendly file shape.
-/// 2-space indent — `JSON.stringify(data, null, 2)` parity.
+/// 2-space indent.
 pub fn write_json_file(file_path: &Path, data: &Map<String, Value>) {
     let body = serde_json::to_string_pretty(&Value::Object(data.clone()))
         .unwrap_or_else(|_| "{}".to_string());
@@ -219,13 +310,25 @@ fn jsonc_to_serde(value: jsonc_parser::JsonValue<'_>) -> Value {
     }
 }
 
-pub(crate) fn upsert_jsonc_entry(
-    file_path: &Path,
-    wrapper: &str,
-    key: &str,
-    after: &Value,
-    input: CstInputValue,
-) -> FileWrite {
+/// A JSON value as `jsonc-parser` CST input, key order preserved.
+pub(crate) fn cst_input(value: &Value) -> CstInputValue {
+    match value {
+        Value::Null => CstInputValue::Null,
+        Value::Bool(b) => CstInputValue::Bool(*b),
+        Value::Number(n) => CstInputValue::Number(n.to_string()),
+        Value::String(s) => CstInputValue::String(s.clone()),
+        Value::Array(items) => CstInputValue::Array(items.iter().map(cst_input).collect()),
+        Value::Object(map) => CstInputValue::Object(
+            map.iter()
+                .map(|(key, value)| (key.clone(), cst_input(value)))
+                .collect(),
+        ),
+    }
+}
+
+/// Set `<wrapper>.codegraph` in the JSONC config at `file_path` to `entry`
+/// through the CST, so comments and formatting outside it survive.
+pub(crate) fn upsert_jsonc_entry(file_path: &Path, wrapper: &str, entry: &Value) -> FileWrite {
     let existed = file_path.exists();
     let mut text = read_jsonc_file(file_path);
     if text.trim().is_empty() {
@@ -234,8 +337,8 @@ pub(crate) fn upsert_jsonc_entry(
     let config = parse_jsonc_object(&text);
     if config
         .get(wrapper)
-        .and_then(|value| value.get(key))
-        .is_some_and(|before| json_deep_equal(before, after))
+        .and_then(|value| value.get("codegraph"))
+        .is_some_and(|before| json_deep_equal(before, entry))
     {
         return FileWrite {
             path: file_path.to_path_buf(),
@@ -249,10 +352,10 @@ pub(crate) fn upsert_jsonc_entry(
     });
     let object = root.object_value_or_set();
     let entries = object.object_value_or_set(wrapper);
-    match entries.get(key) {
-        Some(property) => property.set_value(input),
+    match entries.get("codegraph") {
+        Some(property) => property.set_value(cst_input(entry)),
         None => {
-            entries.append(key, input);
+            entries.append("codegraph", cst_input(entry));
         }
     }
     let _ = atomic_write_file_sync(file_path, &root.to_string());
@@ -266,21 +369,11 @@ pub(crate) fn upsert_jsonc_entry(
     }
 }
 
-pub(crate) fn remove_jsonc_entry(file_path: &Path, wrapper: &str, key: &str) -> FileWrite {
-    if !file_path.exists() {
-        return FileWrite {
-            path: file_path.to_path_buf(),
-            action: FileAction::NotFound,
-        };
-    }
+/// Drop `<wrapper>.codegraph` (and an emptied `<wrapper>`) from the JSONC
+/// config at `file_path` through the CST. `NotFound` when absent.
+pub(crate) fn remove_jsonc_entry(file_path: &Path, wrapper: &str) -> FileWrite {
     let text = read_jsonc_file(file_path);
-    let config = parse_jsonc_object(&text);
-    if !config
-        .get(wrapper)
-        .and_then(|value| value.get(key))
-        .map(is_truthy)
-        .unwrap_or(false)
-    {
+    if !has_codegraph_entry(&parse_jsonc_object(&text), wrapper) {
         return FileWrite {
             path: file_path.to_path_buf(),
             action: FileAction::NotFound,
@@ -300,7 +393,7 @@ pub(crate) fn remove_jsonc_entry(file_path: &Path, wrapper: &str, key: &str) -> 
             .get(wrapper)
             .and_then(|property| property.object_value())
         {
-            if let Some(property) = entries.get(key) {
+            if let Some(property) = entries.get("codegraph") {
                 property.remove();
             }
             if entries.properties().is_empty() {
@@ -389,6 +482,15 @@ pub fn upsert_instructions_entry(file_path: &Path) -> FileWrite {
     FileWrite {
         path: file_path.to_path_buf(),
         action,
+    }
+}
+
+/// Strip the CodeGraph block from an agent instructions file, preserving
+/// everything around it.
+pub(crate) fn remove_instructions_entry(file_path: &Path) -> FileWrite {
+    FileWrite {
+        path: file_path.to_path_buf(),
+        action: remove_marked_section(file_path, CODEGRAPH_SECTION_START, CODEGRAPH_SECTION_END),
     }
 }
 

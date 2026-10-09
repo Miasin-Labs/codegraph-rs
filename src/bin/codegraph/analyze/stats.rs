@@ -6,8 +6,6 @@ use super::{
     error_msg,
     format_number,
     info,
-    js_to_fixed,
-    parse_int_js,
     print_report_json,
     process,
     resolve_project_path,
@@ -17,7 +15,7 @@ use super::{
 /// codegraph analyze stats [--estimate-reachability]
 pub(crate) fn cmd_analyze_stats(
     estimate_reachability: bool,
-    top_arg: &str,
+    top: usize,
     path_arg: Option<&str>,
     no_cache: bool,
     json: bool,
@@ -26,7 +24,6 @@ pub(crate) fn cmd_analyze_stats(
 
     let body = || -> Result<(), String> {
         let bridged = bridge_project(&project_path, no_cache, json)?;
-        let top = parse_int_js(top_arg).unwrap_or(10).max(1) as usize;
         let report = analysis_reports::stats_report(&bridged.graph, estimate_reachability, top);
 
         if json {
@@ -86,10 +83,8 @@ pub(crate) fn cmd_analyze_stats(
                     "  {} {}",
                     white(&entry.symbol.name),
                     dim(&format!(
-                        "reaches {}, reached by {} ({})",
-                        js_to_fixed(entry.descendants, 0),
-                        js_to_fixed(entry.ancestors, 0),
-                        entry.symbol.file
+                        "reaches {:.0}, reached by {:.0} ({})",
+                        entry.descendants, entry.ancestors, entry.symbol.file
                     ))
                 );
             }

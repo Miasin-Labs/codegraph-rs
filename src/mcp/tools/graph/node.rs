@@ -10,7 +10,15 @@ use serde_json::{Map, Value};
 use super::super::context::ToolHandler;
 use super::super::context::notices::stale_slice_notice;
 use super::super::format::{is_container_node_kind, mcp_output_budget, number_source_lines};
-use super::super::output::{NodeDetailOutput, NodeOutput, SymbolRef, SymbolRow, fit_node_payload};
+use super::super::output::{
+    CallRow,
+    EdgeNote,
+    NodeDetailOutput,
+    NodeOutput,
+    SymbolRow,
+    UnresolvedRow,
+    fit_node_payload,
+};
 use super::super::schema::ToolResult;
 use super::federated::graph_arg;
 use super::node_file::FileViewRequest;
@@ -20,6 +28,7 @@ use crate::error::Result;
 use crate::extraction::is_value_sensitive_language;
 use crate::federation::GraphSet;
 use crate::mcp::explore_session::{ProjectState, SESSION_ARG, range_already_sent};
+use crate::resolution::unresolved_calls::{UnresolvedCall, unresolved_calls};
 use crate::types::{Node, NodeRef};
 use crate::utils::resolve_existing_path_within_root_real;
 
@@ -259,17 +268,17 @@ impl ToolHandler {
         if already_sent {
             code = None;
         }
-        let (callers, callees) = self.trail_refs(cg, node)?;
+        let trail = self.trail_refs(cg, node)?;
         let mut text = self.format_node_details(node, code.as_deref(), outline.as_deref());
         if already_sent {
             text.push_str(&already_sent_note(&node.file_path));
         }
-        text.push_str(&self.format_trail_refs(node, &callers, &callees));
+        text.push_str(&self.format_trail_refs(node, &trail));
         let mut detail = NodeDetailOutput::bare(SymbolRow::new(node));
         detail.code = code;
         detail.already_sent = already_sent;
         detail.outline = outline;
-        attach_trail(&mut detail, &callers, &callees);
+        attach_trail(&mut detail, &trail);
         if let Some(fed) = fed {
             text.push_str(&attach_external(fed, cg, node, &mut detail)?);
         }
@@ -298,7 +307,7 @@ impl ToolHandler {
             && source.lines().count() <= MAX_LINES;
         let already_sent = embed && was_sent(cg, prior, &node.file_path, 1, source);
         let code = (embed && !already_sent).then(|| source.to_string());
-        let (callers, callees) = self.trail_refs(cg, node)?;
+        let trail = self.trail_refs(cg, node)?;
         let mut lines = vec![
             format!("## {} ({})", node.name, node.kind.as_str()),
             String::new(),
@@ -330,13 +339,13 @@ impl ToolHandler {
                 node.file_path, node.file_path
             ));
         }
-        lines.push(self.format_trail_refs(node, &callers, &callees));
+        lines.push(self.format_trail_refs(node, &trail));
         let mut detail = NodeDetailOutput::bare(SymbolRow::new(node));
         // The current file is shown whole, from line 1.
         detail.code_start_line = code.as_ref().filter(|_| node.start_line != 1).map(|_| 1);
         detail.code = code;
         detail.already_sent = already_sent;
-        attach_trail(&mut detail, &callers, &callees);
+        attach_trail(&mut detail, &trail);
         if let Some(fed) = fed {
             lines.push(attach_external(fed, cg, node, &mut detail)?);
         }
@@ -347,7 +356,7 @@ impl ToolHandler {
         })
     }
 
-    fn trail_refs(&self, cg: &CodeGraph, node: &Node) -> Result<(Vec<NodeRef>, Vec<NodeRef>)> {
+    fn trail_refs(&self, cg: &CodeGraph, node: &Node) -> Result<Trail> {
         let collect = |edges: Vec<NodeRef>| -> Vec<NodeRef> {
             let mut seen: HashSet<String> = HashSet::new();
             seen.insert(node.id.clone());
@@ -359,13 +368,20 @@ impl ToolHandler {
             }
             out
         };
-        let callers = collect(cg.get_callers(&node.id, None)?);
-        let callees = collect(cg.get_callees(&node.id, None)?);
-        Ok((callers, callees))
+        Ok(Trail {
+            callers: collect(cg.get_callers(&node.id, None)?),
+            callees: collect(cg.get_callees(&node.id, None)?),
+            unresolved: unresolved_calls(cg, std::slice::from_ref(&node.id))?,
+        })
     }
 
-    fn format_trail_refs(&self, node: &Node, callers: &[NodeRef], callees: &[NodeRef]) -> String {
-        if callees.is_empty() && callers.is_empty() {
+    fn format_trail_refs(&self, node: &Node, trail: &Trail) -> String {
+        let Trail {
+            callers,
+            callees,
+            unresolved,
+        } = trail;
+        if callees.is_empty() && callers.is_empty() && unresolved.is_empty() {
             return String::new();
         }
         let fmt = |e: &NodeRef| -> String {
@@ -373,9 +389,15 @@ impl ToolHandler {
                 "{} ({}:{})",
                 e.node.name, e.node.file_path, e.node.start_line
             );
+            let note = EdgeNote::of(&e.edge);
+            let guess = if note.confidence.is_some() {
+                note.text()
+            } else {
+                String::new()
+            };
             match self.synth_edge_note(Some(&e.edge)) {
-                Some(synth) => format!("{} [{}]", base, synth.compact),
-                None => base,
+                Some(synth) => format!("{base} [{}]{guess}", synth.compact),
+                None => format!("{base}{guess}"),
             }
         };
         let list = |refs: &[NodeRef]| -> String {
@@ -397,11 +419,39 @@ impl ToolHandler {
         if !callees.is_empty() {
             lines.push(format!("Calls: {}", list(callees)));
         }
+        if !unresolved.is_empty() {
+            lines.push(format!("Unresolved calls: {}", unresolved_list(unresolved)));
+        }
         if !callers.is_empty() {
             lines.push(format!("Called by: {}", list(callers)));
         }
         lines.join("\n")
     }
+}
+
+/// A definition's callers and callees, and its calls that resolved to
+/// nothing.
+struct Trail {
+    callers: Vec<NodeRef>,
+    callees: Vec<NodeRef>,
+    unresolved: Vec<UnresolvedCall>,
+}
+
+/// `name (lines) [external]`, the first [`TRAIL_CAP`], the rest counted.
+fn unresolved_list(calls: &[UnresolvedCall]) -> String {
+    let mut listed: Vec<String> = calls
+        .iter()
+        .take(TRAIL_CAP)
+        .map(|call| {
+            let lines: Vec<String> = call.lines.iter().map(u32::to_string).collect();
+            let status = if call.external { "external" } else { "unknown" };
+            format!("{} ({}) [{status}]", call.name, lines.join(", "))
+        })
+        .collect();
+    if calls.len() > TRAIL_CAP {
+        listed.push(format!("+{} more", calls.len() - TRAIL_CAP));
+    }
+    listed.join(", ")
 }
 
 /// Keep the definitions the caller pinned by `file` and/or `line`; never
@@ -491,17 +541,24 @@ pub(super) fn already_sent_note(file: &str) -> String {
     )
 }
 
-fn attach_trail(detail: &mut NodeDetailOutput, callers: &[NodeRef], callees: &[NodeRef]) {
-    let refs = |list: &[NodeRef]| -> Vec<SymbolRef> {
+fn attach_trail(detail: &mut NodeDetailOutput, trail: &Trail) {
+    let rows = |list: &[NodeRef]| -> Vec<CallRow> {
         list.iter()
             .take(TRAIL_CAP)
-            .map(|item| SymbolRef::from(&item.node))
+            .map(|item| CallRow::reached(&item.node, &item.edge))
             .collect()
     };
-    detail.callers = refs(callers);
-    detail.callers_omitted = callers.len().saturating_sub(TRAIL_CAP);
-    detail.callees = refs(callees);
-    detail.callees_omitted = callees.len().saturating_sub(TRAIL_CAP);
+    detail.callers = rows(&trail.callers);
+    detail.callers_omitted = trail.callers.len().saturating_sub(TRAIL_CAP);
+    detail.callees = rows(&trail.callees);
+    detail.callees_omitted = trail.callees.len().saturating_sub(TRAIL_CAP);
+    detail.unresolved = trail
+        .unresolved
+        .iter()
+        .take(TRAIL_CAP)
+        .map(|call| UnresolvedRow::new(call, None))
+        .collect();
+    detail.unresolved_omitted = trail.unresolved.len().saturating_sub(TRAIL_CAP);
 }
 
 fn current_source_if_stale(cg: &CodeGraph, file_path: &str) -> Option<String> {

@@ -1,9 +1,9 @@
 use super::{FileRecord, dim, get_glyphs};
 
-/// Tree node for `printFileTree`.
+/// Tree node for [`print_file_tree`].
 struct TreeNode {
     name: String,
-    /// Insertion-ordered children (TS `Map`); render sorts dirs-first by name.
+    /// Children in insertion order; render sorts dirs-first by name.
     children: Vec<TreeNode>,
     file: Option<(String, u32)>, // (language, node_count)
 }
@@ -22,7 +22,7 @@ impl TreeNode {
     }
 }
 
-/// Print files as a tree (TS `printFileTree`).
+/// Print files as a tree.
 pub(crate) fn print_file_tree(
     files: &[FileRecord],
     include_metadata: bool,

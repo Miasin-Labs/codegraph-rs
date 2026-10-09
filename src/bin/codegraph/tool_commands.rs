@@ -12,6 +12,7 @@ use codegraph::mcp::daemon_registry::{
     stop_daemon_at,
 };
 use codegraph::telemetry::{TELEMETRY_DOCS, Telemetry, TelemetryDecision};
+use codegraph::utils::now_ms;
 use codegraph::{CodeGraph, OpenOptions};
 use serde_json::{Map, Value};
 
@@ -21,8 +22,6 @@ use super::{
     get_codegraph_dir,
     info,
     is_initialized,
-    now_ms,
-    parse_int_js,
     process,
     resolve_project_path,
     resolve_project_path_quiet,
@@ -54,10 +53,10 @@ fn execute_and_print(tool: &str, args: Value, path_arg: Option<&str>) -> Result<
     Ok(!failed)
 }
 
-pub(crate) fn cmd_explore(query_parts: &[String], path_arg: Option<&str>, max_files: Option<&str>) {
+pub(crate) fn cmd_explore(query_parts: &[String], path_arg: Option<&str>, max_files: Option<u64>) {
     let mut args = Map::new();
     args.insert("query".to_string(), Value::String(query_parts.join(" ")));
-    if let Some(max_files) = max_files.and_then(parse_int_js) {
+    if let Some(max_files) = max_files {
         args.insert("maxFiles".to_string(), Value::from(max_files));
     }
     match execute_and_print("codegraph_explore", Value::Object(args), path_arg) {
@@ -74,8 +73,8 @@ pub(crate) fn cmd_node(
     name: Option<&str>,
     path_arg: Option<&str>,
     file: Option<&str>,
-    offset: Option<&str>,
-    limit: Option<&str>,
+    offset: Option<u64>,
+    limit: Option<u64>,
     symbols_only: bool,
     graph: Option<&str>,
 ) {
@@ -100,10 +99,10 @@ pub(crate) fn cmd_node(
             args.insert("includeCode".to_string(), Value::Bool(true));
         }
     }
-    if let Some(offset) = offset.and_then(parse_int_js) {
+    if let Some(offset) = offset {
         args.insert("offset".to_string(), Value::from(offset));
     }
-    if let Some(limit) = limit.and_then(parse_int_js) {
+    if let Some(limit) = limit {
         args.insert("limit".to_string(), Value::from(limit));
     }
     if symbols_only {

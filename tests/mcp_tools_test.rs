@@ -10,6 +10,7 @@ include!("mcp_tools_test/stale_slice.rs");
 include!("mcp_tools_test/adaptive.rs");
 include!("mcp_tools_test/blast_radius.rs");
 include!("mcp_tools_test/callers_targets.rs");
+include!("mcp_tools_test/blind_spots.rs");
 include!("mcp_tools_test/allowlist.rs");
 include!("mcp_tools_test/files_path_filter.rs");
 include!("mcp_tools_test/generated.rs");

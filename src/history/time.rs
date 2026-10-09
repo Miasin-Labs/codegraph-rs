@@ -2,8 +2,6 @@
 //! the Unix epoch (UTC). Agent stores write RFC 3339 text (Claude Code, JFC)
 //! or integer milliseconds (opencode); both land here.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 /// Milliseconds since the epoch of an RFC 3339 timestamp
 /// (`2026-09-17T12:34:56.789Z`, `…+02:00`, fractional seconds optional).
 /// `None` for anything else.
@@ -67,14 +65,6 @@ pub(crate) fn format_rfc3339_ms(ms: i64) -> String {
         rem % 3_600 / 60,
         rem % 60
     )
-}
-
-/// Current wall-clock time in epoch milliseconds.
-pub(crate) fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
 }
 
 /// Compact age of `ms` relative to `now` (`45s`, `12m`, `3h`, `2d`, `5w`).

@@ -1,6 +1,4 @@
 //! Objective-C language extraction config.
-//!
-//! Ported from `src/extraction/languages/objc.ts`.
 
 use super::{find_named_child, named_children};
 use crate::extraction::tree_sitter_helpers::{get_child_by_field, get_node_text};
@@ -169,7 +167,7 @@ impl LanguageExtractor for ObjcExtractor {
     }
 
     fn is_static(&self, node: SyntaxNode<'_>, source: &str) -> Option<bool> {
-        // TS: /^\s*\+/.test(node.text) — class methods start with `+`
+        // class methods start with `+`
         Some(get_node_text(node, source).trim_start().starts_with('+'))
     }
 

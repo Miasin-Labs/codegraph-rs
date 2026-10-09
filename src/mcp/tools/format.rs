@@ -15,7 +15,6 @@ pub(in crate::mcp::tools) use budget::{
     explore_line_numbers_enabled,
     json_len,
     mcp_output_budget,
-    now_ms,
     output_char_cap,
     rows_within_budget,
 };

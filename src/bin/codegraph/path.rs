@@ -12,8 +12,7 @@ use super::{PathBuf, error_msg, is_initialized, lexical_resolve, process};
 /// Nearest directory at or above `absolute` holding an index, or `absolute`
 /// itself when there is none (the command then fails with a helpful error).
 fn nearest_index_root(absolute: &Path) -> PathBuf {
-    // Walk up to the nearest initialized ancestor (the TS loop checks every
-    // parent up to and including the filesystem root).
+    // Every ancestor up to and including the filesystem root is checked.
     absolute
         .ancestors()
         .find(|ancestor| is_initialized(ancestor))
@@ -63,7 +62,8 @@ pub(crate) fn refuse_foreign_index(mismatch: &WorktreeIndexMismatch, quiet: bool
     process::exit(1);
 }
 
-/// `path.resolve(pathArg || process.cwd())` parity (no walk-up).
+/// `path_arg` resolved lexically against the cwd, or the cwd when absent or
+/// empty (no walk-up).
 pub(crate) fn resolve_absolute(path_arg: Option<&str>) -> PathBuf {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
     match path_arg {

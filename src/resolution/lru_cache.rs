@@ -1,14 +1,12 @@
-//! Simple LRU cache (port of `src/resolution/lru-cache.ts`).
+//! Simple LRU cache.
 //!
-//! The TS version is backed by JavaScript's insertion-ordered `Map`.
-//! Rust's `HashMap` has no iteration order, so this port keeps recency
-//! explicitly: each entry carries a monotonically increasing stamp and a
+//! `HashMap` has no iteration order, so recency is kept explicitly: each
+//! entry carries a monotonically increasing stamp and a
 //! `BTreeMap<stamp, key>` provides "first in iteration order" (= least
 //! recently used) in O(log n).
 //!
-//! Used by ReferenceResolver to bound the per-resolver caches that
-//! previously grew without limit and OOM'd on large codebases (20k+
-//! files). Each cache is sized independently — see the resolver for
+//! Used by ReferenceResolver to bound the per-resolver caches so they
+//! cannot OOM on large codebases (20k+ files). Each cache is sized independently — see the resolver for
 //! the chosen limits per cache type.
 //!
 //! Eviction is plain LRU: on `set`, if the cache is full, the
@@ -16,13 +14,9 @@
 //! entry to the most-recently-used position so hot keys survive
 //! eviction passes.
 //!
-//! API mapping from TS:
-//! - `get(key)` takes `&mut self` (refreshing recency is a mutation in
-//!   Rust; the TS `Map` hid it). Contexts exposing caches behind `&self`
-//!   should wrap the cache in a `RefCell`.
-//! - the `size` getter → [`LRUCache::len`].
-//! - the constructor throws on a non-positive `max` → `new` panics with
-//!   the same message (`max` is `usize`, so only `0` is invalid).
+//! `get(key)` takes `&mut self` because refreshing recency is a mutation.
+//! Contexts exposing caches behind `&self` should wrap the cache in a
+//! `RefCell`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
@@ -39,8 +33,7 @@ pub struct LRUCache<K, V> {
 
 impl<K: Eq + Hash + Clone, V> LRUCache<K, V> {
     /// # Panics
-    /// Panics if `max == 0` (TS: throws
-    /// `LRUCache max must be a positive finite number, got {max}`).
+    /// Panics if `max == 0`.
     pub fn new(max: usize) -> Self {
         if max == 0 {
             panic!("LRUCache max must be a positive finite number, got {max}");
@@ -53,7 +46,7 @@ impl<K: Eq + Hash + Clone, V> LRUCache<K, V> {
         }
     }
 
-    /// Number of entries currently cached (TS `size` getter).
+    /// Number of entries currently cached.
     pub fn len(&self) -> usize {
         self.store.len()
     }
@@ -65,7 +58,7 @@ impl<K: Eq + Hash + Clone, V> LRUCache<K, V> {
     /// Look up a key, refreshing its recency on a hit so hot keys survive
     /// eviction passes.
     pub fn get(&mut self, key: &K) -> Option<&V> {
-        // Refresh recency by re-stamping (TS: delete + re-insert).
+        // Refresh recency by re-stamping.
         let entry = self.store.get_mut(key)?;
         self.counter += 1;
         self.order.remove(&entry.0);
@@ -74,8 +67,7 @@ impl<K: Eq + Hash + Clone, V> LRUCache<K, V> {
         Some(&entry.1)
     }
 
-    /// Membership test WITHOUT refreshing recency (mirrors TS `has`,
-    /// which used `Map.has` and did not reorder).
+    /// Membership test WITHOUT refreshing recency.
     pub fn has(&self, key: &K) -> bool {
         self.store.contains_key(key)
     }
@@ -166,7 +158,7 @@ mod tests {
         let mut c = LRUCache::new(2);
         c.set("a".to_string(), 1);
         c.set("b".to_string(), 2);
-        // has() must NOT promote "a" (TS Map.has doesn't reorder).
+        // has() must NOT promote "a".
         assert!(c.has(&"a".to_string()));
         c.set("c".to_string(), 3); // still evicts "a"
         assert!(!c.has(&"a".to_string()));

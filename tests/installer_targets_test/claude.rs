@@ -175,3 +175,18 @@ fn claude_uninstall_strips_codegraph_from_mcp_json_and_legacy_claude_json() {
     assert!(legacy["mcpServers"].get("codegraph").is_none());
     assert!(legacy["mcpServers"]["other"].is_object());
 }
+
+#[test]
+fn claude_install_backs_up_corrupted_mcp_json() {
+    let env = TestEnv::new();
+    let mcp_json = env.cwd().join(".mcp.json");
+    fs::write(&mcp_json, "{ this is not valid json !!!").unwrap();
+
+    get_target("claude")
+        .unwrap()
+        .install(Location::Local, &no_allow());
+
+    let backup = PathBuf::from(format!("{}.backup", mcp_json.display()));
+    assert!(read(&backup).contains("this is not valid json"));
+    assert!(read_json(&mcp_json)["mcpServers"]["codegraph"].is_object());
+}

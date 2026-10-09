@@ -19,19 +19,14 @@ use super::progress::{
     aborted_error,
     emit,
     is_aborted,
-    now_ms,
 };
 use super::scan::{ScanSkipStats, scan_directory_with_config_stats};
 use crate::error::{CodeGraphError, Result};
-use crate::extraction::grammars::{
-    detect_language_with_overrides,
-    init_grammars,
-    is_file_level_only_language,
-    load_grammars_for_languages,
-};
-use crate::types::{ExtractionError, Language, Severity};
+use crate::extraction::grammars::{detect_language_with_overrides, is_file_level_only_language};
+use crate::types::{ExtractionError, Severity};
+use crate::utils::now_ms;
 
-/// Cap on how many unsupported extensions the report enumerates (TS: `.slice(0, 5)`).
+/// Cap on how many unsupported extensions the report enumerates.
 const TOP_UNSUPPORTED_EXTENSIONS: usize = 5;
 
 /// Summarize skipped-file stats for [`IndexResult`]. Returns `(None, None)` when
@@ -60,16 +55,12 @@ fn skip_summary(stats: &ScanSkipStats) -> (Option<usize>, Option<Vec<Unsupported
 impl<'a> ExtractionOrchestrator<'a> {
     /// Index all files in the project.
     ///
-    /// `signal`: cooperative abort flag (TS `AbortSignal`) — set to `true` to
-    /// abort. `verbose` is kept for signature parity; the TS verbose logs were
-    /// all worker-lifecycle messages that have no native equivalent.
+    /// `signal`: cooperative abort flag — set to `true` to abort.
     pub async fn index_all(
         &self,
         on_progress: Option<&dyn Fn(&IndexProgress)>,
         signal: Option<&AtomicBool>,
-        _verbose: bool,
     ) -> Result<IndexResult> {
-        init_grammars();
         let start_time = now_ms();
         let mut errors: Vec<ExtractionError> = Vec::new();
         let mut files_indexed = 0usize;
@@ -159,22 +150,6 @@ impl<'a> ExtractionOrchestrator<'a> {
                 current_file: None,
             },
         );
-
-        // Detect needed languages and load grammars (no-op shims natively;
-        // kept for call parity with the TS pipeline).
-        let mut needed_languages: Vec<Language> = Vec::new();
-        for f in &files {
-            let lang =
-                detect_language_with_overrides(f, None, self.project_config.extension_overrides());
-            if !needed_languages.contains(&lang) {
-                needed_languages.push(lang);
-            }
-        }
-        // .h files default to 'c' but may be C++ — ensure cpp grammar is loaded when c is needed
-        if needed_languages.contains(&Language::C) && !needed_languages.contains(&Language::Cpp) {
-            needed_languages.push(Language::Cpp);
-        }
-        load_grammars_for_languages(&needed_languages);
 
         // Parse/store pipeline: a producer task parses batches ahead while
         // this thread stores the previous batch's results into SQLite — parsing
@@ -289,8 +264,8 @@ impl<'a> ExtractionOrchestrator<'a> {
                     } => {
                         processed += 1;
 
-                        // Store in database (errors stored on the file record are
-                        // pre-filePath-fill, matching the TS serialization order).
+                        // Store in database. The errors stored on the file record
+                        // do not carry the `file_path` filled in below.
                         if !result.nodes.is_empty() || result.errors.is_empty() {
                             let language = detect_language_with_overrides(
                                 &item.file_path,
@@ -365,8 +340,6 @@ impl<'a> ExtractionOrchestrator<'a> {
                 current_file: None,
             },
         );
-
-        // (The TS WASM memory-error retry pass is N/A natively and was dropped.)
 
         Ok(IndexResult {
             success: files_indexed > 0 || !errors.iter().any(|e| e.severity == Severity::Error),

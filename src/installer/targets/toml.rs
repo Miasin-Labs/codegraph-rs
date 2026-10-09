@@ -17,7 +17,7 @@
 //!     elsewhere, our injection won't fix it but won't make it worse.
 //!   - Quotes string values with double quotes; escapes `\` and `"`.
 
-/// Value types supported by the narrow serializer (TS: `string | string[]`).
+/// Value types supported by the narrow serializer.
 #[derive(Debug, Clone)]
 pub enum TomlValue {
     String(String),
@@ -44,8 +44,7 @@ impl From<Vec<&str>> for TomlValue {
 
 /// Serialize key/value pairs into the body lines of a TOML table.
 /// Values supported: string, string[] — the codex MCP config only
-/// needs these two. (Order of entries is preserved, mirroring the TS
-/// `Object.entries` iteration of an object literal.)
+/// needs these two. Entry order is preserved.
 pub fn serialize_toml_table_body(values: &[(&str, TomlValue)]) -> String {
     let mut lines: Vec<String> = Vec::new();
     for (key, value) in values {

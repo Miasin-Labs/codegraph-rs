@@ -1,19 +1,8 @@
 //! Swift ↔ Objective-C bridge resolver.
 //!
 //! Closes the cross-language flow gap in mixed iOS codebases. The pure
-//! bridging name math lives in `../swift-objc-bridge.ts` in the TS tree;
+//! bridging name math lives in [`crate::resolution::swift_objc_bridge`];
 //! this file wires it into the resolution pipeline.
-//!
-//! Ported from `src/resolution/frameworks/swift-objc.ts`.
-//!
-//! NOTE (port workaround): at port time `crate::resolution::swift_objc_bridge`
-//! was an unported stub owned by another agent, so the two bridge-math
-//! functions this resolver needs (`swiftBaseNamesForObjcSelector`,
-//! `isObjcExposed`) are implemented here as private functions (faithful
-//! ports of `src/resolution/swift-objc-bridge.ts`). When
-//! `swift_objc_bridge.rs` lands, switch the two `bridge_*` private fns
-//! below to `use crate::resolution::swift_objc_bridge::{...}` and delete
-//! the local copies. See `notes/frameworks-systems.md`.
 //!
 //! **Two directions to close:**
 //!
@@ -40,11 +29,10 @@
 //! resolved reference (`resolvedBy: 'framework'`) with `confidence: 0.6`.
 
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
-
-use regex::Regex;
+use std::sync::Mutex;
 
 use crate::resolution::line_index::Lines;
+use crate::resolution::swift_objc_bridge::{is_objc_exposed, swift_base_names_for_objc_selector};
 use crate::resolution::types::{
     FrameworkResolver,
     ResolutionContext,
@@ -104,107 +92,6 @@ const GENERIC_NAMES: &[&str] = &[
 ];
 
 // =============================================================================
-// Private bridge math (faithful local port of swift-objc-bridge.ts — see the
-// module-level NOTE for why it lives here)
-// =============================================================================
-
-/// Lowercase the first character. Used in reverse: `setName:` setter ↔
-/// Swift property `name`.
-fn lower_first(s: &str) -> String {
-    let mut chars = s.chars();
-    match chars.next() {
-        Some(c) => c.to_lowercase().collect::<String>() + chars.as_str(),
-        None => String::new(),
-    }
-}
-
-/// Reverse: from an ObjC selector, return the candidate Swift base names
-/// the resolver should try when looking for the bridged Swift declaration.
-///
-/// Examples:
-///   `play`                 → ['play']
-///   `play:`                → ['play']
-///   `playWithSong:`        → ['play', 'playWithSong']  (insertion order: raw first)
-///   `initWithName:`        → ['init']                  (init is its own base name)
-///   `setName:`             → ['name', 'setName']       (could be a setter OR a regular func)
-fn bridge_swift_base_names_for_objc_selector(selector: &str) -> Vec<String> {
-    if selector.is_empty() {
-        return Vec::new();
-    }
-
-    // Strip trailing colons and split into keywords.
-    let keywords: Vec<&str> = selector.trim_end_matches(':').split(':').collect();
-    let first_keyword = keywords[0];
-    if first_keyword.is_empty() {
-        return Vec::new();
-    }
-
-    // Insertion-ordered set (mirrors the TS `Set`).
-    let mut candidates: Vec<String> = Vec::new();
-    let add = |candidates: &mut Vec<String>, c: String| {
-        if !candidates.contains(&c) {
-            candidates.push(c);
-        }
-    };
-
-    // Always a candidate: the raw first keyword. Covers
-    //   `play:`           → `play`
-    //   `play:by:`        → `play`
-    //   `playWithSong:`   → `playWithSong` (a literal Swift name)
-    //   `tableView:...:`  → `tableView`
-    add(&mut candidates, first_keyword.to_string());
-
-    // `initWith<X>:` and `initWith<X>:<more>:` always reduce to `init`.
-    if first_keyword.starts_with("initWith") {
-        add(&mut candidates, "init".to_string());
-    }
-
-    // Preposition-prefix patterns: `<base>(With|For|By|In|On|At|From|To|Of|As)<Cap>:`
-    // covers both Swift's @objc EXPORT rule (always "With") and Cocoa's
-    // IMPORTED selectors which use other prepositions natively (e.g.
-    // `objectForKey:`, `stringWithFormat:`, `compareTo:`,
-    // `imageNamed:inBundle:`). Strip to recover the Swift base name a caller
-    // would use (e.g. `object`, `string`, `compare`, `image`).
-    static PREPOSITION_RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^([a-z][a-zA-Z0-9]*?)(?:With|For|By|In|On|At|From|To|Of|As)[A-Z]").unwrap()
-    });
-    if let Some(caps) = PREPOSITION_RE.captures(first_keyword) {
-        if let Some(base) = caps.get(1) {
-            if !base.as_str().is_empty() {
-                add(&mut candidates, base.as_str().to_string());
-            }
-        }
-    }
-
-    // `setX:` could be a property setter — the Swift property is `x` (lowercase).
-    // Only fires for the obvious shape: `set` + capital letter + ':' (one param).
-    static SET_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^set[A-Z]").unwrap());
-    if keywords.len() == 1 && SET_RE.is_match(first_keyword) && selector.ends_with(':') {
-        let prop_name = lower_first(&first_keyword[3..]);
-        if !prop_name.is_empty() {
-            add(&mut candidates, prop_name);
-        }
-    }
-
-    candidates
-}
-
-/// Detect whether a Swift declaration is `@objc`-exposed by scanning the
-/// source slice that precedes it. Returns true for explicit `@objc` or
-/// `@objc(custom:)`.
-///
-/// `@nonobjc` returns false even if `@objc` also appears (per Swift's rule
-/// that `@nonobjc` opts out of class-level `@objcMembers`).
-fn bridge_is_objc_exposed(source_slice: &str) -> bool {
-    static NONOBJC_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"@nonobjc\b").unwrap());
-    static OBJC_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"@objc\b").unwrap());
-    if NONOBJC_RE.is_match(source_slice) {
-        return false;
-    }
-    OBJC_RE.is_match(source_slice)
-}
-
-// =============================================================================
 // Resolver
 // =============================================================================
 
@@ -230,7 +117,7 @@ fn build_objc_map(context: &dyn ResolutionContext) -> HashMap<String, Vec<Node>>
         .filter(|n| n.language == Language::Objc)
         .collect();
     for node in objc_methods {
-        let candidates = bridge_swift_base_names_for_objc_selector(&node.name);
+        let candidates = swift_base_names_for_objc_selector(&node.name);
         for c in candidates {
             // Skip the trivial case where the Swift base name equals the ObjC
             // method name verbatim (no colons) — the regular name-matcher
@@ -257,9 +144,8 @@ fn declaration_source_window(node: &Node, context: &dyn ResolutionContext) -> St
     let Some(content) = context.read_file_arc(&node.file_path) else {
         return String::new();
     };
-    // TS content.split(/\r?\n/) — `str::lines` counting (the trailing-empty-
-    // line difference is harmless here). Indexed, not split: this runs per
-    // selector reference and candidate.
+    // `str::lines` counting. Indexed, not split: this runs per selector
+    // reference and candidate.
     let lines = Lines::of(&content);
     let start_idx = node.start_line.saturating_sub(1 + SOURCE_PROBE_LINES) as usize;
     let end_idx = std::cmp::min(lines.str_lines_len(), node.start_line as usize);
@@ -269,12 +155,11 @@ fn declaration_source_window(node: &Node, context: &dyn ResolutionContext) -> St
     lines.join(start_idx..end_idx)
 }
 
-/// TS `swiftObjcBridgeResolver` (name: `"swift-objc-bridge"`).
+/// Swift ↔ ObjC bridge resolver (name: `"swift-objc-bridge"`).
 ///
-/// Holds the memoized "Swift base name → ObjC method nodes" map (TS used a
-/// module-level `WeakMap<ResolutionContext, Map>`; here it's per-instance,
+/// Holds the memoized "Swift base name → ObjC method nodes" map per instance,
 /// keyed by project root so multiple projects sharing a process — the
-/// daemon — don't bleed maps between them).
+/// daemon — don't bleed maps between them.
 #[derive(Debug, Default)]
 pub struct SwiftObjcBridgeResolver {
     objc_by_candidate_swift_base: Mutex<HashMap<String, HashMap<String, Vec<Node>>>>,
@@ -341,7 +226,7 @@ impl SwiftObjcBridgeResolver {
         context: &dyn ResolutionContext,
     ) -> Option<ResolvedRef> {
         // ObjC call sites get receiver-prefixed when the receiver isn't self/super
-        // (see tree-sitter.ts message_expression handling): `[obj foo:bar:]`
+        // (see the ObjC extractor's message_expression handling): `[obj foo:bar:]`
         // becomes `obj.foo:bar:`. Strip the receiver prefix to recover the raw
         // selector for the bridge math.
         let raw_selector = match reference.reference_name.rfind('.') {
@@ -354,7 +239,7 @@ impl SwiftObjcBridgeResolver {
             return None;
         }
 
-        let candidates = bridge_swift_base_names_for_objc_selector(raw_selector);
+        let candidates = swift_base_names_for_objc_selector(raw_selector);
         for candidate in candidates {
             let matches: Vec<Node> = context
                 .get_nodes_by_name(&candidate)
@@ -366,7 +251,7 @@ impl SwiftObjcBridgeResolver {
                 .collect();
             for m in matches {
                 let window = declaration_source_window(&m, context);
-                if bridge_is_objc_exposed(&window) {
+                if is_objc_exposed(&window) {
                     return Some(ResolvedRef {
                         original: reference.clone(),
                         target_node_id: m.id.clone(),

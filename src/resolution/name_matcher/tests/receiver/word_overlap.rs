@@ -43,7 +43,7 @@ fn capitalized_receiver_finds_class_method() {
 }
 
 #[test]
-fn split_camel_case_matches_ts_behavior() {
+fn split_camel_case_splits_on_case_changes_and_separators() {
     assert_eq!(
         split_camel_case("permissionEngine"),
         vec!["permission".to_string(), "Engine".to_string()]

@@ -23,7 +23,6 @@
 //! 4. adds the authoritative `Xrefs to:` list as `Calls` edges.
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -37,6 +36,7 @@ use crate::types::{
     NodeKind,
     UnresolvedReference,
 };
+use crate::utils::now_ms;
 
 /// The per-function block-comment header. Fields are `|`-separated; only
 /// `Function:` (the name) is required, the rest are optional.
@@ -107,13 +107,6 @@ fn name_from_signature(code: &str, address: Option<u64>) -> String {
         (None, Some(a)) => format!("sub_{a:X}"),
         (None, None) => "function".to_string(),
     }
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system time before epoch")
-        .as_millis() as i64
 }
 
 fn line_for_byte(source: &str, byte: usize) -> u32 {

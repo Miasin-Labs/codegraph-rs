@@ -1,6 +1,4 @@
 //! Go language extraction config.
-//!
-//! Ported from `src/extraction/languages/go.ts`.
 
 use std::sync::LazyLock;
 
@@ -104,7 +102,6 @@ impl LanguageExtractor for GoExtractor {
         // method_declaration, type_spec, and var_spec / const_spec via extractor flow).
         if let Some(name_node) = get_child_by_field(node, "name") {
             let text = get_node_text(name_node, source);
-            // TS: charCodeAt(0) >= 65 && <= 90 (A-Z)
             return Some(
                 text.as_bytes()
                     .first()

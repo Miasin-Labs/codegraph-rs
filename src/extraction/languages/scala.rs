@@ -1,6 +1,4 @@
 //! Scala language extraction config.
-//!
-//! Ported from `src/extraction/languages/scala.ts`.
 
 use super::find_named_child;
 use crate::extraction::tree_sitter_helpers::get_node_text;
@@ -45,7 +43,7 @@ pub struct ScalaExtractor;
 
 impl LanguageExtractor for ScalaExtractor {
     fn function_types(&self) -> &[&str] {
-        // top-level function_definition is handled via methodTypes (same pattern as Kotlin)
+        // top-level function_definition is handled via `method_types` (same pattern as Kotlin)
         &[]
     }
     fn class_types(&self) -> &[&str] {
@@ -243,9 +241,13 @@ impl LanguageExtractor for ScalaExtractor {
 
     fn extract_import(&self, node: SyntaxNode<'_>, source: &str) -> ImportOutcome {
         let import_text = get_node_text(node, source).trim();
-        if let Some(path_node) = node.child_by_field_name("path") {
+        // tree-sitter-scala emits one `path` field per dotted segment; the
+        // module name spans the first through the last segment.
+        let mut cursor = node.walk();
+        let segments: Vec<_> = node.children_by_field_name("path", &mut cursor).collect();
+        if let (Some(first), Some(last)) = (segments.first(), segments.last()) {
             return ImportOutcome::Info(ImportInfo::new(
-                get_node_text(path_node, source),
+                &source[first.start_byte()..last.end_byte()],
                 import_text,
             ));
         }
@@ -305,11 +307,7 @@ mod tests {
             .iter()
             .find(|n| n.kind == NodeKind::Import)
             .expect("import node");
-        // tree-sitter-scala 0.26 emits one `path:` field PER dotted segment;
-        // `childForFieldName('path')` (and `child_by_field_name`) return the
-        // FIRST, so the module name is the root segment — same result the TS
-        // hook produces on this grammar (the TS suite only asserts the count).
-        assert_eq!(import.name, "scala");
+        assert_eq!(import.name, "scala.collection.mutable");
     }
 
     #[test]

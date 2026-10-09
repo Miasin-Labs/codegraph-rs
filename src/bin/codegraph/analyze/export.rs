@@ -5,7 +5,6 @@ use super::{
     error_msg,
     info,
     io,
-    parse_int_js,
     print_report_json,
     process,
     resolve_project_path,
@@ -19,7 +18,7 @@ use super::{
 pub(crate) fn cmd_analyze_export(
     format: &str,
     symbol: Option<&str>,
-    depth_arg: &str,
+    depth: usize,
     path_arg: Option<&str>,
     no_cache: bool,
     json: bool,
@@ -49,7 +48,6 @@ pub(crate) fn cmd_analyze_export(
             }
             None => None,
         };
-        let depth = parse_int_js(depth_arg).unwrap_or(2).clamp(1, 64) as usize;
         let Some(report) = analysis_reports::export_report(&bridged.graph, seed.as_ref(), depth)
         else {
             info(&format!(

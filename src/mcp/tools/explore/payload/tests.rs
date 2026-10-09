@@ -9,6 +9,7 @@ fn adaptive_cap_applies_to_the_complete_serialized_payload() {
             kind: "calls".to_string(),
             source: format!("source_{index}_{}", "x".repeat(40)),
             target: format!("target_{index}_{}", "y".repeat(40)),
+            edge: EdgeNote::default(),
         })
         .collect();
     let additional_files = (0..20)

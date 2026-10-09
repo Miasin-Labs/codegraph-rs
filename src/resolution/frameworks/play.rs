@@ -1,7 +1,5 @@
 //! Play Framework (Scala/Java) resolver.
 //!
-//! Ported from `src/resolution/frameworks/play.ts`.
-//!
 //! Play declares HTTP routes in a dedicated `conf/routes` file (and included
 //! `conf/*.routes`), Rails-style:
 //!
@@ -18,7 +16,6 @@
 //! to the action method in the controller class.
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -32,13 +29,7 @@ use crate::resolution::types::{
     UnresolvedRef,
 };
 use crate::types::{EdgeKind, Language, Node, NodeKind};
-
-fn now_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64
-}
+use crate::utils::now_ms;
 
 static ROUTE_LINE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\S+)\s+(.+)$").unwrap()
@@ -54,7 +45,7 @@ static HANDLER_RE: LazyLock<Regex> =
 const METHOD_KINDS: &[NodeKind] = &[NodeKind::Method, NodeKind::Function];
 const CLASS_KINDS: &[NodeKind] = &[NodeKind::Class];
 
-/// Play framework resolver (TS `playResolver`).
+/// Play framework resolver.
 pub struct PlayResolver;
 
 impl FrameworkResolver for PlayResolver {
@@ -125,7 +116,7 @@ impl FrameworkResolver for PlayResolver {
         }
         let mut nodes: Vec<Node> = Vec::new();
         let mut references: Vec<UnresolvedRef> = Vec::new();
-        let now = now_millis();
+        let now = now_ms();
 
         for (i, raw_line) in content.split('\n').enumerate() {
             let line = raw_line.trim();

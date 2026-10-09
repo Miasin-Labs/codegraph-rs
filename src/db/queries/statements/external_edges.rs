@@ -156,7 +156,7 @@ impl QueryBuilder {
         self.db.transaction(|| {
             let sources: Vec<&String> = edges.iter().map(|edge| &edge.source).collect();
             let existing = self.get_existing_node_ids(&sources)?;
-            let now = crate::db::connection::now_ms();
+            let now = crate::utils::now_ms();
             let mut stmt = self.db.conn().prepare_cached(
                 "INSERT OR IGNORE INTO external_edges (source, kind, target_graph_kind,
                    target_graph_key, target_node_id, target_name, target_qualified_name,

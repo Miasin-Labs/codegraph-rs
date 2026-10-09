@@ -34,8 +34,7 @@ pub fn resolve_via_import(
     // Use cached import mappings (avoids re-reading and re-parsing per ref)
     let imports = context.get_import_mappings(&reference.file_path, reference.language);
     if imports.is_empty() {
-        // TS: `!context.readFile(ref.filePath)` — falsy covers both a
-        // missing file (null) and an empty one ('').
+        // A missing and an empty file both bail out.
         // Per reference: share the cached text, never copy the file.
         let content = context.read_file_arc(&reference.file_path);
         if content.is_none_or(|c| c.is_empty()) {

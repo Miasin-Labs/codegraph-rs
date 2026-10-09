@@ -18,7 +18,10 @@ impl MethodNames {
     /// Read the method names of every reachable graph (each opened once).
     pub(crate) fn read(cache: &GraphCache<'_>) -> MethodNames {
         let mut names = HashSet::new();
-        for index in 0..cache.reach().graphs().len() {
+        for (index, reachable) in cache.reach().graphs().iter().enumerate() {
+            if reachable.is_composer() {
+                continue;
+            }
             let Some(graph) = cache.get_index(index) else {
                 continue;
             };

@@ -16,7 +16,6 @@ use super::{
     OpenOptions,
     error_msg,
     is_initialized,
-    parse_int_js,
     print_report_json,
     process,
     resolve_project_path,
@@ -26,10 +25,10 @@ use super::{
 pub(crate) struct CodeqlArgs {
     pub languages: Vec<String>,
     pub suites: Vec<String>,
-    pub wait: String,
+    pub wait: u64,
     pub rules: RuleSources,
     pub tests: bool,
-    pub top: Option<String>,
+    pub top: Option<usize>,
     pub sarif: Option<String>,
     pub path: Option<String>,
     pub json: bool,
@@ -45,16 +44,14 @@ pub(crate) fn cmd_analyze_codeql(args: CodeqlArgs) {
                 project_path.display()
             ));
         }
-        let wait = parse_int_js(&args.wait)
-            .filter(|&secs| secs >= 0)
-            .ok_or_else(|| format!("--wait takes a whole number, not `{}`", args.wait))?;
+        let wait = args.wait;
         let options = BugsOptions {
             detectors: vec![Detector::CodeQL],
             include_tests: args.tests,
             codeql: Some(CodeqlOptions {
                 languages: args.languages.clone(),
                 suites: args.suites.clone(),
-                wait: Duration::from_secs(wait as u64),
+                wait: Duration::from_secs(wait),
             }),
             ..BugsOptions::default()
         };
@@ -75,7 +72,7 @@ pub(crate) fn cmd_analyze_codeql(args: CodeqlArgs) {
         if write_sarif(&report, &project_path, args.sarif.as_deref())? {
             return Ok(());
         }
-        if let Some(top) = findings_limit(args.top.as_deref(), args.json) {
+        if let Some(top) = findings_limit(args.top, args.json) {
             report.limit(top);
         }
         if args.json {

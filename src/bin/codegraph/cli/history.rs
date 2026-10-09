@@ -54,8 +54,8 @@ pub(crate) enum HistoryCommands {
         #[arg(short = 'p', long, value_name = "path")]
         project: Option<String>,
         /// Show top N per section
-        #[arg(short = 't', long, value_name = "number", default_value = "20")]
-        top: String,
+        #[arg(short = 't', long, value_name = "number", default_value = "20", value_parser = super::clamped(1, usize::MAX))]
+        top: usize,
         /// Output as JSON
         #[arg(short = 'j', long)]
         json: bool,

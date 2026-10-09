@@ -20,6 +20,7 @@ use super::manifest::LibTarget;
 use crate::atlas::{Atlas, LinkKind, canonical_root};
 use crate::db::ExternalGraphKind;
 use crate::deps::{DepKey, DepSource, DepsHome, Ecosystem, ShardMeta, dependencies_of_in};
+use crate::types::Language;
 
 /// Where the machine-wide stores are: the dependency store and the atlas.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,11 +103,27 @@ pub struct ReachableGraph {
 }
 
 impl ReachableGraph {
-    /// The shard of `key` in `dir`, described by its `meta`. Only the
-    /// crate's manifest is read (its library name and root).
+    /// A Composer (PHP) package's shard.
+    pub fn is_composer(&self) -> bool {
+        self.kind == ExternalGraphKind::Dependency
+            && self
+                .key
+                .strip_prefix(Ecosystem::Composer.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+    }
+
+    /// The shard of `key` in `dir`, described by its `meta`. Only a crate's
+    /// manifest is read (its library name and root); a Composer package is
+    /// named by its package name (its classes are found by namespace).
     pub fn shard(key: &DepKey, meta: &ShardMeta, dir: PathBuf) -> ReachableGraph {
         let source_dir = PathBuf::from(&meta.source_dir);
-        let lib = LibTarget::read(&source_dir, &key.name);
+        let lib = match key.ecosystem {
+            Ecosystem::Composer => LibTarget {
+                name: key.name.clone(),
+                root: String::new(),
+            },
+            _ => LibTarget::read(&source_dir, &key.name),
+        };
         ReachableGraph {
             kind: ExternalGraphKind::Dependency,
             key: format!("{}/{}", key.ecosystem.as_str(), key.dir_name()),
@@ -162,6 +179,23 @@ impl Reach {
 
     pub fn graph(&self, index: usize) -> &ReachableGraph {
         &self.graphs[index]
+    }
+
+    /// The languages whose references may resolve into these graphs: PHP
+    /// into Composer packages, Rust into everything else.
+    pub fn languages(&self) -> Vec<Language> {
+        let mut languages = Vec::new();
+        for graph in &self.graphs {
+            let language = if graph.is_composer() {
+                Language::Php
+            } else {
+                Language::Rust
+            };
+            if !languages.contains(&language) {
+                languages.push(language);
+            }
+        }
+        languages
     }
 
     /// Graph key → fingerprint, for change detection between passes.
@@ -234,9 +268,11 @@ fn dependency_shards(
             }
             continue;
         }
-        // Rust first; npm and Go shards join here with their resolvers.
-        if dependency.key.ecosystem != Ecosystem::Crates
-            || matches!(dependency.source, DepSource::Path { .. })
+        // npm and Go shards join here with their resolvers.
+        if !matches!(
+            dependency.key.ecosystem,
+            Ecosystem::Crates | Ecosystem::Composer
+        ) || matches!(dependency.source, DepSource::Path { .. })
             || !seen.insert(dependency.key.clone())
         {
             continue;

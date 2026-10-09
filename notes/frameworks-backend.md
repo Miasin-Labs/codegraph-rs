@@ -74,9 +74,6 @@ drupal `hook_*`/FQCN/`Class::?method`, rails `controller#action`, spring
   scheme as TS `generateNodeId` — IDs match across implementations).
 - **composer.json parsing** uses `serde_json::Value`; malformed JSON falls
   through to the `*.info.yml` fallback exactly like the TS try/catch.
-- **rails_snake_case** reproduces the TS quirk
-  `replace(/([A-Z])/g,'_$1').toLowerCase().slice(1)` including the
-  unconditional first-char drop.
 - **Spring YAML/properties mini-parsers** ported line-for-line (escaped-sep
   scan in .properties, quote-aware colon scan + indent stack in YAML,
   `strip_wrapping_quotes` = TS `replace(/^["']|["']$/g,'')`). One
@@ -86,8 +83,7 @@ drupal `hook_*`/FQCN/`Class::?method`, rails `controller#action`, spring
   `docstring` truncation is 200 **chars** (TS: 200 UTF-16 units).
 - Spring resolve's TS dead code (an empty `if` block at java.ts:82–86, comment
   only) was dropped — it had no effect.
-- `Date.now()` → private `now_millis()` per file (epoch ms as `i64`).
-  PORTING.md forbids touching `utils.rs`, hence the 3-line duplication.
+- `Date.now()` → `crate::utils::now_ms()` (epoch ms as `i64`).
 - Play's `extract` consumes `crate::extraction::grammars::is_play_routes_file`
   (already ported); language of Play route nodes stays `scala`.
 

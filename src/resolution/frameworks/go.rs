@@ -1,8 +1,6 @@
 //! Go Framework Resolver
 //!
 //! Handles Gin, Echo, Fiber, Chi, and standard library patterns.
-//!
-//! Ported from `src/resolution/frameworks/go.ts`.
 
 use std::sync::LazyLock;
 
@@ -19,6 +17,7 @@ use crate::resolution::types::{
     UnresolvedRef,
 };
 use crate::types::{EdgeKind, Language, Node, NodeKind};
+use crate::utils::now_ms;
 
 // Directory patterns for framework resolution
 const HANDLER_DIRS: &[&str] = &[
@@ -34,18 +33,10 @@ const MIDDLEWARE_DIRS: &[&str] = &["middleware", "middlewares"];
 const MODEL_DIRS: &[&str] = &["model", "models", "entity", "entities", "domain", "pkg"];
 const SERVICE_KINDS: &[NodeKind] = &[NodeKind::Struct, NodeKind::Interface];
 
-fn now_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
 /// Extract the last identifier from an expression like `pkg.Sub.handler` or `handler`.
 fn extract_go_tail_ident(expr: &str) -> Option<String> {
     static TAIL_RE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?:\.|^)([A-Za-z_][A-Za-z0-9_]*)$").unwrap());
-    // TS: expr.trim().replace(/\s+/g, '').replace(/\(\)$/, '')
     let cleaned: String = expr.trim().chars().filter(|c| !c.is_whitespace()).collect();
     let cleaned = cleaned.strip_suffix("()").unwrap_or(&cleaned);
     TAIL_RE
@@ -104,7 +95,7 @@ fn resolve_by_name_and_kind(
     Some(kind_filtered[0].id.clone())
 }
 
-/// TS `goResolver` (name: `"go"`).
+/// Go framework resolver (name: `"go"`).
 #[derive(Debug, Default)]
 pub struct GoResolver;
 
@@ -120,7 +111,6 @@ impl FrameworkResolver for GoResolver {
     fn detect(&self, context: &dyn ResolutionContext) -> bool {
         // Check for go.mod file (Go modules)
         if let Some(go_mod) = context.read_file("go.mod") {
-            // TS truthiness: empty string is falsy.
             if !go_mod.is_empty() {
                 return true;
             }
@@ -227,7 +217,7 @@ impl FrameworkResolver for GoResolver {
         }
         let mut nodes: Vec<Node> = Vec::new();
         let mut references: Vec<UnresolvedRef> = Vec::new();
-        let now = now_millis();
+        let now = now_ms();
         let safe = strip_comments_for_regex(content, CommentLang::Go);
         // Once per file: a newline count per match was quadratic on big files.
         let line_starts = LineStarts::new(&safe);

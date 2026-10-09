@@ -2,12 +2,9 @@
 //!
 //! Handles Vue component references, compiler macros (defineProps, etc.),
 //! Nuxt auto-imports, and Nuxt file-based routing patterns.
-//!
-//! Ported from `src/resolution/frameworks/vue.ts`.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -20,13 +17,7 @@ use crate::resolution::types::{
     UnresolvedRef,
 };
 use crate::types::{EdgeKind, Language, Node, NodeKind};
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64
-}
+use crate::utils::now_ms;
 
 /// Vue 3 compiler macros — compiler-provided, not user code
 static VUE_COMPILER_MACROS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
@@ -93,8 +84,8 @@ static NUXT_AUTO_IMPORTS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
 /// Nuxt virtual module prefixes (auto-import namespaces)
 const NUXT_VIRTUAL_MODULES: [&str; 5] = ["#imports", "#components", "#app", "#build", "#head"];
 
-/// `vueResolver` — unit struct implementing [`FrameworkResolver`].
-/// (No `languages` in the TS object → applies to all languages.)
+/// Vue / Nuxt framework resolver. Declares no `languages`, so it applies to
+/// all languages.
 pub struct VueResolver;
 
 impl FrameworkResolver for VueResolver {
@@ -109,7 +100,7 @@ impl FrameworkResolver for VueResolver {
                 let deps = merged_deps(&pkg);
                 if ["vue", "nuxt", "@nuxt/kit"]
                     .iter()
-                    .any(|k| dep_truthy(&deps, k))
+                    .any(|k| deps.contains_key(*k))
                 {
                     return true;
                 }
@@ -325,7 +316,7 @@ impl FrameworkResolver for VueResolver {
     }
 }
 
-/// `{ ...pkg.dependencies, ...pkg.devDependencies }`
+/// `dependencies` and `devDependencies` merged into one map.
 fn merged_deps(pkg: &serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
     let mut deps = serde_json::Map::new();
     for key in ["dependencies", "devDependencies"] {
@@ -336,17 +327,6 @@ fn merged_deps(pkg: &serde_json::Value) -> serde_json::Map<String, serde_json::V
         }
     }
     deps
-}
-
-/// JS truthiness check on a dependency entry.
-fn dep_truthy(deps: &serde_json::Map<String, serde_json::Value>, key: &str) -> bool {
-    match deps.get(key) {
-        None | Some(serde_json::Value::Null) => false,
-        Some(serde_json::Value::Bool(b)) => *b,
-        Some(serde_json::Value::Number(n)) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
-        Some(serde_json::Value::String(s)) => !s.is_empty(),
-        Some(_) => true,
-    }
 }
 
 /// Check if string is PascalCase

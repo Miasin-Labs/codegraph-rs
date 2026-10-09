@@ -220,8 +220,7 @@ impl QueryBuilder {
             self.db
                 .conn()
                 .query_row("SELECT MAX(indexed_at) AS last FROM files", [], |row| {
-                    // Lenient like `lenient_i64`: a TS-written database may
-                    // hold REAL timestamps (fractional mtimeMs-style numbers).
+                    // Lenient like `lenient_i64`: accept REAL timestamps.
                     use rusqlite::types::ValueRef;
                     match row.get_ref(0)? {
                         ValueRef::Null => Ok(None),

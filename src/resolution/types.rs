@@ -1,17 +1,11 @@
 //! Reference Resolution Types
 //!
 //! Types for the reference resolution system.
-//! Ported from `src/resolution/types.ts`.
 //!
-//! Deviation from the TS file layout (documented in
-//! `notes/resolution-types.md`): the data types that the TS
-//! `ResolutionContext` referenced from sibling modules via type-only
-//! imports — `AliasMap`/`AliasPattern` (path-aliases.ts), `GoModule`
-//! (go-module.ts) and `WorkspacePackages` (workspace-packages.ts) — are
-//! DEFINED here so this contract compiles standalone while those modules
-//! are still being ported. The sibling modules should `pub use
-//! super::types::{...}` for them and implement only their loader
-//! functions against these shapes.
+//! The data types `ResolutionContext` hands out — `AliasMap`/`AliasPattern`,
+//! `GoModule` and `WorkspacePackages` — are defined here; `path_aliases`,
+//! `go_module` and `workspace_packages` re-export them and implement only
+//! their loaders.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -33,8 +27,7 @@ use crate::types::{EdgeKind, Language, Metadata, Node, NodeKind};
 /// Unlike [`crate::types::UnresolvedReference`] (the persisted DB row,
 /// where `file_path`/`language` are optional denormalizations), the
 /// resolution pipeline's working type requires both — the resolver fills
-/// them in from the source node before strategies run (see TS
-/// `ReferenceResolver.resolveReferences`).
+/// them in from the source node before strategies run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnresolvedRef {
@@ -59,8 +52,8 @@ pub struct UnresolvedRef {
     pub metadata: Option<Metadata>,
 }
 
-/// How a reference was resolved (TS union
-/// `'exact-match' | 'import' | 'qualified-name' | 'framework' | 'fuzzy' | 'instance-method' | 'file-path'`).
+/// How a reference was resolved. Serialized kebab-case (`exact-match`,
+/// `qualified-name`, …).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ResolvedBy {
@@ -152,7 +145,7 @@ pub struct ResolvedRef {
     pub resolved_by: ResolvedBy,
 }
 
-/// Statistics for a resolution attempt (TS inline `stats` object).
+/// Statistics for a resolution attempt.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolutionStats {
@@ -176,13 +169,11 @@ pub struct ResolutionResult {
 }
 
 // =============================================================================
-// Sibling-module data types (defined here so the contract compiles standalone;
-// path_aliases.rs / go_module.rs / workspace_packages.rs re-export these and
-// implement the loaders)
+// Sibling-module data types (path_aliases.rs / go_module.rs /
+// workspace_packages.rs re-export these and implement the loaders)
 // =============================================================================
 
 /// A single alias pattern from `compilerOptions.paths`.
-/// (TS: `AliasPattern` in `path-aliases.ts`.)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AliasPattern {
@@ -200,7 +191,6 @@ pub struct AliasPattern {
 }
 
 /// Project import-path aliases from `tsconfig.json` / `jsconfig.json`.
-/// (TS: `AliasMap` in `path-aliases.ts`.)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AliasMap {
@@ -233,7 +223,6 @@ impl GoModuleRoot {
 }
 
 /// Go module info from `go.mod`.
-/// (TS: `GoModule` in `go-module.ts`.)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoModule {
@@ -270,15 +259,13 @@ impl GoModule {
 }
 
 /// Monorepo workspace member packages.
-/// (TS: `WorkspacePackages` in `workspace-packages.ts`.)
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspacePackages {
     /// Member package `name` → directory relative to projectRoot (posix).
     /// First declaration wins — the loader checks for an existing key
-    /// before inserting, so a `HashMap` preserves the TS `Map` semantics
-    /// (lookups are by exact name; the longest-name-match consumer in
-    /// `resolveWorkspaceImport` is order-independent).
+    /// before inserting. Lookups are by exact name and the longest-name-match
+    /// consumer is order-independent, so a `HashMap` suffices.
     pub by_name: HashMap<String, String>,
     /// Bare package name → manifest-declared entry file. HarmonyOS ohpm
     /// modules commonly use `oh-package.json5` with `main: "Index.ets"`.
@@ -292,18 +279,16 @@ pub struct WorkspacePackages {
 
 /// Context for resolution - provides access to the graph.
 ///
-/// TS interface → Rust trait (object-safe; held as `&dyn ResolutionContext`
-/// by framework resolvers). The TS-optional methods
-/// (`getProjectAliases?` … `getCppIncludeDirs?`) become default trait
-/// methods returning the same value the TS call sites observe when the
-/// method is absent (`None` / empty `Vec`), so test fixtures and external
-/// context implementations compile without overriding them; the production
-/// resolver overrides all of them.
+/// Object-safe; held as `&dyn ResolutionContext` by framework resolvers.
+/// The optional lookups (`get_project_aliases` … `get_cpp_include_dirs`)
+/// are default methods
+/// returning `None` / an empty `Vec`, so test fixtures and external context
+/// implementations compile without overriding them; the production resolver
+/// overrides all of them.
 ///
-/// Error handling: the TS methods are infallible at the type level
-/// (exceptions notwithstanding); implementations backed by
-/// `db::QueryBuilder` should log-and-swallow query errors to empty
-/// results rather than panic.
+/// Error handling: the methods are infallible; implementations backed by
+/// `db::QueryBuilder` should log-and-swallow query errors to empty results
+/// rather than panic.
 pub trait ResolutionContext {
     /// Get all nodes in a file
     fn get_nodes_in_file(&self, file_path: &str) -> Vec<Node>;
@@ -497,23 +482,16 @@ pub struct FrameworkExtractionResult {
 
 /// Framework-specific resolver.
 ///
-/// TS interface → Rust trait (object-safe; held as
-/// `Box<dyn FrameworkResolver>` by the resolver registry). The TS-optional
-/// members map as follows:
-/// - `languages?` → [`FrameworkResolver::languages`] defaulting to `None`
-///   (= applies to all languages).
-/// - `claimsReference?` → default `false` (mirrors the TS
-///   `resolver.claimsReference?.(name)` call site where an absent method
-///   is falsy).
-/// - `extract?` / `postExtract?` → default `None`. `None` means "this
-///   framework does not implement the hook" (TS: method absent), which the
-///   orchestrator may use to skip per-file work; `Some(empty)` means the
-///   hook ran and found nothing.
+/// Object-safe; held as `Box<dyn FrameworkResolver>` by the resolver
+/// registry. Optional members have defaults:
+/// - [`FrameworkResolver::languages`] → `None` (= applies to all languages).
+/// - `claims_reference` → `false`.
+/// - `extract` / `post_extract` → `None`. `None` means "this framework does
+///   not implement the hook", which the orchestrator may use to skip
+///   per-file work; `Some(empty)` means the hook ran and found nothing.
 ///
-/// All methods take `&self`: every TS framework resolver is stateless
-/// (verified — no `this.` mutation anywhere under `frameworks/`).
-/// Implementations that want a cache should use interior mutability
-/// (`RefCell`/`Cell`).
+/// All methods take `&self`. Implementations that want a cache should use
+/// interior mutability (`RefCell`/`Mutex`).
 pub trait FrameworkResolver: Send + Sync {
     /// Framework name
     fn name(&self) -> &str;
@@ -544,7 +522,7 @@ pub trait FrameworkResolver: Send + Sync {
     /// included modules). Unresolved references flow into the normal resolution
     /// pipeline; the framework's own `resolve()` is one of the strategies tried.
     ///
-    /// `None` = hook not implemented (TS: `extract` absent).
+    /// `None` = hook not implemented.
     fn extract(&self, _file_path: &str, _content: &str) -> Option<FrameworkExtractionResult> {
         None
     }
@@ -570,7 +548,7 @@ pub trait FrameworkResolver: Send + Sync {
     /// `qualified_name` SHOULD be preserved so the pass stays idempotent — a
     /// second run can recover the original in-file form from `qualified_name`.
     ///
-    /// `None` = hook not implemented (TS: `postExtract` absent).
+    /// `None` = hook not implemented.
     fn post_extract(&self, _context: &dyn ResolutionContext) -> Option<Vec<Node>> {
         None
     }
@@ -635,7 +613,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolved_by_round_trips_ts_strings() {
+    fn resolved_by_round_trips_kebab_strings() {
         for m in RESOLVED_BY_METHODS {
             assert_eq!(m.as_str().parse::<ResolvedBy>().unwrap(), m);
         }
@@ -648,7 +626,7 @@ mod tests {
             ResolvedBy::InstanceMethod
         );
         assert!("nope".parse::<ResolvedBy>().is_err());
-        // serde wire value matches the TS union string
+        // serde wire value is the kebab-case string
         assert_eq!(
             serde_json::to_value(ResolvedBy::QualifiedName).unwrap(),
             serde_json::json!("qualified-name")
@@ -700,7 +678,7 @@ mod tests {
     }
 
     #[test]
-    fn resolution_context_defaults_match_ts_absent_optionals() {
+    fn resolution_context_optional_methods_default_to_empty() {
         struct Fixture;
         impl ResolutionContext for Fixture {
             fn get_nodes_in_file(&self, _: &str) -> Vec<Node> {
@@ -745,7 +723,7 @@ mod tests {
     }
 
     #[test]
-    fn framework_resolver_defaults_match_ts_absent_optionals() {
+    fn framework_resolver_optional_hooks_default_to_none() {
         struct Fx;
         impl FrameworkResolver for Fx {
             fn name(&self) -> &str {

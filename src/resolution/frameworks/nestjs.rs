@@ -19,11 +19,8 @@
 //!      `@nestjs/graphql`) AND a REST *parameter* decorator (from
 //!      `@nestjs/common`). We only treat it as GraphQL when it sits inside an
 //!      `@Resolver` class, which is what disambiguates the two.
-//!
-//! Ported from `src/resolution/frameworks/nestjs.ts`.
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -38,6 +35,7 @@ use crate::resolution::types::{
     UnresolvedRef,
 };
 use crate::types::{EdgeKind, Language, Node, NodeKind};
+use crate::utils::now_ms;
 
 // ---------------------------------------------------------------------------
 // Public surface — see comment at top of file. This file owns four NestJS
@@ -50,14 +48,7 @@ const HTTP_METHODS: [&str; 8] = [
 ];
 const GQL_OPS: [&str; 3] = ["Query", "Mutation", "Subscription"];
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64
-}
-
-/// `nestjsResolver` — unit struct implementing [`FrameworkResolver`].
+/// NestJS framework resolver.
 pub struct NestjsResolver;
 
 const NESTJS_LANGUAGES: [Language; 2] = [Language::Typescript, Language::Javascript];
@@ -319,8 +310,8 @@ impl FrameworkResolver for NestjsResolver {
         static MODULE_FILE_RE: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"\.module\.(m?[jt]s|cjs)$").unwrap());
 
-        // Insertion-ordered maps mirroring the TS `Map`s (first-write-wins
-        // is enforced at insert time in the collect fns).
+        // Insertion-ordered maps (first-write-wins is enforced at insert time
+        // in the collect fns).
         let mut module_to_prefix: Vec<(String, String)> = Vec::new();
         let mut controller_to_module: Vec<(String, String)> = Vec::new();
 
@@ -504,7 +495,7 @@ fn read_args(s: &str, open_index: usize) -> Option<(String, usize)> {
     None
 }
 
-/// Advance `*i` past any whitespace (TS sticky `/\s*/y`).
+/// Advance `*i` past any whitespace.
 fn eat_ws(s: &str, i: &mut usize) {
     while *i < s.len() {
         let c = s[*i..].chars().next().unwrap();
@@ -706,7 +697,6 @@ fn comment_lang(lang: Language) -> CommentLang {
     }
 }
 
-/// TS `/\.(m?js|tsx?|cjs)$/`.
 fn has_js_extension(file_path: &str) -> bool {
     [".js", ".mjs", ".cjs", ".ts", ".tsx"]
         .iter()
@@ -998,8 +988,7 @@ fn split_top_level_objects(s: &str) -> Vec<String> {
     out
 }
 
-// Field-reader regexes (TS built these per call from the field name; the only
-// names ever used are fixed, so they're pre-compiled statics here).
+// Field-reader regexes, one per fixed field name.
 static PATH_FIELD_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?:^|[,\{\s])path\s*:\s*['"`]([^'"`]*)['"`]"#).unwrap());
 static MODULE_FIELD_RE: LazyLock<Regex> =

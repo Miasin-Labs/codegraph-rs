@@ -8,8 +8,7 @@ use crate::resolution::types::ResolutionContext;
 use crate::types::Language;
 use crate::utils::normalize_path;
 
-/// Extension resolution order by language
-/// (TS: `EXTENSION_RESOLUTION` record; unlisted languages → empty list).
+/// Extension resolution order by language (unlisted languages → empty list).
 pub(super) fn extension_resolution(language: Language) -> &'static [&'static str] {
     match language {
         Language::Typescript => &[
@@ -156,9 +155,8 @@ fn resolve_relative_import(
             .then_some(relative_path);
     }
 
-    // Try the path as-is first
-    // (TS: `path.resolve(path.dirname(path.join(projectRoot, fromFile)), importPath)`
-    //  then `path.relative(projectRoot, basePath)` — done lexically here.)
+    // Try the path as-is first: resolve `import_path` against the importing
+    // file's directory, then make it project-relative — all lexically.
     let from_dir = posix_dirname(&join_posix(&project_root, &normalize_path(from_file)));
     let base_path = normalize_segments(&join_posix(&from_dir, &normalize_path(import_path)));
     let relative_path = relative_posix(&normalize_segments(&project_root), &base_path);

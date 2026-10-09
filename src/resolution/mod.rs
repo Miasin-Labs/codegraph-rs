@@ -1,10 +1,8 @@
-//! Reference resolution (ported from `src/resolution/`).
+//! Reference resolution.
 //!
-//! `src/resolution/index.ts` exports `ReferenceResolver`, `createResolver`
-//! and re-exports everything from `./types` — mirrored below. Leaf-module
-//! functions (`matchReference`, `resolveViaImport`, …) were NOT re-exported
-//! by the TS barrel; reach them via their modules
-//! (`crate::resolution::name_matcher::match_reference`, etc.).
+//! Re-exports `ReferenceResolver`, `create_resolver` and everything from
+//! `types`. Leaf-module functions are not re-exported; reach them via their
+//! modules (`crate::resolution::name_matcher::match_reference`, etc.).
 
 pub mod alias_binding;
 mod call_target;
@@ -28,11 +26,9 @@ pub mod rust_deps;
 pub mod strip_comments;
 pub mod swift_objc_bridge;
 pub mod types;
+pub mod unresolved_calls;
 pub mod workspace_packages;
 
-// Re-export types (TS `export * from './types'`)
-// The module's public classes/functions (TS `export class ReferenceResolver`
-// / `export function createResolver`).
 pub use foreign::{ForeignText, ForeignTypes};
 pub use resolver::{ReferenceResolver, ResolverContext, create_resolver};
 pub use types::*;

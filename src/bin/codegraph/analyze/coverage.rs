@@ -8,7 +8,6 @@ use super::{
     format_number,
     get_glyphs,
     info,
-    parse_int_js,
     print_report_json,
     print_symbol_line,
     process,
@@ -21,7 +20,7 @@ use super::{
 pub(crate) fn cmd_analyze_coverage(
     lcov: &str,
     untested_only: bool,
-    top_arg: &str,
+    top: usize,
     path_arg: Option<&str>,
     no_cache: bool,
     json: bool,
@@ -30,7 +29,6 @@ pub(crate) fn cmd_analyze_coverage(
 
     let body = || -> Result<(), String> {
         let mut bridged = bridge_project(&project_path, no_cache, json)?;
-        let top = parse_int_js(top_arg).unwrap_or(50).max(1) as usize;
         let report = analysis_reports::coverage_report(
             &mut bridged.graph,
             Path::new(lcov),

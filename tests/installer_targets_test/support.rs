@@ -4,7 +4,6 @@ pub(crate) use std::sync::{Mutex, MutexGuard};
 pub(crate) use std::{env, fs};
 
 pub(crate) use codegraph::installer::UninstallStatus;
-pub(crate) use codegraph::installer::config_writer::write_mcp_config;
 pub(crate) use codegraph::installer::install::uninstall_targets;
 pub(crate) use codegraph::installer::targets::claude::cleanup_legacy_hooks;
 pub(crate) use codegraph::installer::targets::registry::{

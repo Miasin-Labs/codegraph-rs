@@ -8,7 +8,6 @@ use super::{
     error_msg,
     get_glyphs,
     info,
-    parse_int_js,
     print_report_json,
     print_symbol_line,
     process,
@@ -23,7 +22,7 @@ pub(crate) fn cmd_analyze_slice(
     symbol: &str,
     direction_arg: &str,
     path_arg: Option<&str>,
-    depth_arg: &str,
+    depth: usize,
     value_level: bool,
     source_annotated: bool,
     no_cache: bool,
@@ -85,7 +84,6 @@ pub(crate) fn cmd_analyze_slice(
             ));
             return Ok(());
         };
-        let depth = parse_int_js(depth_arg).unwrap_or(10).clamp(1, 100) as usize;
         let report = if value_level {
             analyze_ir::value_slice_report(&bridged.graph, &project_path, &seed, direction, depth)
         } else {

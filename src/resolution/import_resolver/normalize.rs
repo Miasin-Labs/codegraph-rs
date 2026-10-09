@@ -23,7 +23,7 @@ pub(super) fn join_posix(a: &str, b: &str) -> String {
 /// Normalize `.`/`..` segments lexically. Keeps a leading `/` (absolute)
 /// and keeps leading `..` segments for relative paths — an import that
 /// escapes the project root yields a `../…` candidate that then fails
-/// `fileExists`, matching the TS `path.resolve` + `path.relative` outcome.
+/// `file_exists`.
 pub(super) fn normalize_segments(p: &str) -> String {
     let absolute = p.starts_with('/');
     let mut stack: Vec<&str> = Vec::new();
@@ -73,7 +73,7 @@ pub(super) fn relative_posix(from: &str, to: &str) -> String {
     {
         common += 1;
     }
-    // One ".." per remaining `from` segment (TS: push '..' in a loop).
+    // One ".." per remaining `from` segment.
     let mut parts: Vec<&str> = vec![".."; from_parts.len() - common];
     parts.extend(&to_parts[common..]);
     parts.join("/")

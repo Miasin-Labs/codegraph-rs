@@ -10,7 +10,7 @@ use crate::types::{Edge, Language, Node, NodeKind};
 
 /// Phase 6 — React Native Fabric/Codegen view component bridge.
 ///
-/// The Fabric framework extractor (`frameworks/fabric.ts`) emits
+/// The Fabric framework extractor (`frameworks/fabric.rs`) emits
 /// `component` nodes named after the JS-visible component (e.g.
 /// `RNSScreenStack`) from each `codegenNativeComponent<Props>('Name')`
 /// spec declaration. The native implementation lives in an ObjC++/.mm or

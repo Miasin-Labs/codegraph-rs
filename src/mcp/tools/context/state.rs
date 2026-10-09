@@ -21,14 +21,13 @@ pub struct ToolHandler {
     pub(in crate::mcp::tools::context) worktree_mismatch_cache:
         RefCell<HashMap<String, Option<WorktreeIndexMismatch>>>,
     /// Gate the MCP engine pokes after `open()` so the first tool call blocks
-    /// on the post-open filesystem reconcile (catch-up sync). The TS gate is a
-    /// Promise; here it is a one-shot closure run (and cleared) on the next
-    /// `execute()`. Failures inside the closure are the engine's to log.
+    /// on the post-open filesystem reconcile (catch-up sync): a one-shot
+    /// closure run (and cleared) on the next `execute()`. Failures inside the closure are the engine's to log.
     pub(in crate::mcp::tools::context) catch_up_gate: RefCell<Option<Box<dyn FnOnce()>>>,
     /// Reason the default project's index no longer auto-syncs. Set by the
     /// engine when watching is disabled by policy or cannot be established.
     pub(in crate::mcp::tools::context) auto_sync_disabled: RefCell<Option<String>>,
-    /// EXCEEDS TS: per-call context (progress emitter + cooperative cancel
+    /// Per-call context (progress emitter + cooperative cancel
     /// flag) the engine sets around each `execute()` — see [`CallContext`].
     pub(in crate::mcp::tools) call_context: Rc<CallContext>,
     /// Stores and bounds of cross-graph answers; `None` reads them from the
@@ -41,7 +40,7 @@ pub struct ToolHandler {
 /// progress, total?, message?). Never installed unsolicited.
 pub type ProgressEmitter = Arc<dyn Fn(f64, Option<f64>, Option<&str>) + Send + Sync>;
 
-/// EXCEEDS TS: per-call execution context — set by the engine thread for the
+/// Per-call execution context — set by the engine thread for the
 /// duration of one `ToolHandler::execute()`. The catch-up gate closure (built
 /// before any call arrives) reads the *current* call's progress emitter and
 /// cancel flag through this shared cell, mirroring rmcp's

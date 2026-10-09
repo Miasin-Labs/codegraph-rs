@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::{Language, NodeKind};
 
-/// Parsed representation of a search query (mirrors TS `ParsedQuery`).
+/// Parsed representation of a search query.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ParsedQuery {
@@ -54,10 +54,8 @@ pub struct ParsedQuery {
 // arrays in `crate::types` (via their `FromStr` impls) so adding a new
 // kind or language doesn't silently fall through to plain text here.
 
-/// Whitespace test matching JS `/\s/` (ECMAScript WhiteSpace +
-/// LineTerminator). Rust's `char::is_whitespace` covers the Unicode
-/// `White_Space` set; JS additionally treats U+FEFF (BOM) as whitespace.
-fn is_js_whitespace(c: char) -> bool {
+/// Query token separator: Unicode `White_Space` plus U+FEFF (BOM).
+fn is_query_whitespace(c: char) -> bool {
     c.is_whitespace() || c == '\u{FEFF}'
 }
 
@@ -83,21 +81,20 @@ pub fn parse_query(raw: &str) -> ParsedQuery {
     // (`path:"…"`); in both cases everything from the opening `"` to the
     // matching `"` is included in the token, whitespace and all.
     //
-    // Indexing is char-based (the TS source indexes UTF-16 code units) so
-    // multi-byte input — CJK identifiers, fullwidth punctuation — never
+    // Indexing is char-based so multi-byte input — CJK identifiers, fullwidth punctuation — never
     // lands on a byte boundary mid-character.
     let chars: Vec<char> = raw.chars().collect();
     let mut tokens: Vec<String> = Vec::new();
     let mut i = 0usize;
     while i < chars.len() {
-        while i < chars.len() && is_js_whitespace(chars[i]) {
+        while i < chars.len() && is_query_whitespace(chars[i]) {
             i += 1;
         }
         if i >= chars.len() {
             break;
         }
         let start = i;
-        while i < chars.len() && !is_js_whitespace(chars[i]) {
+        while i < chars.len() && !is_query_whitespace(chars[i]) {
             if chars[i] == '"' {
                 match chars[i + 1..].iter().position(|&c| c == '"') {
                     None => {
@@ -159,7 +156,7 @@ pub fn parse_query(raw: &str) -> ParsedQuery {
 
     out.text = text_parts
         .join(" ")
-        .trim_matches(|c: char| is_js_whitespace(c))
+        .trim_matches(|c: char| is_query_whitespace(c))
         .to_string();
     out
 }
@@ -169,16 +166,14 @@ pub fn parse_query(raw: &str) -> ParsedQuery {
 /// makes the fuzzy fallback cheap even over tens of thousands of names.
 ///
 /// Pure DP, O(min(len(a), len(b))) memory. Compares case-folded inputs;
-/// callers should pass lowercased strings.
-///
-/// Lengths and comparisons operate on UTF-16 code units for exact parity
-/// with the TS implementation (`charCodeAt`).
+/// callers should pass lowercased strings. Lengths and comparisons are in
+/// chars.
 pub fn bounded_edit_distance(a: &str, b: &str, max_dist: usize) -> usize {
     if a == b {
         return 0;
     }
-    let a_units: Vec<u16> = a.encode_utf16().collect();
-    let b_units: Vec<u16> = b.encode_utf16().collect();
+    let a_units: Vec<char> = a.chars().collect();
+    let b_units: Vec<char> = b.chars().collect();
     let al = a_units.len();
     let bl = b_units.len();
     if al.abs_diff(bl) > max_dist {
@@ -220,7 +215,7 @@ pub fn bounded_edit_distance(a: &str, b: &str, max_dist: usize) -> usize {
 }
 
 // =============================================================================
-// Tests — ported from __tests__/search-query-parser.test.ts
+// Tests
 // =============================================================================
 
 #[cfg(test)]
@@ -228,7 +223,7 @@ mod tests {
     use super::*;
     use crate::types::{Language, NodeKind};
 
-    // === parseQuery ===
+    // === parse_query ===
 
     #[test]
     fn returns_plain_text_for_a_query_with_no_field_prefixes() {
@@ -329,9 +324,7 @@ mod tests {
         assert!(!r.text.is_empty());
     }
 
-    // === parseQuery — CJK / multi-byte safety (Rust-port supplements) ===
-    // The TS implementation indexes UTF-16 code units; the Rust port indexes
-    // chars. These cases pin the multi-byte-safe behavior.
+    // === parse_query — CJK / multi-byte safety ===
 
     #[test]
     fn cjk_free_text_passes_through_unchanged() {
@@ -364,12 +357,12 @@ mod tests {
 
     #[test]
     fn ideographic_space_tokenises_like_ascii_whitespace() {
-        // U+3000 IDEOGRAPHIC SPACE is whitespace in both JS /\s/ and Rust.
+        // U+3000 IDEOGRAPHIC SPACE is Unicode whitespace.
         let r = parse_query("foo\u{3000}bar");
         assert_eq!(r.text, "foo bar");
     }
 
-    // === boundedEditDistance ===
+    // === bounded_edit_distance ===
 
     #[test]
     fn returns_0_for_identical_strings() {
@@ -410,6 +403,11 @@ mod tests {
     }
 
     #[test]
+    fn counts_non_bmp_chars_as_one_edit() {
+        assert_eq!(bounded_edit_distance("a\u{1F600}", "a", 2), 1);
+    }
+
+    #[test]
     fn handles_empty_inputs() {
         assert_eq!(bounded_edit_distance("", "", 2), 0);
         assert_eq!(bounded_edit_distance("a", "", 2), 1);
@@ -427,7 +425,7 @@ mod tests {
         assert_eq!(bounded_edit_distance("aaaaa", "bbbbb", 2), 3);
     }
 
-    // === boundedEditDistance — CJK supplement (Rust port) ===
+    // === bounded_edit_distance — CJK ===
 
     #[test]
     fn bounded_edit_distance_counts_cjk_chars() {

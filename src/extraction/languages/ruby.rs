@@ -1,9 +1,7 @@
 //! Ruby language extraction config.
-//!
-//! Ported from `src/extraction/languages/ruby.ts`.
 
 use super::find_named_child;
-use crate::extraction::tree_sitter_helpers::{get_child_by_field, get_node_text};
+use crate::extraction::tree_sitter_helpers::get_node_text;
 use crate::extraction::tree_sitter_types::{
     ExtractorContext,
     ImportInfo,
@@ -139,17 +137,17 @@ impl LanguageExtractor for RubyExtractor {
     }
 
     fn get_visibility(&self, node: SyntaxNode<'_>, source: &str) -> Option<Visibility> {
-        // Ruby visibility is based on preceding visibility modifiers
+        // A bare `private` / `protected` / `public` line (an `identifier`
+        // statement) sets the visibility of every method defined after it.
+        // `private :foo` is a `call` naming specific methods, so it is skipped.
         let mut sibling = node.prev_named_sibling();
         while let Some(sib) = sibling {
-            if sib.kind() == "call" {
-                if let Some(method_name) = get_child_by_field(sib, "method") {
-                    match get_node_text(method_name, source) {
-                        "private" => return Some(Visibility::Private),
-                        "protected" => return Some(Visibility::Protected),
-                        "public" => return Some(Visibility::Public),
-                        _ => {}
-                    }
+            if sib.kind() == "identifier" {
+                match get_node_text(sib, source) {
+                    "private" => return Some(Visibility::Private),
+                    "protected" => return Some(Visibility::Protected),
+                    "public" => return Some(Visibility::Public),
+                    _ => {}
                 }
             }
             sibling = sib.prev_named_sibling();
@@ -220,11 +218,7 @@ mod tests {
         assert_eq!(total.visibility, Some(Visibility::Public));
 
         let compute = result.nodes.iter().find(|n| n.name == "compute").unwrap();
-        // TS-parity: the hook only recognizes `call`-typed siblings (e.g.
-        // `private :foo`); a bare `private` line parses as a plain identifier
-        // in tree-sitter-ruby, so it is not seen — identical to TS behavior
-        // (the TS suite does not assert Ruby visibility).
-        assert_eq!(compute.visibility, Some(Visibility::Public));
+        assert_eq!(compute.visibility, Some(Visibility::Private));
 
         // bare call `compute` inside `total` recorded via extract_bare_call
         let bare_call = result

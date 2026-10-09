@@ -1,9 +1,6 @@
 //! Reference Resolution Orchestrator
 //!
 //! Coordinates all reference resolution strategies.
-//! Ported from `src/resolution/index.ts` (the `ReferenceResolver` class +
-//! `createResolver`; the `export * from './types'` re-export lives in
-//! `resolution/mod.rs`).
 
 mod batch;
 mod cache;
@@ -64,8 +61,7 @@ impl ReferenceResolver {
     }
 
     /// The production resolution context (exposed for wiring — the callback
-    /// synthesizer and tests use it; TS kept it private but passed it to the
-    /// same collaborators).
+    /// synthesizer and tests use it).
     pub fn context(&self) -> &dyn ResolutionContext {
         &self.context
     }

@@ -1,16 +1,9 @@
 //! Database Queries
 //!
 //! Prepared statements for CRUD operations on the knowledge graph.
-//! Ported from `src/db/queries.ts`.
 //!
-//! NOTE on shared helpers: like the TS file (which imports `kindBonus`/
-//! `nameMatchBonus`/`scorePathRelevance` from `../search/query-utils`,
-//! `parseQuery`/`boundedEditDistance` from `../search/query-parser`, and
-//! `isGeneratedFile` from `../extraction/generated-detection`), this file
-//! pulls those from `crate::search` and
-//! `crate::extraction::generated_detection`. `is_low_value_file` and the
-//! FTS-operator filter are defined inline in the TS file, so they live
-//! here too (see the "Inline helpers" section near the bottom).
+//! Search scoring and query parsing helpers come from `crate::search`, and
+//! generated-file detection from `crate::extraction::generated_detection`.
 
 mod cache;
 mod compiler;

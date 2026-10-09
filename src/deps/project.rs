@@ -2,15 +2,17 @@
 //! source, and store the result in the registry under the project's
 //! canonical checkout root.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::Serialize;
 
 use super::error::DepsResult;
 use super::locate::SourceRoots;
+use super::locate::composer::Autoload;
 use super::lockfile::{self, Lockfile};
-use super::model::{DepSource, Ecosystem};
+use super::model::{DepSource, Ecosystem, ResolvedDep};
 use super::registry::{LocatedDep, RecordSummary, Registry};
 
 /// A project's key everywhere in the federation (registry, atlas): its
@@ -92,8 +94,9 @@ pub fn record_project(
         return Ok(report);
     }
 
-    let manifest = lockfile::read_project(&root_path);
+    let mut manifest = lockfile::read_project(&root_path);
     report.errors = manifest.errors;
+    mark_imported_composer_packages(&root_path, roots, &mut manifest.deps);
     let mut located: Vec<LocatedDep> = manifest
         .deps
         .into_iter()
@@ -123,4 +126,75 @@ pub fn record_project(
     report.summary =
         registry.record_project(&canonical, &fingerprint, lockfiles.len(), &located, now_ms)?;
     Ok(report)
+}
+
+/// A transitive Composer package the project's PHP names directly — a `use`
+/// import or a fully qualified `\A\B` under one of its autoload namespaces
+/// (Filament's `forms` and `tables`, pulled in by `filament/filament`) — is
+/// direct: PHP code may use any installed package's classes. The names come
+/// from the project's index (none before the first index).
+pub fn mark_imported_composer_packages(root: &Path, roots: &SourceRoots, deps: &mut [ResolvedDep]) {
+    let mut by_prefix: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, dep) in deps.iter().enumerate() {
+        if dep.key.ecosystem != Ecosystem::Composer || dep.direct != Some(false) {
+            continue;
+        }
+        let Some(dir) = roots.locate(dep, root) else {
+            continue;
+        };
+        for prefix in Autoload::read(&dir).namespaces {
+            if !prefix.is_empty() {
+                by_prefix.entry(prefix).or_default().push(index);
+            }
+        }
+    }
+    if by_prefix.is_empty() {
+        return;
+    }
+    for name in php_names(root) {
+        let mut end = 0;
+        while let Some(at) = name[end..].find('\\').map(|at| end + at) {
+            mark(&by_prefix, &name[..at], deps);
+            end = at + 1;
+        }
+        mark(&by_prefix, &name, deps);
+    }
+}
+
+fn mark(by_prefix: &HashMap<String, Vec<usize>>, prefix: &str, deps: &mut [ResolvedDep]) {
+    for &index in by_prefix.get(prefix).into_iter().flatten() {
+        deps[index].direct = Some(true);
+    }
+}
+
+/// The qualified names the project's PHP imports or writes fully
+/// qualified, from its index.
+fn php_names(root: &Path) -> Vec<String> {
+    let Ok(conn) = crate::atlas::ro::open_read_only(
+        &crate::db::get_database_path(root),
+        Duration::from_millis(500),
+    ) else {
+        return Vec::new();
+    };
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT DISTINCT name FROM nodes WHERE kind = 'import' AND language = 'php'
+         UNION
+         SELECT DISTINCT substr(reference_name, 2) FROM unresolved_refs
+          WHERE language = 'php' AND reference_name LIKE '\\%'
+         UNION
+         SELECT DISTINCT substr(e.reference_name, 2) FROM external_edges e
+          JOIN nodes n ON n.id = e.source
+          WHERE n.language = 'php' AND e.reference_name LIKE '\\%'",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) else {
+        return Vec::new();
+    };
+    rows.flatten()
+        .map(|name| match name.split_once("::") {
+            Some((class, _)) => class.to_string(),
+            None => name,
+        })
+        .collect()
 }

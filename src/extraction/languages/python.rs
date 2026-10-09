@@ -1,6 +1,4 @@
 //! Python language extraction config.
-//!
-//! Ported from `src/extraction/languages/python.ts`.
 
 use crate::extraction::tree_sitter_helpers::{get_child_by_field, get_node_text};
 use crate::extraction::tree_sitter_types::{
@@ -70,8 +68,8 @@ impl LanguageExtractor for PythonExtractor {
     }
 
     fn is_async(&self, node: SyntaxNode<'_>, _source: &str) -> Option<bool> {
-        let prev = node.prev_sibling();
-        Some(prev.map(|p| p.kind() == "async").unwrap_or(false))
+        // tree-sitter-python puts the `async` keyword inside the definition.
+        Some(node.child(0).is_some_and(|c| c.kind() == "async"))
     }
 
     fn is_static(&self, node: SyntaxNode<'_>, source: &str) -> Option<bool> {
@@ -151,11 +149,8 @@ mod tests {
 
         let run = result.nodes.iter().find(|n| n.name == "run").unwrap();
         assert_eq!(run.kind, NodeKind::Function);
-        // TS-parity: the hook checks `previousSibling === 'async'`, but
-        // tree-sitter-python places `async` INSIDE function_definition (first
-        // child), so detection misses — identical to the TS behavior on the
-        // same grammar shape (the TS suite does not assert Python isAsync).
-        assert_eq!(run.is_async, Some(false));
+        assert_eq!(run.is_async, Some(true));
+        assert_eq!(greet.is_async, Some(false));
 
         let import = result
             .nodes
@@ -188,9 +183,8 @@ mod tests {
         let class = result.nodes.iter().find(|n| n.name == "C").unwrap();
         assert_eq!(class.is_exported, Some(true));
 
-        // NB: methods (extract_method) never invoke the is_exported hook —
-        // TS parity, `extractMethod` doesn't set isExported either — so we
-        // only assert module- and class-level defs plus the closure here.
+        // NB: methods (extract_method) never invoke the is_exported hook, so
+        // only module- and class-level defs plus the closure are asserted.
         let inner = result.nodes.iter().find(|n| n.name == "inner").unwrap();
         assert_eq!(inner.is_exported, Some(false));
     }

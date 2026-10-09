@@ -1,15 +1,12 @@
 //! Database Layer
 //!
-//! Handles SQLite database initialization and connection management.
-//! Ported from `src/db/index.ts` (+ the relevant surface of
-//! `src/db/sqlite-adapter.ts`, whose dual better-sqlite3 / node:sqlite / wasm
-//! backend collapses to rusqlite — the reported backend is always `"native"`).
+//! Handles SQLite database initialization and connection management. The
+//! backend is always rusqlite with bundled SQLite (reported as `"native"`).
 
 use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -22,21 +19,13 @@ use crate::db::migrations::{
 };
 use crate::error::{CodeGraphError, Result};
 use crate::types::SchemaVersion;
+use crate::utils::now_ms;
 
-/// The embedded schema (copied verbatim from `src/db/schema.sql`).
+/// The embedded schema.
 pub const SCHEMA_SQL: &str = include_str!("schema.sql");
 
-/// Epoch milliseconds (`Date.now()` parity).
-pub(crate) fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
-/// The active SQLite backend. Only one in the Rust port (rusqlite, bundled
-/// SQLite compiled in). Kept as a named type so `codegraph status` can still
-/// report which backend is live — the TS dual-backend story collapses here.
+/// The active SQLite backend (rusqlite, bundled SQLite compiled in), as
+/// reported by `codegraph status`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SqliteBackend {
     #[serde(rename = "native")]
@@ -55,19 +44,17 @@ impl std::fmt::Display for SqliteBackend {
     }
 }
 
-/// Shared database handle — the Rust analog of the TS `SqliteDatabase` that
-/// `DatabaseConnection` and `QueryBuilder` both hold. Cloning is cheap (Rc).
+/// Shared database handle that `DatabaseConnection` and `QueryBuilder` both
+/// hold. Cloning is cheap (Rc).
 ///
-/// Not `Send`: rusqlite's `Connection` must stay on one thread, mirroring the
-/// single-threaded TS runtime. Confine all DB access to one thread (the MCP
+/// Not `Send`: rusqlite's `Connection` must stay on one thread. Confine all DB access to one thread (the MCP
 /// daemon should funnel queries through a channel if it spawns workers).
 #[derive(Debug, Clone)]
 pub struct Db {
     conn: Rc<Connection>,
     /// Transaction nesting depth — outermost level uses BEGIN/COMMIT,
-    /// nested levels use SAVEPOINTs (mirrors better-sqlite3 semantics,
-    /// which the TS QueryBuilder relies on: e.g. `deleteFile`'s transaction
-    /// calls `deleteNodesByFile`, and callers may wrap both in their own).
+    /// nested levels use SAVEPOINTs (e.g. `delete_file`'s transaction
+    /// calls `delete_nodes_by_file`, and callers may wrap both in their own).
     txn_depth: Rc<Cell<u32>>,
 }
 
@@ -84,13 +71,13 @@ impl Db {
         &self.conn
     }
 
-    /// Execute a batch of SQL statements (TS `db.exec`).
+    /// Execute a batch of SQL statements.
     pub fn exec(&self, sql: &str) -> Result<()> {
         self.conn.execute_batch(sql)?;
         Ok(())
     }
 
-    /// Execute a closure within a transaction (TS `db.transaction(fn)()`).
+    /// Execute a closure within a transaction.
     /// Nested calls become SAVEPOINTs. On `Err` the (sub)transaction is
     /// rolled back and the error propagated.
     pub fn transaction<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
@@ -166,7 +153,7 @@ fn configure_connection(conn: &Connection) -> Result<()> {
         wal_heal_threshold_bytes()
     ))?;
     // The QueryBuilder keeps ~30 distinct prepared statements hot via
-    // prepare_cached (the TS lazily-initialized `stmts` map); raise the
+    // prepare_cached; raise the
     // cache above rusqlite's default of 16 so none thrash.
     conn.set_prepared_statement_cache_capacity(64);
     Ok(())
@@ -181,8 +168,8 @@ const DEFAULT_WAL_HEAL_BYTES: u64 = 64 * 1024 * 1024;
 ///
 /// A SIGKILL'd process (the #850 liveness watchdog, OOM, a crash) can leave an
 /// arbitrarily large WAL behind — a whole deferred-sync run's worth (#1248,
-/// #1539) — and before this fix no later session ever shrank it: the file just
-/// grew, killed session after killed session, until the disk filled (64 GiB
+/// #1539) — and without this heal no later session shrinks it: the file just
+/// grows, killed session after killed session, until the disk fills (64 GiB
 /// observed in #1539, 25.6 GB in #1431). 64 MiB is far above anything a healthy
 /// open ever sees (a clean close deletes the WAL) yet small enough to cap the
 /// leak. Override with `CODEGRAPH_WAL_HEAL_MB` (also feeds `journal_size_limit`).
@@ -191,7 +178,6 @@ pub fn wal_heal_threshold_bytes() -> u64 {
 }
 
 /// Resolve the heal threshold from the env override (MB); invalid ⇒ 64 MiB.
-/// Mirrors TS `resolveWalHealBytes`.
 pub fn resolve_wal_heal_bytes(env_val: Option<&str>) -> u64 {
     if let Some(v) = env_val {
         if !v.is_empty() {
@@ -205,8 +191,7 @@ pub fn resolve_wal_heal_bytes(env_val: Option<&str>) -> u64 {
     DEFAULT_WAL_HEAL_BYTES
 }
 
-/// Result of a [`DatabaseConnection::heal_oversized_wal`] pass. Mirrors the TS
-/// `healOversizedWal` return shape.
+/// Result of a [`DatabaseConnection::heal_oversized_wal`] pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WalHealResult {
     /// Whether the WAL file shrank as a result of the heal.
@@ -296,10 +281,8 @@ impl DatabaseConnection {
         };
 
         // Self-heal a killed session's leftover oversized WAL (#1431, #1539) —
-        // one stat when healthy, checkpoint+truncate when not. Unlike the TS
-        // (which fires this off-thread against a worker connection), the port
-        // owns the only connection and runs it inline at open, before any
-        // writer is live, so a multi-GB WAL cannot silently ratchet across
+        // one stat when healthy, checkpoint+truncate when not. It runs inline
+        // at open on the only connection, before any writer is live, so a multi-GB WAL cannot silently ratchet across
         // killed daemons until the disk fills.
         conn.heal_oversized_wal();
 
@@ -312,8 +295,8 @@ impl DatabaseConnection {
             .ok_or_else(|| CodeGraphError::database("The database connection is not open", "open"))
     }
 
-    /// Get the underlying database handle (cheap clone of the shared Rc;
-    /// TS `getDb()`). Errors if the connection has been closed.
+    /// Get the underlying database handle (cheap clone of the shared Rc).
+    /// Errors if the connection has been closed.
     pub fn get_db(&self) -> Result<Db> {
         Ok(self.db_ref()?.clone())
     }
@@ -375,13 +358,12 @@ impl DatabaseConnection {
 
     /// Size of the `-wal` sidecar file in bytes. 0 when it doesn't exist
     /// (non-WAL journal mode, in-memory DB, or no write since the last
-    /// checkpoint+reset). Mirrors TS `getWalSizeBytes`.
+    /// checkpoint+reset).
     pub fn get_wal_size_bytes(&self) -> u64 {
         wal_size_bytes(&self.db_path)
     }
 
-    /// Size of the main DB file in bytes (0 for unknown). Mirrors TS
-    /// `getDbFileSizeBytes`.
+    /// Size of the main DB file in bytes (0 for unknown).
     pub fn get_db_file_size_bytes(&self) -> u64 {
         fs::metadata(&self.db_path).map(|m| m.len()).unwrap_or(0)
     }
@@ -391,10 +373,9 @@ impl DatabaseConnection {
     /// means the ENTIRE WAL was backfilled, so the writer's next commit
     /// restarts the WAL from the top and (with `journal_size_limit` set) the
     /// file is clipped. `TRUNCATE` additionally chops the file to zero when no
-    /// reader holds a WAL mark. Best-effort: `None` on any failure. Mirrors TS
-    /// `checkpointWalPassive` / `checkpointWalTruncate` (which the port runs on
-    /// the single owning connection rather than a worker thread — at `open`
-    /// there is no live writer to block).
+    /// reader holds a WAL mark. Best-effort: `None` on any failure. Runs on
+    /// the single owning connection; at `open` there is no live writer to
+    /// block.
     fn checkpoint_wal(&self, mode: &str) -> Option<(i64, i64, i64)> {
         let db = self.db.as_ref()?;
         db.conn()

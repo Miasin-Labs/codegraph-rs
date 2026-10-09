@@ -1,11 +1,9 @@
 //! Name Matcher
 //!
 //! Handles symbol name matching for reference resolution.
-//! Ported from `src/resolution/name-matcher.ts`.
 //!
-//! Retrieval-quality-critical: the scoring weights, thresholds, and
-//! tiebreaks in child strategies are ported EXACTLY from the TS source — do
-//! not tweak without re-validating retrieval.
+//! Retrieval-quality-critical: do not tweak the scoring weights, thresholds,
+//! and tiebreaks in child strategies without re-validating retrieval.
 
 mod arkui;
 mod chains;
@@ -133,6 +131,10 @@ pub fn match_reference_full_hints(
             confidence: 0.95,
             resolved_by: ResolvedBy::QualifiedName,
         });
+    }
+    // PHP `$x->m()`: the method of the receiver's type, when it can be typed.
+    if let Some(decided) = receiver::match_php_instance_call(reference, context) {
+        return decided;
     }
 
     let admitted = |result: Option<ResolvedRef>| {

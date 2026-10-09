@@ -167,7 +167,7 @@ impl<'a> TreeSitterExtractor<'a> {
     /// interface). tree-sitter-go names these `method_elem` (newer) or
     /// `method_spec` (older). Embedded interfaces (`Reader` inside
     /// `ReadWriter`) are `type_identifier`s, not methods, and are left to
-    /// inheritance extraction. Ported from TS `extractGoInterfaceMethods`.
+    /// inheritance extraction.
     pub(super) fn extract_go_interface_methods(
         &mut self,
         interface_type: SyntaxNode<'_>,
@@ -240,8 +240,7 @@ impl<'a> TreeSitterExtractor<'a> {
                 // `foo: () => T` and `foo(): T` are functionally a method on the
                 // type contract. Treat the property_signature with a function-typed
                 // annotation as a method too so call sites can resolve to it.
-                // (Mirrors the TS chained ternary; the two Method arms are
-                // deliberately distinct cases.)
+                // (The two Method arms are deliberately distinct cases.)
                 #[allow(clippy::if_same_then_else)]
                 let member_kind = if child.kind() == "method_signature" {
                     NodeKind::Method

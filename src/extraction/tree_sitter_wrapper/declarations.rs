@@ -1,8 +1,9 @@
-use super::context::{named_children, now_ms};
+use super::context::named_children;
 use super::extractor::TreeSitterExtractor;
 use crate::extraction::tree_sitter_helpers::generate_node_id;
 use crate::extraction::tree_sitter_types::{NodeExtra, SyntaxNode};
 use crate::types::{Edge, EdgeKind, Node, NodeKind};
+use crate::utils::now_ms;
 
 impl<'a> TreeSitterExtractor<'a> {
     /// Create a Node object

@@ -1,10 +1,8 @@
 //! C# Framework Resolver
 //!
 //! Handles ASP.NET Core, ASP.NET MVC, and common C# patterns.
-//! Ported from `src/resolution/frameworks/csharp.ts`.
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -19,16 +17,10 @@ use crate::resolution::types::{
     UnresolvedRef,
 };
 use crate::types::{EdgeKind, Language, Node, NodeKind};
+use crate::utils::now_ms;
 
-fn now_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64
-}
-
-/// TS `safe.slice(i, i + 600)` — bounded lookahead window (byte-based,
-/// clamped to a char boundary).
+/// Bounded lookahead window of at most `max_len` bytes from `start`, clamped
+/// to a char boundary.
 fn slice_bounded(s: &str, start: usize, max_len: usize) -> &str {
     let mut end = (start + max_len).min(s.len());
     while end > start && !s.is_char_boundary(end) {
@@ -77,7 +69,7 @@ static TAIL_IDENT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:\.|^)([A-Za-z_][A-Za-z0-9_]*)$").unwrap());
 static WHITESPACE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
 
-/// ASP.NET framework resolver (TS `aspnetResolver`).
+/// ASP.NET framework resolver.
 pub struct AspnetResolver;
 
 impl FrameworkResolver for AspnetResolver {
@@ -227,7 +219,7 @@ impl FrameworkResolver for AspnetResolver {
         }
         let mut nodes: Vec<Node> = Vec::new();
         let mut references: Vec<UnresolvedRef> = Vec::new();
-        let now = now_millis();
+        let now = now_ms();
         let safe = strip_comments_for_regex(content, CommentLang::Csharp);
         // Once per file: a newline count per match was quadratic on big files.
         let line_starts = LineStarts::new(&safe);

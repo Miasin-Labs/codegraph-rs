@@ -10,7 +10,7 @@ use super::navigation::{push_arch_tool, push_paths_tool, push_xref_tool};
 use super::rules::push_rules_tool;
 use super::text::push_grep_tool;
 
-/// All CodeGraph MCP tools (mirrors the TS `tools` array, same order).
+/// All CodeGraph MCP tools, in listing order.
 pub fn tools() -> Vec<ToolDefinition> {
     let mut out = Vec::with_capacity(18);
     push_search_tool(&mut out);

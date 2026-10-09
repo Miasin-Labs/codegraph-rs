@@ -1,4 +1,10 @@
 use codegraph::federation::{CrossCallers, Followed, ForeignSymbol, GraphSet};
+use codegraph::resolution::unresolved_calls::{
+    PossibleCallers,
+    UnresolvedCall,
+    possible_callers,
+    unresolved_calls,
+};
 
 use super::{
     CodeGraph,
@@ -11,7 +17,6 @@ use super::{
     error_msg,
     info,
     is_initialized,
-    parse_int_js,
     process,
     resolve_project_path,
     white,
@@ -65,8 +70,7 @@ pub(crate) struct DefinitionGroup {
 }
 
 /// Group matched nodes into DISTINCT DEFINITIONS — one group per
-/// `(filePath, qualifiedName)` — mirroring the MCP `groupDefinitions` helper so
-/// the two surfaces answer the same question the same way. Optionally narrow to
+/// `(file_path, qualified_name)`. Optionally narrow to
 /// a `file` path/suffix first; if the filter matches nothing, keep all groups
 /// and report it via the returned `filtered_out` flag.
 pub(crate) fn group_definitions(
@@ -93,7 +97,7 @@ pub(crate) fn group_definitions(
         }
     }
 
-    // Preserve first-seen order (TS keyed a `Map`, which is insertion-ordered).
+    // Preserve first-seen order.
     let mut order: Vec<String> = Vec::new();
     let mut groups: std::collections::HashMap<String, DefinitionGroup> =
         std::collections::HashMap::new();
@@ -129,7 +133,7 @@ pub(crate) fn cmd_call_graph(
     symbol: &str,
     path_arg: Option<&str>,
     file_arg: Option<&str>,
-    limit_arg: &str,
+    limit: usize,
     json: bool,
 ) {
     let project_path = resolve_project_path(path_arg);
@@ -145,8 +149,6 @@ pub(crate) fn cmd_call_graph(
 
         let cg =
             CodeGraph::open(&project_path, &OpenOptions::default()).map_err(|e| e.to_string())?;
-        let limit = parse_int_js(limit_arg).unwrap_or(20).max(0) as usize;
-
         let matches = cg
             .search_nodes(
                 symbol,
@@ -211,7 +213,8 @@ pub(crate) fn cmd_call_graph(
         };
 
         // Collect one deduped edge set per distinct definition.
-        type Related = Vec<(String, String, String, u32)>; // (name, kind, filePath, startLine)
+        // (name, kind, filePath, startLine, how a guessed edge was resolved)
+        type Related = Vec<(String, String, String, u32, Option<(f64, Option<String>)>)>;
         let mut per_def: Vec<(&DefinitionGroup, Related)> = Vec::new();
         for group in &groups {
             let mut seen: HashSet<String> = HashSet::new();
@@ -219,11 +222,16 @@ pub(crate) fn cmd_call_graph(
             for id in &group.node_ids {
                 for c in fetch(id)? {
                     if seen.insert(c.node.id.clone()) {
+                        let guess = c
+                            .edge
+                            .guess()
+                            .map(|(confidence, by)| (confidence, by.map(str::to_string)));
                         related.push((
                             c.node.name.clone(),
                             c.node.kind.as_str().to_string(),
                             c.node.file_path.clone(),
                             c.node.start_line,
+                            guess,
                         ));
                     }
                 }
@@ -231,6 +239,35 @@ pub(crate) fn cmd_call_graph(
             related.truncate(limit);
             per_def.push((group, related));
         }
+        // Callers: the unresolved calls that name each definition.
+        let possible: Vec<Option<PossibleCallers>> = groups
+            .iter()
+            .map(|group| {
+                let node = chosen.iter().find(|node| {
+                    group.node_ids.contains(&node.id)
+                        && matches!(
+                            node.kind,
+                            codegraph::NodeKind::Function | codegraph::NodeKind::Method
+                        )
+                });
+                match (direction, node) {
+                    (CallDirection::Callers, Some(node)) => possible_callers(&cg, node, 5)
+                        .map(|possible| (possible.count > 0).then_some(possible))
+                        .map_err(|e| e.to_string()),
+                    _ => Ok(None),
+                }
+            })
+            .collect::<Result<_, String>>()?;
+        // The calls of each definition that resolved to nothing.
+        let unresolved: Vec<Vec<UnresolvedCall>> = groups
+            .iter()
+            .map(|group| match direction {
+                CallDirection::Callees => {
+                    unresolved_calls(&cg, &group.node_ids).map_err(|e| e.to_string())
+                }
+                CallDirection::Callers => Ok(Vec::new()),
+            })
+            .collect::<Result<_, String>>()?;
         // Callees in other graphs (dependency shards, linked projects),
         // per definition, followed into those graphs — listed after the
         // project's own.
@@ -319,13 +356,20 @@ pub(crate) fn cmd_call_graph(
             let related_json = |related: &Related| -> Vec<serde_json::Value> {
                 related
                     .iter()
-                    .map(|(name, kind, file_path, start_line)| {
-                        serde_json::json!({
+                    .map(|(name, kind, file_path, start_line, guess)| {
+                        let mut row = serde_json::json!({
                             "name": name,
                             "kind": kind,
                             "filePath": file_path,
                             "startLine": start_line,
-                        })
+                        });
+                        if let Some((confidence, by)) = guess {
+                            row["confidence"] = serde_json::json!(confidence);
+                            if let Some(by) = by {
+                                row["resolvedBy"] = serde_json::json!(by);
+                            }
+                        }
+                        row
                     })
                     .collect()
             };
@@ -342,6 +386,12 @@ pub(crate) fn cmd_call_graph(
                     direction.noun().to_string(),
                     serde_json::Value::Array(related_json(&related)),
                 );
+                if let Some(calls) = unresolved.first().filter(|calls| !calls.is_empty()) {
+                    obj.insert("unresolved".to_string(), unresolved_json(calls, limit));
+                }
+                if let Some(Some(possible)) = possible.first() {
+                    obj.insert("possibleCallers".to_string(), possible_json(possible));
+                }
                 if let Some(external) = externals.first().filter(|edges| !edges.is_empty()) {
                     obj.insert(
                         "external".to_string(),
@@ -360,22 +410,35 @@ pub(crate) fn cmd_call_graph(
                     .iter()
                     .zip(&externals)
                     .zip(&others)
-                    .map(|(((group, related), external), cross)| {
-                        let mut def = serde_json::json!({
-                            "definition": {
-                                "qualifiedName": group.qualified_name,
-                                "kind": group.kind,
-                                "filePath": group.file_path,
-                                "startLine": group.start_line,
-                            },
-                            direction.noun(): related_json(related),
-                        });
-                        if !external.is_empty() {
-                            def["external"] = serde_json::Value::Array(external_json(external));
-                        }
-                        add_others(&mut def, cross);
-                        def
-                    })
+                    .zip(&unresolved)
+                    .zip(&possible)
+                    .map(
+                        |(
+                            ((((group, related), external), cross), unresolved_calls),
+                            possible_callers,
+                        )| {
+                            let mut def = serde_json::json!({
+                                "definition": {
+                                    "qualifiedName": group.qualified_name,
+                                    "kind": group.kind,
+                                    "filePath": group.file_path,
+                                    "startLine": group.start_line,
+                                },
+                                direction.noun(): related_json(related),
+                            });
+                            if !external.is_empty() {
+                                def["external"] = serde_json::Value::Array(external_json(external));
+                            }
+                            if !unresolved_calls.is_empty() {
+                                def["unresolved"] = unresolved_json(unresolved_calls, limit);
+                            }
+                            if let Some(possible) = possible_callers {
+                                def["possibleCallers"] = possible_json(possible);
+                            }
+                            add_others(&mut def, cross);
+                            def
+                        },
+                    )
                     .collect();
                 obj.insert("definitions".to_string(), serde_json::Value::Array(defs));
             }
@@ -388,10 +451,19 @@ pub(crate) fn cmd_call_graph(
             let related = per_def.first().map(|(_, r)| r.clone()).unwrap_or_default();
             let external = externals.first().cloned().unwrap_or_default();
             let cross = others.first().cloned().flatten();
-            if related.is_empty() && external.is_empty() && cross.is_none() {
+            let unresolved_calls = unresolved.first().map_or(&[][..], Vec::as_slice);
+            let possible_callers = possible.first().and_then(Option::as_ref);
+            if related.is_empty()
+                && external.is_empty()
+                && cross.is_none()
+                && unresolved_calls.is_empty()
+                && possible_callers.is_none()
+            {
                 info(&format!("No {} found for \"{symbol}\"", direction.noun()));
             } else if related.is_empty() {
                 println!();
+                print_unresolved(unresolved_calls, "");
+                print_possible(possible_callers, "");
                 print_external(&external, "");
                 print_others(&cross);
             } else {
@@ -403,16 +475,21 @@ pub(crate) fn cmd_call_graph(
                         related.len()
                     ))
                 );
-                for (name, kind, file_path, start_line) in &related {
+                for (name, kind, file_path, start_line, guess) in &related {
                     let loc = if *start_line != 0 {
                         format!(":{start_line}")
                     } else {
                         String::new()
                     };
                     println!("{}{}", cyan(&format!("{kind:<12}")), white(name));
-                    println!("{}", dim(&format!("  {file_path}{loc}")));
+                    println!(
+                        "{}",
+                        dim(&format!("  {file_path}{loc}{}", guess_note(guess)))
+                    );
                     println!();
                 }
+                print_unresolved(unresolved_calls, "");
+                print_possible(possible_callers, "");
                 print_external(&external, "");
                 print_others(&cross);
             }
@@ -430,7 +507,13 @@ pub(crate) fn cmd_call_graph(
                     groups.len()
                 ))
             );
-            for (((group, related), external), cross) in per_def.iter().zip(&externals).zip(&others)
+            for (((((group, related), external), cross), unresolved_calls), possible_callers) in
+                per_def
+                    .iter()
+                    .zip(&externals)
+                    .zip(&others)
+                    .zip(&unresolved)
+                    .zip(&possible)
             {
                 let head_loc = if group.start_line != 0 {
                     format!(":{}", group.start_line)
@@ -447,7 +530,7 @@ pub(crate) fn cmd_call_graph(
                 if related.is_empty() {
                     println!("{}", dim(&format!("  (no {})", direction.noun())));
                 } else {
-                    for (name, kind, file_path, start_line) in related {
+                    for (name, kind, file_path, start_line, guess) in related {
                         let loc = if *start_line != 0 {
                             format!(":{start_line}")
                         } else {
@@ -457,11 +540,13 @@ pub(crate) fn cmd_call_graph(
                             "  {}{} {}",
                             cyan(&format!("{kind:<12}")),
                             white(name),
-                            dim(&format!("{file_path}{loc}"))
+                            dim(&format!("{file_path}{loc}{}", guess_note(guess)))
                         );
                     }
                 }
                 println!();
+                print_unresolved(unresolved_calls, "  ");
+                print_possible(possible_callers.as_ref(), "  ");
                 print_external(external, "  ");
                 print_others(cross);
             }
@@ -478,6 +563,97 @@ pub(crate) fn cmd_call_graph(
         error_msg(&format!("{} failed: {msg}", direction.noun()));
         process::exit(1);
     }
+}
+
+/// ` [exact-match 0.4]` for an edge resolved by a guess, else nothing.
+fn guess_note(guess: &Option<(f64, Option<String>)>) -> String {
+    match guess {
+        Some((confidence, Some(by))) => format!(" [{by} {confidence}]"),
+        Some((confidence, None)) => format!(" [{confidence}]"),
+        None => String::new(),
+    }
+}
+
+/// The calls that resolved to nothing, one line per status.
+fn print_unresolved(calls: &[UnresolvedCall], indent: &str) {
+    if calls.is_empty() {
+        return;
+    }
+    println!(
+        "{}",
+        bold(&format!("{indent}Unresolved calls ({}):", calls.len()))
+    );
+    for (status, external) in [("unknown", false), ("external", true)] {
+        let entries: Vec<String> = calls
+            .iter()
+            .filter(|call| call.external == external)
+            .map(|call| {
+                let lines: Vec<String> = call.lines.iter().map(u32::to_string).collect();
+                format!("{} ({})", call.name, lines.join(", "))
+            })
+            .collect();
+        if !entries.is_empty() {
+            println!(
+                "{indent}  {}{}",
+                cyan(&format!("{status:<10}")),
+                entries.join(", ")
+            );
+        }
+    }
+    println!();
+}
+
+/// Unresolved calls elsewhere that name the definition.
+fn print_possible(possible: Option<&PossibleCallers>, indent: &str) {
+    let Some(possible) = possible else {
+        return;
+    };
+    println!(
+        "{}",
+        bold(&format!(
+            "{indent}Possible callers ({} unresolved calls name it):",
+            possible.count
+        ))
+    );
+    for site in &possible.sites {
+        println!(
+            "{indent}  {} {}",
+            white(&site.name),
+            dim(&format!("{}:{}", site.file, site.line))
+        );
+    }
+    if possible.count > possible.sites.len() {
+        println!(
+            "{indent}  … +{} more",
+            possible.count - possible.sites.len()
+        );
+    }
+    println!();
+}
+
+fn possible_json(possible: &PossibleCallers) -> serde_json::Value {
+    serde_json::json!({
+        "count": possible.count,
+        "sites": possible
+            .sites
+            .iter()
+            .map(|site| serde_json::json!({ "name": site.name, "file": site.file, "line": site.line }))
+            .collect::<Vec<_>>(),
+    })
+}
+
+fn unresolved_json(calls: &[UnresolvedCall], limit: usize) -> serde_json::Value {
+    calls
+        .iter()
+        .take(limit)
+        .map(|call| {
+            serde_json::json!({
+                "name": call.name,
+                "lines": call.lines,
+                "status": if call.external { "external" } else { "unknown" },
+            })
+        })
+        .collect()
 }
 
 /// Callers or callees of symbols that live in another graph: inside that

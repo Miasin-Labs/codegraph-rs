@@ -1,13 +1,13 @@
 use std::path::PathBuf;
 
-use jsonc_parser::cst::CstInputValue;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::shared::{
     cwd,
     get_mcp_server_config,
+    has_codegraph_entry,
     home_dir,
-    is_truthy,
+    json_config_snippet,
     nonblank_env_path,
     parse_jsonc_object,
     read_jsonc_file,
@@ -48,28 +48,6 @@ fn server_entry(loc: Location) -> Value {
     entry
 }
 
-fn server_entry_input(loc: Location) -> CstInputValue {
-    let mut args = vec![
-        CstInputValue::String("serve".to_string()),
-        CstInputValue::String("--mcp".to_string()),
-    ];
-    if loc == Location::Local {
-        args.push(CstInputValue::String("--path".to_string()));
-        args.push(CstInputValue::String(cwd().display().to_string()));
-    }
-    CstInputValue::Object(vec![
-        (
-            "type".to_string(),
-            CstInputValue::String("stdio".to_string()),
-        ),
-        (
-            "command".to_string(),
-            CstInputValue::String("codegraph".to_string()),
-        ),
-        ("args".to_string(), CstInputValue::Array(args)),
-    ])
-}
-
 pub struct CopilotVscodeTarget;
 
 impl AgentTarget for CopilotVscodeTarget {
@@ -91,33 +69,26 @@ impl AgentTarget for CopilotVscodeTarget {
 
     fn detect(&self, loc: Location) -> DetectionResult {
         let file = mcp_json_path(loc);
-        let config = parse_jsonc_object(&read_jsonc_file(&file));
-        let already_configured = config
-            .get("servers")
-            .and_then(|servers| servers.get("codegraph"))
-            .map(is_truthy)
-            .unwrap_or(false);
         let installed = match loc {
             Location::Global => vscode_user_dir().exists() || home_dir().join(".vscode").exists(),
             Location::Local => cwd().join(".vscode").exists(),
         };
         DetectionResult {
             installed,
-            already_configured,
+            already_configured: has_codegraph_entry(
+                &parse_jsonc_object(&read_jsonc_file(&file)),
+                "servers",
+            ),
             config_path: Some(file),
         }
     }
 
     fn install(&self, loc: Location, _opts: &InstallOptions) -> WriteResult {
-        let file = mcp_json_path(loc);
-        let entry = server_entry(loc);
         WriteResult {
             files: vec![upsert_jsonc_entry(
-                &file,
+                &mcp_json_path(loc),
                 "servers",
-                "codegraph",
-                &entry,
-                server_entry_input(loc),
+                &server_entry(loc),
             )],
             notes: vec!["Restart VS Code for MCP changes to take effect.".to_string()],
         }
@@ -125,21 +96,13 @@ impl AgentTarget for CopilotVscodeTarget {
 
     fn uninstall(&self, loc: Location) -> WriteResult {
         WriteResult {
-            files: vec![remove_jsonc_entry(
-                &mcp_json_path(loc),
-                "servers",
-                "codegraph",
-            )],
+            files: vec![remove_jsonc_entry(&mcp_json_path(loc), "servers")],
             notes: Vec::new(),
         }
     }
 
     fn print_config(&self, loc: Location) -> String {
-        let snippet = serde_json::to_string_pretty(&json!({
-            "servers": { "codegraph": server_entry(loc) }
-        }))
-        .unwrap_or_default();
-        format!("# Add to {}\n\n{}\n", mcp_json_path(loc).display(), snippet)
+        json_config_snippet(&mcp_json_path(loc), "servers", server_entry(loc))
     }
 
     fn describe_paths(&self, loc: Location) -> Vec<PathBuf> {

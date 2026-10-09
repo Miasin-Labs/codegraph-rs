@@ -1,8 +1,7 @@
 //! CodeGraph Type Definitions
 //!
 //! Core types for the semantic knowledge graph system.
-//! Ported from `src/types.ts`. Serde renames keep JSON output camelCase
-//! so MCP/CLI JSON responses stay wire-compatible with the TS implementation.
+//! Serde renames keep MCP/CLI JSON output camelCase.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -56,7 +55,7 @@ pub enum NodeKind {
     Section,
 }
 
-/// Runtime-iterable list of all node kinds (mirrors `NODE_KINDS` in TS).
+/// Runtime-iterable list of all node kinds.
 pub const NODE_KINDS: [NodeKind; 27] = [
     NodeKind::File,
     NodeKind::Module,
@@ -295,7 +294,7 @@ pub enum Language {
     Unknown,
 }
 
-/// Runtime-iterable list of all languages (mirrors `LANGUAGES` in TS).
+/// Runtime-iterable list of all languages.
 pub const LANGUAGES: [Language; 57] = [
     Language::Typescript,
     Language::Javascript,
@@ -708,6 +707,13 @@ pub struct Edge {
     pub provenance: Option<Provenance>,
 }
 
+/// The resolution confidence at and above which an edge is not a guess: a
+/// sole candidate, a typed receiver, a qualified or imported name, a
+/// framework rule, the compiler. Below it the edge is a pick among
+/// same-named candidates (0.7 near, 0.4 far), a word-overlap or fuzzy
+/// match, or crosses languages.
+pub const SURE_CONFIDENCE: f64 = 0.9;
+
 impl Edge {
     pub fn new(source: impl Into<String>, target: impl Into<String>, kind: EdgeKind) -> Self {
         Edge {
@@ -719,6 +725,17 @@ impl Edge {
             column: None,
             provenance: None,
         }
+    }
+
+    /// The confidence and strategy (`resolvedBy`) of a resolution below
+    /// [`SURE_CONFIDENCE`].
+    pub fn guess(&self) -> Option<(f64, Option<&str>)> {
+        let metadata = self.metadata.as_ref()?;
+        let confidence = metadata.get("confidence")?.as_f64()?;
+        let resolved_by = metadata
+            .get("resolvedBy")
+            .and_then(serde_json::Value::as_str);
+        (confidence < SURE_CONFIDENCE).then_some((confidence, resolved_by))
     }
 }
 

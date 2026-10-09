@@ -4,24 +4,23 @@ pub(crate) fn success(message: &str) {
     println!("{} {message}", green(get_glyphs().ok));
 }
 
-/// Print error message (TS `error()` — `console.error`, stderr).
+/// Print an error message to stderr.
 pub(crate) fn error_msg(message: &str) {
     eprintln!("{} {message}", red(get_glyphs().err));
 }
 
-/// Print info message (TS `info()` — stdout).
+/// Print an info message to stdout.
 pub(crate) fn info(message: &str) {
     println!("{} {message}", blue(get_glyphs().info));
 }
 
-/// Print warning message (TS `warn()` — stdout).
+/// Print a warning message to stdout.
 pub(crate) fn warn(message: &str) {
     println!("{} {message}", yellow(get_glyphs().warn));
 }
 
 // =============================================================================
-// @clack/prompts replacements (same flow & wording; plain stdout rendering,
-// matching the installer module's clack adaptation — see notes/cli.md)
+// Prompt-style flow output (intro/outro, log lines, notes), plain stdout
 // =============================================================================
 
 pub(crate) fn clack_intro(msg: &str) {

@@ -1,11 +1,8 @@
 //! Per-language extraction configurations.
 //!
 //! Each file exposes a [`LanguageExtractor`] implementation (a stateless unit
-//! struct mirroring the TS config object). This barrel builds the
-//! `EXTRACTORS` map consumed by `TreeSitterExtractor`, expressed as the
-//! [`extractor_for`] lookup function.
-//!
-//! Ported from `src/extraction/languages/index.ts`.
+//! struct). [`extractor_for`] maps each language to its config for
+//! `TreeSitterExtractor`.
 
 pub mod apex;
 pub mod arkts;
@@ -82,19 +79,18 @@ pub use vyper::VyperExtractor;
 use crate::extraction::tree_sitter_types::{LanguageExtractor, SyntaxNode};
 use crate::types::Language;
 
-/// Collect a node's named children (TS `node.namedChildren`).
+/// Collect a node's named children.
 pub(crate) fn named_children<'t>(node: SyntaxNode<'t>) -> Vec<SyntaxNode<'t>> {
     let mut cursor = node.walk();
     node.named_children(&mut cursor).collect()
 }
 
-/// First named child with the given kind
-/// (TS `node.namedChildren.find(c => c.type === kind)`).
+/// First named child with the given kind.
 pub(crate) fn find_named_child<'t>(node: SyntaxNode<'t>, kind: &str) -> Option<SyntaxNode<'t>> {
     named_children(node).into_iter().find(|c| c.kind() == kind)
 }
 
-/// The TS `EXTRACTORS` map: language → per-language extraction config.
+/// Language → per-language extraction config.
 /// Languages without an entry (svelte, vue, liquid, yaml, …) return `None`.
 pub fn extractor_for(language: Language) -> Option<&'static dyn LanguageExtractor> {
     match language {

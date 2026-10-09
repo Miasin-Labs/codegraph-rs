@@ -2,20 +2,8 @@
 //!
 //! Coordinates file scanning, parsing, and database storage.
 //!
-//! Ported from `src/extraction/index.ts`, plus the `extractFromSource`
-//! dispatcher from the bottom of `src/extraction/tree-sitter.ts` (deferred to
-//! this file by the extraction-core port because the standalone extractors it
-//! routes to were concurrent stubs at that time — see
-//! `notes/extraction-core.md`).
-//!
-//! Node-isms dropped (documented in `notes/extraction-orchestrator.md`):
-//! - `parse-worker.ts` and the whole worker lifecycle (spawn/recycle/timeout,
-//!   `PARSE_TIMEOUT_MS`, `WORKER_RECYCLE_INTERVAL`) — parsing is native and
-//!   in-process; bounded Tokio blocking tasks parse read batches instead.
-//! - The WASM memory-corruption retry pass (fresh-worker retry + comment
-//!   stripping) — there is no WASM heap to corrupt.
-//! - `scanDirectoryAsync` — only existed to yield to the Node event loop;
-//!   [`scan_directory`] covers both call sites.
+//! Parsing is native and in-process: bounded Tokio blocking tasks parse read
+//! batches.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -32,8 +20,7 @@ pub struct ExtractionOrchestrator<'a> {
     /// Passed to `extract_from_source` so framework-specific extractors (route
     /// nodes, middleware, etc.) run after the tree-sitter pass. Cleared if
     /// detection hasn't run yet so single-file re-index paths can detect on
-    /// the spot. (`RefCell`: the TS class mutates this through `&self`-shaped
-    /// call paths.)
+    /// the spot. (`RefCell`: it is mutated through `&self` call paths.)
     pub(super) detected_framework_names: RefCell<Option<Vec<String>>>,
 }
 

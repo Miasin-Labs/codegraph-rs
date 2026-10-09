@@ -122,14 +122,14 @@ impl<'a> TreeSitterExtractor<'a> {
         // so emit `extends`. Resolution will still bind T to whatever it is, and
         // Phase 5.5 (which already handles both `extends` and `implements`) will
         // bridge T's methods to the override names found in the anon body.
-        // (TS quirk preserved: this reference's line is NOT +1-adjusted.)
         self.unresolved_references.push(UnresolvedReference {
             from_node_id: class_node.id.clone(),
             reference_name: type_name,
             reference_kind: EdgeKind::Extends,
             line: type_node
                 .map(|t| t.start_position().row)
-                .unwrap_or_else(|| node.start_position().row) as u32,
+                .unwrap_or_else(|| node.start_position().row) as u32
+                + 1,
             column: type_node
                 .map(|t| t.start_position().column)
                 .unwrap_or_else(|| node.start_position().column) as u32,

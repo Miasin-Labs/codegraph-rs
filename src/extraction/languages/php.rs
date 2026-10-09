@@ -1,6 +1,4 @@
 //! PHP language extraction config.
-//!
-//! Ported from `src/extraction/languages/php.ts`.
 
 use super::{find_named_child, named_children};
 use crate::extraction::tree_sitter_helpers::get_node_text;
@@ -49,6 +47,7 @@ impl LanguageExtractor for PhpExtractor {
         &[
             "function_call_expression",
             "member_call_expression",
+            "nullsafe_member_call_expression",
             "scoped_call_expression",
         ]
     }
@@ -113,7 +112,7 @@ impl LanguageExtractor for PhpExtractor {
 
     fn visit_node(&self, node: SyntaxNode<'_>, ctx: &mut dyn ExtractorContext) -> bool {
         // Handle class constants: const_declaration inside classes
-        // These are skipped by the main visitor because variableTypes check
+        // These are skipped by the main visitor because the `variable_types` check
         // excludes class-like contexts
         if node.kind() == "const_declaration" {
             let const_elements: Vec<_> = named_children(node)

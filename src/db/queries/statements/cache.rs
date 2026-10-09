@@ -19,7 +19,7 @@ impl NodeLru {
         }
     }
 
-    /// Get + LRU-touch (TS delete-and-re-add on the Map).
+    /// Get + LRU-touch.
     pub(super) fn get_touch(&mut self, id: &str) -> Option<Node> {
         let (old_seq, node) = self.map.get(id).map(|(s, n)| (*s, n.clone()))?;
         self.order.remove(&old_seq);
@@ -31,7 +31,7 @@ impl NodeLru {
         Some(node)
     }
 
-    /// Add a node to the cache, evicting oldest if needed (TS `cacheNode`).
+    /// Add a node to the cache, evicting oldest if needed.
     pub(super) fn insert(&mut self, node: Node) {
         if let Some((old_seq, _)) = self.map.remove(&node.id) {
             self.order.remove(&old_seq);
@@ -54,7 +54,7 @@ impl NodeLru {
         }
     }
 
-    /// Invalidate cache for nodes in a file (TS `deleteNodesByFile` loop).
+    /// Invalidate cache for nodes in a file.
     pub(super) fn remove_by_file(&mut self, file_path: &str) {
         let ids: Vec<String> = self
             .map

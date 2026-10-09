@@ -20,8 +20,7 @@ pub(in crate::mcp::tools) fn is_container_node_kind(kind: NodeKind) -> bool {
     )
 }
 
-/// Callable kinds — TS also lists `'constructor'`, which is not a `NodeKind`
-/// in either implementation (dead-letter entry kept out of the Rust enum).
+/// Callable kinds.
 pub(in crate::mcp::tools) fn is_callable_kind(kind: NodeKind) -> bool {
     matches!(
         kind,

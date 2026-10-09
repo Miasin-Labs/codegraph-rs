@@ -6,8 +6,6 @@ use super::{
     error_msg,
     format_number,
     info,
-    js_to_fixed,
-    parse_int_js,
     print_report_json,
     print_symbol_line,
     process,
@@ -16,7 +14,7 @@ use super::{
 
 /// codegraph analyze centrality [--top N]
 pub(crate) fn cmd_analyze_centrality(
-    top_arg: &str,
+    top: usize,
     path_arg: Option<&str>,
     no_cache: bool,
     json: bool,
@@ -25,7 +23,6 @@ pub(crate) fn cmd_analyze_centrality(
 
     let body = || -> Result<(), String> {
         let bridged = bridge_project(&project_path, no_cache, json)?;
-        let top = parse_int_js(top_arg).unwrap_or(20).max(1) as usize;
         let report = analysis_reports::centrality_report(&bridged.graph, top);
 
         if json {
@@ -40,9 +37,9 @@ pub(crate) fn cmd_analyze_centrality(
         println!(
             "{}",
             bold(&format!(
-                "\nMost central symbols (PageRank over {} nodes, damping {}):\n",
+                "\nMost central symbols (PageRank over {} nodes, damping {:.2}):\n",
                 format_number(report.analyzed as u64),
-                js_to_fixed(report.damping_factor, 2)
+                report.damping_factor
             ))
         );
         for ranked in &report.nodes {
@@ -52,10 +49,7 @@ pub(crate) fn cmd_analyze_centrality(
                 &ranked.symbol.file,
                 ranked.symbol.line,
             );
-            println!(
-                "{}",
-                dim(&format!("  score {}", js_to_fixed(ranked.score, 4)))
-            );
+            println!("{}", dim(&format!("  score {:.4}", ranked.score)));
             println!();
         }
 

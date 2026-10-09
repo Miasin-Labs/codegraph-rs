@@ -1,7 +1,6 @@
-//! MCP (Model Context Protocol) server module — port of `src/mcp/`.
+//! MCP (Model Context Protocol) server module.
 //!
-//! `server.rs` is the port of TS `src/mcp/index.ts` (the `MCPServer` runtime
-//! mode picker); the re-exports below mirror that file's `export` block.
+//! `server.rs` holds the `MCPServer` runtime mode picker.
 
 pub mod daemon;
 pub mod daemon_paths;

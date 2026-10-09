@@ -3,18 +3,16 @@
 //! Watches the project directory for file changes and triggers debounced sync
 //! operations to keep the code graph up-to-date.
 //!
-//! Port of `src/sync/watcher.ts`. The TS implementation uses Node's built-in
-//! `fs.watch`; this port uses the `notify` crate (v8) with the SAME
-//! per-platform strategy, chosen to keep the open-descriptor / kernel-watch
-//! cost BOUNDED rather than growing with the number of files:
+//! Uses the `notify` crate (v8) with a per-platform strategy chosen to keep
+//! the open-descriptor / kernel-watch cost BOUNDED rather than growing with the number of files:
 //!
 //!   - macOS / Windows: a SINGLE recursive watch on the project root.
 //!     notify maps this to one FSEvents stream (macOS) / one
 //!     ReadDirectoryChangesW handle (Windows), so it costs O(1) descriptors no
-//!     matter how large the tree. This is the fix for the macOS file-table
-//!     exhaustion (#644 / #496 / #555 / #628): the previous watcher held one
-//!     open fd PER WATCHED FILE on macOS (tens of thousands of REG fds), which
-//!     exhausted `kern.maxfiles` and crashed unrelated processes system-wide.
+//!     matter how large the tree. Per-file watches on macOS hold one open fd
+//!     PER WATCHED FILE (tens of thousands of REG fds), which exhausts
+//!     `kern.maxfiles` and crashes unrelated processes system-wide
+//!     (#644 / #496 / #555 / #628).
 //!
 //!   - Linux: we deliberately do NOT hand notify a recursive watch (its inotify
 //!     backend would walk into node_modules/ etc.). Instead we watch each
@@ -32,16 +30,16 @@
 //! them but their events are dropped before any sync is scheduled. Either way
 //! the watcher's scope matches the indexer's (#276 / #407).
 //!
-//! Threading model (no async runtime, per rust/PORTING.md): one worker thread
-//! per started watcher owns the notify watcher and a crossbeam channel. The
-//! worker implements the debounce (TS `setTimeout`) as a deadline checked via
+//! Threading model (no async runtime): one worker thread per started watcher
+//! owns the notify watcher and a crossbeam channel. The worker implements the
+//! debounce as a deadline checked via
 //! `recv_timeout`, and runs `sync_fn` inline when it fires.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded, unbounded};
 use ignore::gitignore::Gitignore;
@@ -60,12 +58,12 @@ use crate::project_config::{
     matcher_matches,
 };
 use crate::sync::watch_policy::{WatchProbe, watch_disabled_reason};
-use crate::utils::normalize_path;
+use crate::utils::{normalize_path, now_ms};
 
 /// Native recursive watching is only reliable (and O(1)) on macOS and Windows;
 /// on Linux notify's inotify backend would emulate recursion by walking every
 /// directory — including ignored trees — so we branch to the per-directory
-/// strategy there instead. (TS: `supportsRecursiveWatch()`.)
+/// strategy there instead.
 fn supports_recursive_watch() -> bool {
     cfg!(target_os = "macos") || cfg!(target_os = "windows")
 }
@@ -91,15 +89,14 @@ fn max_dir_watches() -> usize {
     DEFAULT_MAX_DIR_WATCHES
 }
 
-/// Default debounce delay (TS: `options.debounceMs ?? 2000`).
+/// Default debounce delay.
 pub const DEFAULT_DEBOUNCE_MS: u64 = 2000;
 
-/// Default timeout for [`FileWatcher::wait_until_ready`] (TS default: 10000ms).
+/// Default timeout for [`FileWatcher::wait_until_ready`].
 pub const DEFAULT_READY_TIMEOUT_MS: u64 = 10_000;
 
-/// Result shape a `sync_fn` resolves with — the anonymous
-/// `{ filesChanged, durationMs }` object in TS (`CodeGraph.watch` adapts
-/// `SyncResult` into this).
+/// Result a `sync_fn` returns (`CodeGraph::watch` adapts `SyncResult` into
+/// this).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchSyncResult {
@@ -109,19 +106,19 @@ pub struct WatchSyncResult {
 
 /// Error type a `sync_fn` may fail with. Use a boxed
 /// [`LockUnavailableError`] to signal the lock-held no-op case — the watcher
-/// downcasts to detect it (the Rust equivalent of the TS `instanceof` check).
+/// downcasts to detect it.
 pub type SyncError = Box<dyn std::error::Error + Send + Sync>;
 
-/// The debounced sync callback (TS: `() => Promise<{filesChanged, durationMs}>`).
+/// The debounced sync callback.
 pub type SyncFn = Arc<dyn Fn() -> Result<WatchSyncResult, SyncError> + Send + Sync>;
 
-/// Diagnostics callback invoked when a sync errors (TS: `onSyncError`).
+/// Diagnostics callback invoked when a sync errors.
 pub type SyncErrorHandler = Arc<dyn Fn(&SyncError) + Send + Sync>;
 
 /// Returned (boxed) by a `sync_fn` to signal that the underlying sync couldn't
 /// acquire the cross-process write lock (#449). The watcher treats this as "no
 /// progress" — preserves `pending_files`, skips `on_sync_complete`, and the
-/// `finally` path reschedules. Quiet (debug-only) because a long-running
+/// post-sync path reschedules. Quiet (debug-only) because a long-running
 /// external indexer can hit this every debounce cycle.
 #[derive(Debug, Clone)]
 pub struct LockUnavailableError {
@@ -129,7 +126,7 @@ pub struct LockUnavailableError {
 }
 
 impl LockUnavailableError {
-    /// The TS constructor's default message.
+    /// The default message.
     pub const DEFAULT_MESSAGE: &'static str =
         "CodeGraph file lock unavailable; another process is writing";
 
@@ -179,7 +176,7 @@ pub struct PendingFile {
     pub indexing: bool,
 }
 
-/// Options for the file watcher (TS: `WatchOptions`).
+/// Options for the file watcher.
 #[derive(Clone, Default)]
 pub struct WatchOptions {
     /// Debounce delay in milliseconds.
@@ -210,7 +207,8 @@ struct PendingInfo {
 /// Mutable watcher state, shared between the public handle, the worker thread,
 /// and the test seam.
 struct WatcherState {
-    /// Equivalent of TS `recursiveWatcher !== null || dirWatchers.size > 0 || inert`.
+    /// A recursive watcher is installed, at least one per-directory watch
+    /// exists, or the watcher is inert.
     active: bool,
     /// Test-only inert mode: started, but with no OS watcher installed.
     inert: bool,
@@ -225,8 +223,7 @@ struct WatcherState {
     /// `pending_files`'s `last_seen_ms`, this distinguishes "still in the
     /// debounce window" from "currently being indexed".
     sync_started_ms: i64,
-    /// The debounce deadline (TS `setTimeout` handle equivalent). `None` means
-    /// no sync is scheduled.
+    /// The debounce deadline. `None` means no sync is scheduled.
     deadline: Option<Instant>,
     /// Paths known to be indexed even though their extension alone is
     /// unsupported (normally shebang scripts). A modify/remove remains relevant
@@ -269,21 +266,13 @@ enum WorkerMsg {
     Stop,
 }
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
-}
-
 /// Our own dirs are always ignored, regardless of .gitignore.
 fn is_always_ignored(rel: &str) -> bool {
     let first = rel.split('/').next().unwrap_or(rel);
     is_codegraph_data_dir(first) || first == ".git"
 }
 
-/// npm `ignore`-pkg `.ignores()` parity (same as the orchestrator's private
-/// helper): a path is ignored when the path or any of its ancestor directories
+/// Same rule as the orchestrator's private helper: a path is ignored when the path or any of its ancestor directories
 /// matches an ignore rule (negations re-include).
 fn gitignore_ignores(ig: &Gitignore, rel_path: &str, is_dir: bool) -> bool {
     if rel_path.is_empty() {
@@ -293,8 +282,7 @@ fn gitignore_ignores(ig: &Gitignore, rel_path: &str, is_dir: bool) -> bool {
 }
 
 /// Project-relative POSIX path of `p` under `root`, or `None` when `p` IS the
-/// root or lies outside it (the TS code's `!rel || rel === '.' ||
-/// rel.startsWith('..')` guard).
+/// root or lies outside it.
 fn rel_to_root(root: &Path, p: &Path) -> Option<String> {
     let rp = p.strip_prefix(root).ok()?;
     let s = rp.to_string_lossy();
@@ -326,7 +314,7 @@ fn event_may_invalidate_a_content_selected_source(kind: &EventKind) -> bool {
     )
 }
 
-/// Shared change handler for both watch strategies (TS: `handleChange`). `rel`
+/// Shared change handler for both watch strategies. `rel`
 /// is a project-relative POSIX path. Applies the ignore + source-file filters
 /// and, for a real source change, records it as pending (#403) and schedules a
 /// debounced sync (sets the deadline; the worker picks it up).
@@ -396,7 +384,7 @@ fn handle_change(shared: &WatcherShared, rel: &str, kind: &EventKind) {
             });
         entry.last_seen_ms = now;
     }
-    // scheduleSync(): each change resets the debounce timer.
+    // Each change resets the debounce timer.
     st.deadline = Some(Instant::now() + Duration::from_millis(shared.debounce_ms));
 }
 
@@ -456,8 +444,7 @@ fn include_may_match_below(config: &ProjectConfig, rel: &str) -> bool {
 /// Test seam (see [`emit_watch_event_for_tests`]). Maps a watcher's project
 /// root to its live shared state so tests can synthesize a change event
 /// deterministically — real watch delivery latency races under parallel test
-/// runners. Only populated under a test runtime, so production carries no
-/// bookkeeping (entries are `Weak`, so nothing is retained either way).
+/// runners. Entries are `Weak`, so the registry retains nothing.
 fn live_watchers_for_tests()
 -> &'static Mutex<std::collections::HashMap<String, Weak<WatcherShared>>> {
     static REGISTRY: OnceLock<Mutex<std::collections::HashMap<String, Weak<WatcherShared>>>> =
@@ -465,24 +452,11 @@ fn live_watchers_for_tests()
     REGISTRY.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
 
-/// TS: `IS_TEST_RUNTIME = !!(process.env.VITEST || process.env.NODE_ENV === 'test')`.
-/// Checked at start()/stop() time (not cached) so Rust tests can opt in by
-/// setting `NODE_ENV=test` before starting a watcher.
-fn is_test_runtime() -> bool {
-    std::env::var("VITEST")
-        .map(|v| !v.is_empty())
-        .unwrap_or(false)
-        || std::env::var("NODE_ENV").as_deref() == Ok("test")
-}
-
 /// Test-only: synthesize a source-file change for the live watcher running at
 /// `project_root`, exercising the real filter → pending_files → debounced-sync
 /// logic without depending on OS watch delivery timing. `rel_path` is
 /// project-relative POSIX (e.g. "src/foo.ts"). Returns false if no live
-/// watcher is registered for that root (e.g. outside a test runtime, where the
-/// registry is intentionally not populated).
-///
-/// (TS: `__emitWatchEventForTests`.)
+/// watcher is registered for that root.
 pub fn emit_watch_event_for_tests(project_root: &str, rel_path: &str) -> bool {
     let shared = {
         let registry = live_watchers_for_tests().lock().unwrap();
@@ -512,8 +486,8 @@ fn kick(shared: &WatcherShared) {
 struct SetupInfo {
     mode: &'static str,
     watched_dirs: usize,
-    /// TS `isActive()` truth at start: recursive watcher installed, at least
-    /// one per-directory watch, or inert mode.
+    /// `is_active()` at start: recursive watcher installed, at least one
+    /// per-directory watch, or inert mode.
     active: bool,
 }
 
@@ -531,8 +505,7 @@ struct Worker {
 }
 
 impl Worker {
-    /// Install the OS watch set (TS: the body of `start()`'s try block before
-    /// the ready flip). Runs on the worker thread; `start()` blocks on the
+    /// Install the OS watch set. Runs on the worker thread; `start()` blocks on the
     /// returned result so the caller-visible behavior stays synchronous.
     fn setup(&mut self) -> notify::Result<SetupInfo> {
         if self.shared.inert_for_tests {
@@ -552,7 +525,7 @@ impl Worker {
 
         if supports_recursive_watch() {
             // macOS/Windows: one recursive watcher for the whole tree. O(1)
-            // descriptors. A failure here fails start() (TS: fs.watch throws).
+            // descriptors. A failure here fails start().
             let root = self.shared.project_root.clone();
             self.watcher
                 .as_mut()
@@ -567,8 +540,8 @@ impl Worker {
             // Linux: walk the (non-ignored) tree and watch each directory. One
             // inotify watch per directory reports create/modify/delete for that
             // directory's direct children, so we never watch individual files.
-            // Per-directory errors are skipped quietly (TS: watchTree catches),
-            // so setup itself cannot fail here.
+            // Per-directory errors are skipped quietly, so setup itself cannot
+            // fail here.
             let root = self.shared.project_root.clone();
             self.watch_tree(&root, /* mark_existing */ false);
             if self.watched_dirs.is_empty() {
@@ -643,7 +616,7 @@ impl Worker {
         }
     }
 
-    /// Linux per-directory event handler (TS: `handleDirEvent`). A new
+    /// Linux per-directory event handler. A new
     /// sub-directory is picked up by extending the watch tree; everything else
     /// is routed through the shared change handler. If the path vanished
     /// (rapid create/delete) the stat fails and we fall through to the change
@@ -683,7 +656,7 @@ impl Worker {
 
     fn process_error(&mut self, err: notify::Error) {
         if self.per_directory {
-            // TS: a per-directory watcher's 'error' handler unwatches that dir.
+            // A per-directory watch error unwatches that dir.
             let paths: Vec<PathBuf> = err.paths.clone();
             for p in paths {
                 self.unwatch_dir(&p);
@@ -696,7 +669,7 @@ impl Worker {
         }
     }
 
-    /// Flush pending changes by running sync (TS: `flush()`).
+    /// Flush pending changes by running sync.
     ///
     /// pending_files is NOT cleared at the start of sync — entries are removed
     /// only after sync commits successfully, and only for entries whose
@@ -851,7 +824,7 @@ struct WorkerHandle {
 /// FileWatcher monitors a project directory for changes and triggers
 /// debounced sync operations via a provided callback.
 ///
-/// Design goals (same as TS):
+/// Design goals:
 /// - Bounded resource usage: O(1) descriptors on macOS/Windows (one recursive
 ///   watch), O(directories) inotify watches on Linux — never O(files), which
 ///   was the system-crashing fd leak on macOS (#644/#496/#555/#628).
@@ -1000,12 +973,10 @@ impl FileWatcher {
                 *self.shared.tx.lock().unwrap() = Some(tx);
                 *worker_slot = Some(WorkerHandle { join });
 
-                if is_test_runtime() {
-                    live_watchers_for_tests().lock().unwrap().insert(
-                        self.shared.project_root_str.clone(),
-                        Arc::downgrade(&self.shared),
-                    );
-                }
+                live_watchers_for_tests().lock().unwrap().insert(
+                    self.shared.project_root_str.clone(),
+                    Arc::downgrade(&self.shared),
+                );
 
                 let mut ctx = serde_json::json!({
                     "projectRoot": self.shared.project_root_str,
@@ -1070,12 +1041,10 @@ impl FileWatcher {
                 let _ = handle.join.join();
             }
         }
-        if is_test_runtime() {
-            live_watchers_for_tests()
-                .lock()
-                .unwrap()
-                .remove(&self.shared.project_root_str);
-        }
+        live_watchers_for_tests()
+            .lock()
+            .unwrap()
+            .remove(&self.shared.project_root_str);
         log_debug("File watcher stopped", None);
     }
 
@@ -1108,9 +1077,8 @@ impl FileWatcher {
 
     /// Blocks until the watch set has been installed (or returns immediately
     /// if it already has). Useful for tests that need a deterministic boundary
-    /// before asserting on `pending_files`. (TS returned a Promise; `start()`
-    /// here is fully synchronous, so this is effectively instant after a
-    /// successful `start()` — kept for API parity.)
+    /// before asserting on `pending_files`. `start()` is synchronous, so this
+    /// returns at once after a successful `start()`.
     pub fn wait_until_ready(&self, timeout_ms: u64) -> crate::error::Result<()> {
         let guard = self.shared.state.lock().unwrap();
         let (guard, res) = self
@@ -1121,7 +1089,7 @@ impl FileWatcher {
         drop(guard);
         if res.timed_out() {
             Err(crate::error::CodeGraphError::other(format!(
-                "FileWatcher.waitUntilReady timed out after {timeout_ms}ms"
+                "FileWatcher::wait_until_ready timed out after {timeout_ms}ms"
             )))
         } else {
             Ok(())

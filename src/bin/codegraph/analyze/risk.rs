@@ -9,7 +9,6 @@ use super::{
     green,
     info,
     is_initialized,
-    parse_int_js,
     print_report_json,
     process,
     red,
@@ -22,10 +21,10 @@ use super::{
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cmd_analyze_risk(
     base: &str,
-    depth_arg: &str,
-    test_depth_arg: &str,
+    depth: u32,
+    test_depth: u32,
     untested: bool,
-    top_arg: &str,
+    top: usize,
     path_arg: Option<&str>,
     json: bool,
 ) {
@@ -38,13 +37,6 @@ pub(crate) fn cmd_analyze_risk(
                 project_path.display()
             ));
         }
-        let depth = parse_int_js(depth_arg)
-            .unwrap_or(i64::from(analysis_reports::RISK_IMPACT_DEPTH))
-            .clamp(1, 10) as u32;
-        let test_depth = parse_int_js(test_depth_arg)
-            .unwrap_or(i64::from(analysis_reports::RISK_TEST_DEPTH))
-            .clamp(1, 10) as u32;
-        let top = parse_int_js(top_arg).unwrap_or(30).max(1) as usize;
 
         let cg =
             CodeGraph::open(&project_path, &OpenOptions::default()).map_err(|e| e.to_string())?;

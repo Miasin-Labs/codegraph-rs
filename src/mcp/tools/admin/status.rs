@@ -10,11 +10,12 @@ use super::super::context::notices::{
     stale_extraction_notice,
     worktree_notice,
 };
-use super::super::format::{now_ms, resolve_path};
+use super::super::format::resolve_path;
 use super::super::output::{PendingSyncOutput, StatusOutput};
 use super::super::schema::ToolResult;
 use crate::error::Result;
 use crate::sync::worktree::worktree_mismatch_warning;
+use crate::utils::now_ms;
 
 impl ToolHandler {
     pub(in crate::mcp::tools) fn handle_status(

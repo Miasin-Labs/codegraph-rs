@@ -11,6 +11,7 @@ mod tests {
         get_explore_budget,
         get_explore_output_budget,
         last_qualifier_part,
+        num_or,
         number_source_lines,
         to_locale_string,
     };
@@ -18,7 +19,18 @@ mod tests {
     use crate::mcp::tools::schema::{ToolContent, ToolResult};
 
     #[test]
-    fn explore_budget_tiers_match_ts() {
+    fn num_or_takes_explicit_zero_and_ignores_non_numbers() {
+        let args = serde_json::json!({ "zero": 0, "flag": true, "text": " 7 ", "bad": "x" });
+        let args = args.as_object().unwrap();
+        assert_eq!(num_or(args, "zero", 10.0), 0.0);
+        assert_eq!(num_or(args, "flag", 10.0), 10.0);
+        assert_eq!(num_or(args, "text", 10.0), 7.0);
+        assert_eq!(num_or(args, "bad", 10.0), 10.0);
+        assert_eq!(num_or(args, "missing", 10.0), 10.0);
+    }
+
+    #[test]
+    fn explore_budget_tiers_by_file_count() {
         assert_eq!(get_explore_budget(0), 1);
         assert_eq!(get_explore_budget(499), 1);
         assert_eq!(get_explore_budget(500), 2);
@@ -98,7 +110,7 @@ mod tests {
     }
 
     #[test]
-    fn glob_to_regex_matches_like_ts() {
+    fn glob_to_regex_matches_basename_and_path_globs() {
         let re = glob_to_regex("*.tsx").unwrap();
         assert!(re.is_match("src/App.tsx"));
         assert!(!re.is_match("src/App.ts"));
@@ -144,9 +156,9 @@ mod tests {
     }
 
     #[test]
-    fn tool_definition_json_is_wire_compatible_with_ts() {
-        // codegraph_search serialized: camelCase inputSchema, properties in TS
-        // literal order, per-property keys in (type, description, enum?,
+    fn tool_definition_json_has_stable_key_order() {
+        // codegraph_search serialized: camelCase inputSchema, properties in
+        // declaration order, per-property keys in (type, description, enum?,
         // default?) order, required present.
         let defs = tools();
         let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
@@ -190,7 +202,7 @@ mod tests {
         assert!(json.contains("\"default\":10"));
         assert!(json.contains("\"required\":[\"query\"]"));
         assert!(json.contains("\"kind\":{\"const\":\"search\"}"));
-        // status has no `required` key at all (TS omits it).
+        // status has no `required` key at all.
         let status = serde_json::to_value(&defs[6]).unwrap();
         assert!(status["inputSchema"].get("required").is_none());
         assert_eq!(

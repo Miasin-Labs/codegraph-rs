@@ -1,7 +1,6 @@
 //! Drupal Framework Resolver
 //!
 //! Supports Drupal 8/9/10/11 (Composer-based projects). Drupal 7 is not supported.
-//! Ported from `src/resolution/frameworks/drupal.ts`.
 //!
 //! ## What this resolver does
 //!
@@ -37,7 +36,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -52,13 +50,7 @@ use crate::resolution::types::{
     UnresolvedRef,
 };
 use crate::types::{EdgeKind, Language, Node, NodeKind};
-
-fn now_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64
-}
+use crate::utils::now_ms;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -175,7 +167,7 @@ fn flush_route(
 fn extract_drupal_routes(file_path: &str, content: &str) -> FrameworkExtractionResult {
     let mut nodes: Vec<Node> = Vec::new();
     let mut references: Vec<UnresolvedRef> = Vec::new();
-    let now = now_millis();
+    let now = now_ms();
 
     let lines: Vec<&str> = content.split('\n').collect();
 
@@ -302,7 +294,7 @@ fn extract_drupal_hooks(file_path: &str, content: &str) -> FrameworkExtractionRe
 
     // Build a map of function name → 1-indexed line number for all top-level functions.
     // This mirrors tree-sitter's line numbering so we can reconstruct node IDs.
-    // (TS used an insertion-ordered Map; here a HashMap for lookup + Vec for order.)
+    // HashMap for lookup + Vec for declaration order.
     let mut func_line_map: HashMap<String, u32> = HashMap::new();
     let mut func_order: Vec<String> = Vec::new();
     let line_starts = LineStarts::new(content);
@@ -379,7 +371,7 @@ static CLAIM_CLASS_METHOD_RE: LazyLock<Regex> =
 static CONTROLLER_FQCN_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\\?(?:Drupal\\[^:]+\\)?([^\\:]+)::?(\w+)$").unwrap());
 
-/// Drupal framework resolver (TS `drupalResolver`).
+/// Drupal framework resolver.
 pub struct DrupalResolver;
 
 impl FrameworkResolver for DrupalResolver {

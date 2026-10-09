@@ -1,7 +1,6 @@
-//! SvelteExtractor — port of `src/extraction/svelte-extractor.ts`.
+//! SvelteExtractor — extracts Svelte component files.
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -20,6 +19,7 @@ use crate::types::{
     Severity,
     UnresolvedReference,
 };
+use crate::utils::now_ms;
 
 /// Svelte 5 rune names — compiler builtins, not real functions
 const SVELTE_RUNES: &[&str] = &[
@@ -34,51 +34,33 @@ const SVELTE_RUNES: &[&str] = &[
 ];
 
 /// Lookup used to obtain the per-language config for `<script>` block
-/// delegation. The TS constructor did `EXTRACTORS[language]` internally;
-/// natively the caller injects it (typically `languages::extractor_for`) so
-/// this module stays a leaf — mirroring how `TreeSitterExtractor::new`
-/// receives its extractor.
+/// delegation. The caller injects it (typically `languages::extractor_for`),
+/// the same way `TreeSitterExtractor::new` receives its extractor.
 pub type ScriptExtractorLookup = fn(Language) -> Option<&'static dyn LanguageExtractor>;
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
-}
 
 fn count_newlines(s: &str) -> usize {
     s.bytes().filter(|&b| b == b'\n').count()
 }
 
-/// TS: `/<script(\s[^>]*)?>(?<content>[\s\S]*?)<\/script>/g`
 static SCRIPT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)<script(\s[^>]*)?>(?P<content>.*?)</script>").unwrap());
 
-/// TS: `/lang\s*=\s*["'](ts|typescript)["']/`
 static LANG_TS_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"lang\s*=\s*["'](ts|typescript)["']"#).unwrap());
 
-/// TS: `/context\s*=\s*["']module["']/`
-static CONTEXT_MODULE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"context\s*=\s*["']module["']"#).unwrap());
-
-/// TS: `/<(script|style)(\s[^>]*)?>[\s\S]*?<\/\1>/g` — the backreference is
-/// expanded into an equivalent two-branch alternation (the `regex` crate has
-/// no backreferences; with only two alternatives this is exactly equivalent).
+/// A whole `<script>` or `<style>` block. The `regex` crate has no
+/// backreferences, so the closing tag is matched by a two-branch alternation.
 static SCRIPT_STYLE_BLOCK_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?s)<script(\s[^>]*)?>.*?</script>|<style(\s[^>]*)?>.*?</style>").unwrap()
 });
 
-/// TS: `/\{([^}#/:@][^}]*)\}/g`
 static EXPR_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{([^}#/:@][^}]*)\}").unwrap());
 
-/// TS: `/\b([a-zA-Z_$][\w$.]*)\s*\(/g` (`\w` in JS is ASCII; `(?-u:\b)`
-/// reproduces the ASCII word boundary).
+/// A call `name(` / `obj.method(` in a template expression (ASCII word
+/// boundary).
 static CALL_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?-u:\b)([A-Za-z_$][0-9A-Za-z_$.]*)\s*\(").unwrap());
 
-/// TS: `/<([A-Z][a-zA-Z0-9_$]*)\b/g`
 static COMPONENT_TAG_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<([A-Z][a-zA-Z0-9_$]*)(?-u:\b)").unwrap());
 
@@ -90,9 +72,6 @@ struct ScriptBlock<'a> {
     /// Byte offset of `content` within the full `.svelte` source. Used to
     /// remap the inner extraction's byte ranges back to whole-file offsets.
     start_byte: u32,
-    /// Computed for parity with TS, which stores but never reads it.
-    #[allow(dead_code)]
-    is_module: bool,
     is_typescript: bool,
 }
 
@@ -174,7 +153,7 @@ impl<'a> SvelteExtractor<'a> {
             .rsplit(['/', '\\'])
             .next()
             .unwrap_or_default();
-        // TS: `split(/[/\\]/).pop() || this.filePath` — "" is falsy.
+        // A path ending in a separator has no last segment: use the whole path.
         let file_name = if last_segment.is_empty() {
             self.file_path.as_str()
         } else {
@@ -227,9 +206,6 @@ impl<'a> SvelteExtractor<'a> {
             // Detect TypeScript from lang attribute
             let is_typescript = LANG_TS_RE.is_match(attrs);
 
-            // Detect module script
-            let is_module = CONTEXT_MODULE_RE.is_match(attrs);
-
             // Calculate start line of the script content (line after <script>)
             let full = caps.get(0).unwrap();
             let before_script = &self.source[..full.start()];
@@ -244,7 +220,6 @@ impl<'a> SvelteExtractor<'a> {
                 content,
                 start_line: content_start_line as u32,
                 start_byte: caps.name("content").map(|m| m.start() as u32).unwrap_or(0),
-                is_module,
                 is_typescript,
             });
         }
@@ -307,7 +282,7 @@ impl<'a> SvelteExtractor<'a> {
 
         // Offset edges (they reference line numbers)
         for mut edge in result.edges {
-            // TS: `if (edge.line)` — 0 is falsy and stays untouched.
+            // Line 0 means "unknown" and is not offset.
             if let Some(line) = edge.line {
                 if line != 0 {
                     edge.line = Some(line + block.start_line);
@@ -326,7 +301,7 @@ impl<'a> SvelteExtractor<'a> {
 
         // Carry over errors
         for mut error in result.errors {
-            // TS: `if (error.line)` — 0 is falsy and stays untouched.
+            // Line 0 means "unknown" and is not offset.
             if let Some(line) = error.line {
                 if line != 0 {
                     error.line = Some(line + block.start_line);
@@ -444,128 +419,16 @@ impl<'a> SvelteExtractor<'a> {
     }
 }
 
-/// Minimal TS/JS `LanguageExtractor` shared by the svelte/vue extractor tests
-/// (a faithful subset of `src/extraction/languages/typescript.ts`, copied from
-/// the reference implementation in `tree_sitter_wrapper.rs` tests). The real
-/// `languages/` module is ported by a separate task; tests inject this via
-/// the `ScriptExtractorLookup` parameter.
-#[cfg(test)]
-pub(crate) mod test_support {
-    use crate::extraction::tree_sitter_helpers::get_node_text;
-    use crate::extraction::tree_sitter_types::{
-        ImportInfo,
-        ImportOutcome,
-        LanguageExtractor,
-        SyntaxNode,
-    };
-    use crate::types::Language;
-
-    pub(crate) struct TsLikeScriptExtractor;
-
-    impl LanguageExtractor for TsLikeScriptExtractor {
-        fn function_types(&self) -> &[&str] {
-            &[
-                "function_declaration",
-                "arrow_function",
-                "function_expression",
-            ]
-        }
-        fn class_types(&self) -> &[&str] {
-            &["class_declaration", "abstract_class_declaration"]
-        }
-        fn method_types(&self) -> &[&str] {
-            &["method_definition", "public_field_definition"]
-        }
-        fn interface_types(&self) -> &[&str] {
-            &["interface_declaration"]
-        }
-        fn struct_types(&self) -> &[&str] {
-            &[]
-        }
-        fn enum_types(&self) -> &[&str] {
-            &["enum_declaration"]
-        }
-        fn enum_member_types(&self) -> &[&str] {
-            &["property_identifier", "enum_assignment"]
-        }
-        fn type_alias_types(&self) -> &[&str] {
-            &["type_alias_declaration"]
-        }
-        fn import_types(&self) -> &[&str] {
-            &["import_statement"]
-        }
-        fn call_types(&self) -> &[&str] {
-            &["call_expression"]
-        }
-        fn variable_types(&self) -> &[&str] {
-            &["lexical_declaration", "variable_declaration"]
-        }
-        fn name_field(&self) -> &str {
-            "name"
-        }
-        fn body_field(&self) -> &str {
-            "body"
-        }
-        fn params_field(&self) -> &str {
-            "parameters"
-        }
-        fn return_field(&self) -> Option<&str> {
-            Some("return_type")
-        }
-        fn is_exported(&self, node: SyntaxNode<'_>, _source: &str) -> Option<bool> {
-            let mut current = node.parent();
-            while let Some(p) = current {
-                if p.kind() == "export_statement" {
-                    return Some(true);
-                }
-                current = p.parent();
-            }
-            Some(false)
-        }
-        fn is_const(&self, node: SyntaxNode<'_>, _source: &str) -> Option<bool> {
-            if node.kind() == "lexical_declaration" {
-                let mut cursor = node.walk();
-                for c in node.children(&mut cursor) {
-                    if c.kind() == "const" {
-                        return Some(true);
-                    }
-                }
-            }
-            Some(false)
-        }
-        fn extract_import(&self, node: SyntaxNode<'_>, source: &str) -> ImportOutcome {
-            if let Some(source_field) = node.child_by_field_name("source") {
-                let module_name = get_node_text(source_field, source).replace(['\'', '"'], "");
-                if !module_name.is_empty() {
-                    return ImportOutcome::Info(ImportInfo::new(
-                        module_name,
-                        get_node_text(node, source).trim(),
-                    ));
-                }
-            }
-            ImportOutcome::Declined
-        }
-    }
-
-    static TS_LIKE: TsLikeScriptExtractor = TsLikeScriptExtractor;
-
-    /// `ScriptExtractorLookup` returning the TS-like config for any language.
-    pub(crate) fn test_lookup(_language: Language) -> Option<&'static dyn LanguageExtractor> {
-        Some(&TS_LIKE)
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::test_support::test_lookup;
     use super::*;
+    use crate::extraction::languages::extractor_for;
 
     fn extract(file_path: &str, source: &str) -> ExtractionResult {
-        SvelteExtractor::new(file_path, source, test_lookup).extract()
+        SvelteExtractor::new(file_path, source, extractor_for).extract()
     }
 
-    /// Template-only .svelte file → exactly one component node, with the exact
-    /// TS-computed node id (parity vector captured from the TS implementation).
+    /// Template-only .svelte file → exactly one component node with a stable id.
     #[test]
     fn creates_component_node_for_template_only_file() {
         let result = extract("Static.svelte", "<h1>hello</h1>\n");
@@ -583,14 +446,12 @@ mod tests {
         assert_eq!(component.start_column, 0);
         assert_eq!(component.end_column, 0);
         assert_eq!(component.is_exported, Some(true));
-        // Exact id parity with the TS implementation (probed on the same input).
         assert_eq!(component.id, "component:6fc2ade5f7dcfd79726083ba2bf1203a");
     }
 
     /// Script-block delegation: nodes/edges/refs are offset back to .svelte
     /// file positions, marked `language: svelte`, and the component contains
-    /// every script node. All line/column expectations are parity vectors
-    /// probed from the TS implementation on the identical fixture.
+    /// every script node.
     #[test]
     fn extracts_script_block_with_offsets_and_template_calls() {
         let source = "<script lang=\"ts\">\nfunction greet(name: string): string {\n  return hello(name);\n}\nconst count = 0;\n</script>\n\n<h1>{cn('a', 'b')}</h1>\n{#if visible}\n  <Modal title={fmt(x)} />\n{/if}\n<style>\n  h1 { color: red; }\n</style>\n";
@@ -703,7 +564,7 @@ mod tests {
     }
 
     /// Multiline opening tags and `context="module"` scripts: both script
-    /// blocks are processed; line offsets match the TS implementation.
+    /// blocks are processed with correct line offsets.
     #[test]
     fn handles_multiline_opening_tag_and_multiple_scripts() {
         let source = "<script\n  context=\"module\"\n  lang=\"ts\">\nexport function load() { return fetchData(); }\n</script>\n<script lang=\"ts\">\nfunction local() {}\n</script>\n<p>hi</p>\n";

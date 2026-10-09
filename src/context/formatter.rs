@@ -2,9 +2,7 @@
 //!
 //! Formats TaskContext as markdown or JSON for consumption by Claude.
 //!
-//! Ported from `src/context/formatter.ts`. Output is byte-compatible with the
-//! TS implementation for a given node ordering; because `Subgraph.nodes` is a
-//! `HashMap` (the TS `Map` insertion order is not representable), non-entry-point
+//! `Subgraph.nodes` is a `HashMap` with no insertion order, so non-entry-point
 //! nodes are ordered deterministically by (filePath, startLine, name, id) — see
 //! `notes/context.md`.
 
@@ -28,10 +26,6 @@ use crate::types::{
 /// Order the subgraph's nodes deterministically: entry points first (in entry
 /// point order), then the remaining nodes sorted by (filePath, startLine,
 /// name, id).
-///
-/// The TS implementation relies on `Map` insertion order (entry points are
-/// inserted first by the builder, traversal results after); `HashMap` has no
-/// insertion order, so this is the closest deterministic equivalent.
 fn ordered_subgraph_nodes(context: &TaskContext) -> Vec<&Node> {
     let mut out: Vec<&Node> = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();
@@ -119,7 +113,7 @@ pub fn format_context_as_markdown(context: &TaskContext) -> String {
 
     if !other_symbols.is_empty() {
         lines.push("### Related Symbols\n".to_string());
-        // Group by file, preserving first-seen file order (mirrors the TS Map).
+        // Group by file, preserving first-seen file order.
         let mut file_order: Vec<&str> = Vec::new();
         let mut by_file: HashMap<&str, Vec<&Node>> = HashMap::new();
         for node in &other_symbols {
@@ -175,9 +169,8 @@ pub fn format_context_as_markdown(context: &TaskContext) -> String {
 }
 
 // =============================================================================
-// JSON serialization shapes (field order matches the TS serializeNode /
-// serializeEdge object-literal order; undefined fields are omitted like
-// JSON.stringify does)
+// JSON serialization shapes (field order is the wire key order; `None`
+// fields are omitted)
 // =============================================================================
 
 #[derive(Serialize)]
@@ -327,7 +320,6 @@ pub fn format_subgraph_tree(subgraph: &Subgraph, entry_points: &[Node]) -> Strin
     }
 
     // Print any remaining nodes not reached from entry points.
-    // (Deterministic order: the TS version iterates Map insertion order.)
     let mut remaining: Vec<&Node> = subgraph
         .nodes
         .values()
@@ -407,7 +399,7 @@ fn format_node_tree(
         .copied()
         .collect();
 
-    // Group by kind (first-seen order, mirrors the TS Map)
+    // Group by kind (first-seen order)
     let mut kind_order: Vec<EdgeKind> = Vec::new();
     let mut edges_by_kind: HashMap<EdgeKind, Vec<&Edge>> = HashMap::new();
     for edge in &significant_edges {
@@ -480,21 +472,12 @@ fn format_node_tree(
     }
 }
 
-/// Truncate a string with ellipsis (UTF-16 length semantics, like JS).
+/// Truncate a string to `max_length` chars, ending in an ellipsis.
 fn truncate(s: &str, max_length: usize) -> String {
-    if s.encode_utf16().count() <= max_length {
+    if s.chars().count() <= max_length {
         return s.to_string();
     }
-    let mut out = String::new();
-    let mut units = 0usize;
-    for c in s.chars() {
-        let len = c.len_utf16();
-        if units + len > max_length.saturating_sub(3) {
-            break;
-        }
-        units += len;
-        out.push(c);
-    }
+    let mut out: String = s.chars().take(max_length.saturating_sub(3)).collect();
     out.push_str("...");
     out
 }
@@ -588,7 +571,7 @@ mod tests {
             v["entryPoints"][0]["qualifiedName"],
             "src/payment.ts::PaymentService"
         );
-        // Key order is the TS serializeNode literal order.
+        // Key order is fixed by the `JsonNode` field order.
         let keys: Vec<&String> = v["entryPoints"][0].as_object().unwrap().keys().collect();
         assert_eq!(
             keys,

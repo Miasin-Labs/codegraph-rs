@@ -1,28 +1,18 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use crate::extraction::tree_sitter_helpers::{get_child_by_field, get_node_text};
 use crate::extraction::tree_sitter_types::{LanguageExtractor, SyntaxNode};
 
-/// Epoch milliseconds (`Date.now()` parity).
-pub(super) fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
-/// Collect a node's named children into a Vec (the TS `namedChildren` array).
+/// Collect a node's named children into a Vec.
 pub(super) fn named_children<'t>(node: SyntaxNode<'t>) -> Vec<SyntaxNode<'t>> {
     let mut cursor = node.walk();
     node.named_children(&mut cursor).collect()
 }
 
-/// First named child with the given kind (TS `namedChildren.find(c => c.type === kind)`).
+/// First named child with the given kind.
 pub(super) fn find_named_child<'t>(node: SyntaxNode<'t>, kind: &str) -> Option<SyntaxNode<'t>> {
     named_children(node).into_iter().find(|c| c.kind() == kind)
 }
 
-/// `path.basename(p)` parity for forward-slash paths.
+/// Last component of a forward-slash path.
 pub(super) fn basename(path: &str) -> String {
     std::path::Path::new(path)
         .file_name()
@@ -32,7 +22,7 @@ pub(super) fn basename(path: &str) -> String {
 
 /// Strip a namespace qualifier: keep the trailing identifier after the
 /// rightmost `.` or `::`, then drop ONE leading `:`/`.` left by the `::`
-/// split (TS `slice(lastDot + 1).replace(/^[:.]/, '')`).
+/// split.
 pub(super) fn strip_qualifier(name: &str) -> String {
     let last_dot = name.rfind('.').map(|i| i as i64).unwrap_or(-1);
     let last_colons = name.rfind("::").map(|i| i as i64).unwrap_or(-1);

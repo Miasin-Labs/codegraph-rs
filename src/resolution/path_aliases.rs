@@ -13,7 +13,7 @@
 //! Scope deliberately small for v1:
 //!   - reads tsconfig.json, then jsconfig.json
 //!   - honours top-level `compilerOptions.baseUrl` and `compilerOptions.paths`
-//!   - supports `*` wildcard (the only TS-supported wildcard)
+//!   - supports `*` wildcard (the only wildcard TypeScript supports)
 //!   - does NOT follow `extends` chains yet (most projects don't need it)
 //!   - does NOT read Vite/webpack/Rollup configs (separate follow-up)
 //!
@@ -21,10 +21,9 @@
 //! wild routinely contain `//` and `/* */` comments and trailing
 //! commas, which strict JSON parsing rejects. We strip those before parsing.
 //!
-//! Ported from `src/resolution/path-aliases.ts`. The `AliasMap` /
-//! `AliasPattern` data types are defined in [`super::types`] (see
-//! `notes/resolution-types.md`); this file re-exports them and implements
-//! only the loader + rewrite.
+//! The `AliasMap` / `AliasPattern` data types are defined in
+//! [`super::types`]; this file re-exports them and implements only the
+//! loader + rewrite.
 
 use std::path::{Component, Path};
 use std::sync::LazyLock;
@@ -123,10 +122,7 @@ fn read_tsconfig_like(file_path: &Path) -> Option<serde_json::Value> {
         }
     };
     match serde_json::from_str::<serde_json::Value>(&strip_jsonc(&raw)) {
-        // TS: `parsed && typeof parsed === 'object'` — arrays pass too
-        // (typeof [] === 'object'); their missing `compilerOptions` then
-        // yields None in the caller without falling through to jsconfig.
-        Ok(parsed) if parsed.is_object() || parsed.is_array() => Some(parsed),
+        Ok(parsed) if parsed.is_object() => Some(parsed),
         Ok(_) => None,
         Err(err) => {
             log_debug(
@@ -217,8 +213,7 @@ pub fn load_project_aliases(project_root: &str) -> Option<AliasMap> {
 
     // Specificity sort: longer prefix first; literal patterns before
     // wildcard patterns of the same prefix length. TypeScript itself
-    // uses a similar "most specific match wins" rule. (Stable sort,
-    // matching TS Array.prototype.sort semantics.)
+    // uses a similar "most specific match wins" rule. (Stable sort.)
     patterns.sort_by(|a, b| {
         if a.prefix.len() != b.prefix.len() {
             return b.prefix.len().cmp(&a.prefix.len());
@@ -259,8 +254,8 @@ pub fn apply_aliases(import_path: &str, aliases: &AliasMap, project_root: &str) 
 
         let mut captured = "";
         if pat.has_wildcard {
-            // Clamped like JS `String.slice` (an overlapping prefix/suffix
-            // yields an empty capture rather than a panic).
+            // Clamped: an overlapping prefix/suffix yields an empty capture
+            // rather than a panic.
             let end = import_path.len().saturating_sub(pat.suffix.len());
             let start = pat.prefix.len().min(end);
             captured = &import_path[start..end];
@@ -271,7 +266,7 @@ pub fn apply_aliases(import_path: &str, aliases: &AliasMap, project_root: &str) 
 
         let mut out: Vec<String> = Vec::new();
         for target in &pat.replacements {
-            // TS `String.replace('*', captured)` replaces the FIRST `*` only.
+            // Only the FIRST `*` in a target is replaced.
             let filled = if pat.has_wildcard {
                 target.replacen('*', captured, 1)
             } else {
@@ -293,8 +288,7 @@ pub fn apply_aliases(import_path: &str, aliases: &AliasMap, project_root: &str) 
     Vec::new()
 }
 
-/// Lexical equivalent of Node's `path.relative(from, to)` for paths that
-/// were both produced by [`lexical_resolve`] against the same base: walks
+/// Lexical relative path from `from` to `to`, for paths that were both produced by [`lexical_resolve`] against the same base: walks
 /// off the common component prefix and joins `..` segments for whatever
 /// remains of `from`. (Shared with `import_resolver`'s
 /// compile_commands.json -I directory normalization.)
@@ -317,7 +311,7 @@ pub(crate) fn relative_lexical(from: &Path, to: &Path) -> String {
             Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
             Component::RootDir | Component::Prefix(_) => {
                 // Different roots (e.g. different Windows drives): no
-                // relative form exists; mirror Node by returning `to`.
+                // relative form exists, so return `to`.
                 return to.to_string_lossy().into_owned();
             }
             _ => {}
@@ -472,6 +466,23 @@ mod tests {
     fn falls_back_to_jsconfig() {
         let dir = tempdir().unwrap();
         let root = dir.path().to_str().unwrap().to_string();
+        fs::write(
+            dir.path().join("jsconfig.json"),
+            r#"{"compilerOptions": {"paths": {"~/*": ["app/*"]}}}"#,
+        )
+        .unwrap();
+        let aliases = load_project_aliases(&root).unwrap();
+        assert_eq!(
+            apply_aliases("~/c", &aliases, &root),
+            vec!["app/c".to_string()]
+        );
+    }
+
+    #[test]
+    fn non_object_tsconfig_falls_back_to_jsconfig() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().to_str().unwrap().to_string();
+        fs::write(dir.path().join("tsconfig.json"), "[]").unwrap();
         fs::write(
             dir.path().join("jsconfig.json"),
             r#"{"compilerOptions": {"paths": {"~/*": ["app/*"]}}}"#,

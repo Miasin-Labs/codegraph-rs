@@ -36,12 +36,12 @@ pub(super) fn visibility_str(v: Visibility) -> &'static str {
     }
 }
 
-/// Convert database row to Node object (TS `rowToNode`).
+/// Convert database row to Node object.
 pub(super) fn node_from_row(row: &Row<'_>) -> rusqlite::Result<Node> {
     let kind_s: String = row.get("kind")?;
     let kind: NodeKind = kind_s.parse().map_err(|e: String| conv_err(e))?;
     let lang_s: String = row.get("language")?;
-    // Unknown language strings fall back to `unknown` (TS casts blindly).
+    // Unknown language strings fall back to `unknown`.
     let language: Language = lang_s.parse().unwrap_or(Language::Unknown);
     let visibility: Option<String> = row.get("visibility")?;
     let decorators: Option<String> = row.get("decorators")?;
@@ -78,7 +78,7 @@ pub(super) fn node_from_row(row: &Row<'_>) -> rusqlite::Result<Node> {
     })
 }
 
-/// Convert database row to Edge object (TS `rowToEdge`).
+/// Convert database row to Edge object.
 pub(super) fn edge_from_row(row: &Row<'_>) -> rusqlite::Result<Edge> {
     let kind_s: String = row.get("kind")?;
     let kind: EdgeKind = kind_s.parse().map_err(|e: String| conv_err(e))?;
@@ -96,7 +96,7 @@ pub(super) fn edge_from_row(row: &Row<'_>) -> rusqlite::Result<Edge> {
     })
 }
 
-/// Convert database row to UnresolvedReference (TS `rowToUnresolvedReference`).
+/// Convert database row to UnresolvedReference.
 pub(super) fn unresolved_from_row(row: &Row<'_>) -> rusqlite::Result<UnresolvedReference> {
     let kind_s: String = row.get("reference_kind")?;
     let reference_kind: EdgeKind = kind_s.parse().map_err(|e: String| conv_err(e))?;
@@ -119,12 +119,9 @@ pub(super) fn unresolved_from_row(row: &Row<'_>) -> rusqlite::Result<UnresolvedR
 
 /// Read an INTEGER-ish column leniently, accepting REAL by truncation.
 ///
-/// The TS implementation stores plain JS numbers, and some of them are
-/// fractional — most notably `files.modified_at`, which Node fills from
-/// `fs.statSync().mtimeMs` (a float). A TS-written database therefore holds
-/// REAL where the Rust port expects INTEGER; truncate exactly like a JS
-/// reader coerced back through `Math.trunc` would, so the two
-/// implementations can share one `.codegraph/codegraph.db`.
+/// Databases written by the retired TypeScript implementation hold REAL for
+/// some of these columns (notably `files.modified_at`, a fractional mtime);
+/// truncate toward zero so such a database still reads.
 pub(super) fn lenient_i64(row: &Row<'_>, col: &str) -> rusqlite::Result<i64> {
     use rusqlite::types::ValueRef;
     match row.get_ref(col)? {
@@ -138,7 +135,7 @@ pub(super) fn lenient_i64(row: &Row<'_>, col: &str) -> rusqlite::Result<i64> {
     }
 }
 
-/// Convert database row to FileRecord object (TS `rowToFileRecord`).
+/// Convert database row to FileRecord object.
 pub(super) fn file_from_row(row: &Row<'_>) -> rusqlite::Result<FileRecord> {
     let lang_s: String = row.get("language")?;
     let errors: Option<String> = row.get("errors")?;

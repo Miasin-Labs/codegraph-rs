@@ -4,12 +4,9 @@
 //! These are often close to C, but include invalid C identifiers (e.g.
 //! `.mysql_init`) and very large one-function outputs that are better handled
 //! with a lightweight pass than with tree-sitter.
-//!
-//! Ported from `src/extraction/ida-c-extractor.ts`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use cpp_demangle::{DemangleOptions, Symbol};
 use regex::Regex;
@@ -27,7 +24,7 @@ use crate::types::{
     Severity,
     UnresolvedReference,
 };
-use crate::utils::sha256_hex;
+use crate::utils::{now_ms, sha256_hex};
 
 const IDA_DUMP_EXTENSIONS: &[&str] = &[".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hxx"];
 const IDA_SAMPLE_BYTES: usize = 16 * 1024;
@@ -217,7 +214,7 @@ static IDA_NAME_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     ]
 });
 
-// --- isIdaGeneratedC content probes ---
+// --- is_ida_generated_c content probes ---
 static ADDRESS_COMMENT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?im)^\s*//\s*Address:\s*0x[0-9a-f]+").expect("valid regex"));
 static DISASSEMBLY_COMMENT_RE: LazyLock<Regex> =
@@ -239,16 +236,12 @@ static SUB_CALL_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\bsub_[0-9A-Fa-f]+\s*\(").expect("valid regex"));
 
 // --- extraction regexes ---
-/// TS: `/^\/\/\s*Name:\s*(.+?)\s*$/m`
 static NAME_VALUE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^//\s*Name:\s*(.+?)\s*$").expect("valid regex"));
-/// TS: `/^\/\/\s*Name:/m`
 static NAME_HEAD_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^//\s*Name:").expect("valid regex"));
-/// TS: `/^\/\/\s*Resolved target:\s*(.+?)\s*$/m`
 static RESOLVED_TARGET_VALUE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^//\s*Resolved target:\s*(.+?)\s*$").expect("valid regex"));
-/// TS: `/^\/\/\s*Resolved target:/m`
 static RESOLVED_TARGET_HEAD_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^//\s*Resolved target:").expect("valid regex"));
 /// `// Address: 0xNNN` header — the symbol's virtual address.
@@ -285,50 +278,40 @@ static CALL_PATTERN_RE: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("valid regex")
 });
-/// TS: `/^\s*\(/` (text immediately after a candidate call name)
+/// Text immediately after a candidate call name.
 static CALL_PAREN_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*\(").expect("valid regex"));
-/// TS: `/\/\*.*?\*\//g`
 static BLOCK_COMMENT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"/\*.*?\*/").expect("valid regex"));
-/// TS: `/\b(?:const|volatile)\s+(?=[*&])/g` — the `regex` crate has no
-/// lookahead, so we consume the `*`/`&` and re-insert it via `$1`
-/// (string-for-string equivalent on every input).
+/// `const`/`volatile` directly before a `*`/`&`. The `regex` crate has no
+/// lookahead, so the `*`/`&` is consumed and re-inserted via `$1`.
 static CONST_VOLATILE_PTR_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(?:const|volatile)\s+([*&])").expect("valid regex"));
-/// TS: `/[()[\],;*&]+/g`
 static TYPE_PUNCT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[()\[\],;*&]+").expect("valid regex"));
-/// TS: `/[A-Za-z_][A-Za-z0-9_]*(?:::[~A-Za-z_][A-Za-z0-9_]*)*/g`
 static TYPE_TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[A-Za-z_][A-Za-z0-9_]*(?:::[~A-Za-z_][A-Za-z0-9_]*)*").expect("valid regex")
 });
-/// TS: `/^u?int(?:8|16|32|64|128)?_t$/`
 static STDINT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^u?int(?:8|16|32|64|128)?_t$").expect("valid regex"));
-/// TS: `/\s*\/\/.*$/` (strip a trailing line comment)
+/// A trailing line comment.
 static TRAILING_LINE_COMMENT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\s*//.*$").expect("valid regex"));
-/// TS: `/^(?:return|if|for|while|switch|goto|break|continue|else|do)\b/`
 static STATEMENT_KEYWORD_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:return|if|for|while|switch|goto|break|continue|else|do)\b")
         .expect("valid regex")
 });
-/// TS: `/\(\s*(?:__\w+\s+)?\*+\s*[A-Za-z_][A-Za-z0-9_]*\s*\)/`
 static FUNCTION_POINTER_LIKE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\(\s*(?:__[0-9A-Za-z_]+\s+)?\*+\s*[A-Za-z_][A-Za-z0-9_]*\s*\)")
         .expect("valid regex")
 });
-/// TS: `/^(.*?\(\s*(?:__\w+\s+)?\*+\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*\).*)$/`
 static FUNCTION_POINTER_DECL_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(.*?\(\s*(?:__[0-9A-Za-z_]+\s+)?\*+\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*\).*)$")
         .expect("valid regex")
 });
-/// TS: `/^(.*?)([A-Za-z_][A-Za-z0-9_]*)(\s*(?:\[[^\]]+\])*)$/`
 static DECLARATOR_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(.*?)([A-Za-z_][A-Za-z0-9_]*)(\s*(?:\[[^\]]+\])*)$").expect("valid regex")
 });
-/// TS: `/\s+/g`
 static WS_COLLAPSE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").expect("valid regex"));
 /// EXTERNAL IMPORT banner body: `extern <type> NAME(/* … */);`. Used as the
 /// signature for the otherwise body-less import node.
@@ -379,13 +362,6 @@ static X86_REGISTERS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     .into_iter()
     .collect()
 });
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system time before epoch")
-        .as_millis() as i64
-}
 
 /// `path.basename(p)` for the forward-slash paths codegraph uses.
 fn basename(file_path: &str) -> &str {
@@ -719,7 +695,7 @@ struct FunctionInfo {
     parameters: Vec<TypedSymbol>,
     line: u32,
     column: u32,
-    /// `None` mirrors the TS `-1` sentinel (`indexOf` miss).
+    /// Byte index of the body's opening `{`; `None` when there is none.
     body_start_index: Option<usize>,
     /// RAW DISASSEMBLY FALLBACK failure reason, surfaced as the node docstring.
     docstring: Option<String>,
@@ -786,7 +762,6 @@ pub struct IdaCExtractor<'a> {
 
 impl<'a> IdaCExtractor<'a> {
     pub fn new(file_path: impl Into<String>, source: &'a str, language: Language) -> Self {
-        // TS computes lineStarts lazily; eager here (no behavioral difference).
         let mut line_starts = vec![0usize];
         for (i, b) in source.bytes().enumerate() {
             if b == 10 {
@@ -1741,7 +1716,6 @@ impl<'a> IdaCExtractor<'a> {
         line: u32,
         column: u32,
     ) {
-        // TS: `if (!typeText) return` — empty string is falsy.
         let Some(type_text) = type_text.filter(|t| !t.is_empty()) else {
             return;
         };

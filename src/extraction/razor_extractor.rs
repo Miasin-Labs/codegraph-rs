@@ -1,7 +1,6 @@
 //! ASP.NET Razor and Blazor markup extraction.
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -19,6 +18,7 @@ use crate::types::{
     NodeKind,
     UnresolvedReference,
 };
+use crate::utils::now_ms;
 
 const BLAZOR_BUILTIN_COMPONENTS: &[&str] = &[
     "Router",
@@ -75,13 +75,6 @@ static CODE_BLOCK_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"@(?:code|functions)\b\s*\{|@\{").unwrap());
 static TYPE_TOKEN_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[A-Za-z_][A-Za-z0-9_.]*").unwrap());
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
-}
 
 struct CodeBlock<'a> {
     content: &'a str,

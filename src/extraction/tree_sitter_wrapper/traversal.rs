@@ -1,5 +1,5 @@
 use super::calls::INSTANTIATION_KINDS;
-use super::context::{basename, named_children, now_ms};
+use super::context::{basename, named_children};
 use super::extractor::TreeSitterExtractor;
 use super::type_annotations::is_type_annotation_language;
 use super::value_references::swift_property_info;
@@ -8,6 +8,7 @@ use crate::extraction::grammars::{create_parser, is_language_supported};
 use crate::extraction::tree_sitter_helpers::get_node_text;
 use crate::extraction::tree_sitter_types::{ClassLikeKind, ClassMemberKind, NodeExtra, SyntaxNode};
 use crate::types::{ExtractionError, ExtractionResult, Language, Node, NodeKind, Severity};
+use crate::utils::now_ms;
 
 impl<'a> TreeSitterExtractor<'a> {
     pub fn extract(self) -> ExtractionResult {

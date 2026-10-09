@@ -1,42 +1,24 @@
 //! CodeGraph Error Types
 //!
-//! Ported from `src/errors.ts`. The TS class hierarchy collapses into a single
-//! `CodeGraphError` enum; `code()` reproduces the TS `error.code` strings.
+//! A single `CodeGraphError` enum; `code()` gives a stable category string.
 
 use std::sync::RwLock;
 
 /// Convenient result alias used across the crate.
 pub type Result<T, E = CodeGraphError> = std::result::Result<T, E>;
 
-/// All CodeGraph-specific errors (mirrors the TS CodeGraphError class family).
+/// All CodeGraph-specific errors.
 #[derive(Debug, thiserror::Error)]
 pub enum CodeGraphError {
-    /// Error reading or accessing files (TS: FileError)
+    /// Error reading or accessing files
     #[error("{message} (file: {file_path})")]
     File { message: String, file_path: String },
 
-    /// Error parsing source code (TS: ParseError)
-    #[error("{message} (file: {file_path})")]
-    Parse {
-        message: String,
-        file_path: String,
-        line: Option<u32>,
-        column: Option<u32>,
-    },
-
-    /// Error with database operations (TS: DatabaseError)
+    /// Error with database operations
     #[error("{message} (operation: {operation})")]
     Database { message: String, operation: String },
 
-    /// Error with search operations (TS: SearchError)
-    #[error("{message} (query: {query})")]
-    Search { message: String, query: String },
-
-    /// Error with vector/embedding operations (TS: VectorError)
-    #[error("{message} (operation: {operation})")]
-    Vector { message: String, operation: String },
-
-    /// Error with configuration (TS: ConfigError)
+    /// Error with configuration
     #[error("{message}")]
     Config { message: String },
 
@@ -52,20 +34,17 @@ pub enum CodeGraphError {
     #[error(transparent)]
     Json(#[from] serde_json::Error),
 
-    /// Generic error with message (catch-all, mirrors plain `Error` in TS)
+    /// Generic error with message (catch-all)
     #[error("{0}")]
     Other(String),
 }
 
 impl CodeGraphError {
-    /// Error code for categorization — same strings as the TS `code` field.
+    /// Error code for categorization.
     pub fn code(&self) -> &'static str {
         match self {
             CodeGraphError::File { .. } => "FILE_ERROR",
-            CodeGraphError::Parse { .. } => "PARSE_ERROR",
             CodeGraphError::Database { .. } => "DATABASE_ERROR",
-            CodeGraphError::Search { .. } => "SEARCH_ERROR",
-            CodeGraphError::Vector { .. } => "VECTOR_ERROR",
             CodeGraphError::Config { .. } => "CONFIG_ERROR",
             CodeGraphError::Io(_) => "FILE_ERROR",
             CodeGraphError::Sqlite(_) => "DATABASE_ERROR",
@@ -81,26 +60,10 @@ impl CodeGraphError {
         }
     }
 
-    pub fn parse(message: impl Into<String>, file_path: impl Into<String>) -> Self {
-        CodeGraphError::Parse {
-            message: message.into(),
-            file_path: file_path.into(),
-            line: None,
-            column: None,
-        }
-    }
-
     pub fn database(message: impl Into<String>, operation: impl Into<String>) -> Self {
         CodeGraphError::Database {
             message: message.into(),
             operation: operation.into(),
-        }
-    }
-
-    pub fn search(message: impl Into<String>, query: impl Into<String>) -> Self {
-        CodeGraphError::Search {
-            message: message.into(),
-            query: query.into(),
         }
     }
 
@@ -128,7 +91,7 @@ impl From<&str> for CodeGraphError {
 }
 
 // =============================================================================
-// Logging (mirrors Logger / setLogger / silentLogger in TS)
+// Logging
 // =============================================================================
 
 /// Simple logger for CodeGraph operations.
@@ -212,14 +175,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn error_codes_match_ts() {
+    fn error_codes_by_category() {
         assert_eq!(CodeGraphError::file("x", "a.ts").code(), "FILE_ERROR");
-        assert_eq!(CodeGraphError::parse("x", "a.ts").code(), "PARSE_ERROR");
         assert_eq!(
             CodeGraphError::database("x", "insert").code(),
             "DATABASE_ERROR"
         );
-        assert_eq!(CodeGraphError::search("x", "q").code(), "SEARCH_ERROR");
         assert_eq!(CodeGraphError::config("x").code(), "CONFIG_ERROR");
     }
 }

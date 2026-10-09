@@ -1,12 +1,12 @@
 //! Database Migrations
 //!
 //! Schema versioning and migration support.
-//! Ported from `src/db/migrations.ts`.
 
 use std::path::Path;
 
-use crate::db::connection::{Db, now_ms};
+use crate::db::connection::Db;
 use crate::error::Result;
+use crate::utils::now_ms;
 
 /// Current schema version.
 ///
