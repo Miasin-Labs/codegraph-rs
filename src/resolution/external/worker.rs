@@ -11,6 +11,7 @@ use super::graphs::Reach;
 use super::names::MethodNames;
 use super::open::{GraphCache, OpenStats};
 use super::pass::ExternalReport;
+use super::php;
 use super::rust::{self, Attempt, ExternalResolvedBy, Resolved};
 use crate::db::{ExternalEdge, ExternalGraphKind, QueryBuilder, ResolvedRefKey};
 use crate::error::Result;
@@ -98,7 +99,11 @@ pub(super) fn resolve_refs(
                 reference.reference_name
             );
         }
-        match rust::resolve(reference, &context, names) {
+        let attempt = match reference.language {
+            Language::Php => php::resolve(reference, &context),
+            _ => rust::resolve(reference, &context, names),
+        };
+        match attempt {
             Attempt::Resolved(resolved) => {
                 outcome.resolved.push(Resolution::of(reference, *resolved));
             }

@@ -196,24 +196,26 @@ impl QueryBuilder {
         Ok(UnresolvedBatch { refs, last_id })
     }
 
-    /// [`Self::get_unresolved_references_batch_after_id`] for one language.
-    pub fn get_unresolved_references_for_language_after_id(
+    /// [`Self::get_unresolved_references_batch_after_id`] for some languages.
+    pub fn get_unresolved_references_for_languages_after_id(
         &self,
-        language: Language,
+        languages: &[Language],
         after_id: i64,
         limit: usize,
     ) -> Result<UnresolvedBatch> {
-        let mut stmt = self.db.conn().prepare_cached(
-            "SELECT * FROM unresolved_refs WHERE id > ? AND language = ? ORDER BY id LIMIT ?",
-        )?;
-        let rows = stmt.query_map(
-            rusqlite::params![after_id, language.as_str(), limit as i64],
-            |row| {
-                let id: i64 = row.get("id")?;
-                let reference = unresolved_from_row(row)?;
-                Ok((id, reference))
-            },
-        )?;
+        let names = languages
+            .iter()
+            .map(|language| format!("'{}'", language.as_str()))
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut stmt = self.db.conn().prepare_cached(&format!(
+            "SELECT * FROM unresolved_refs WHERE id > ? AND language IN ({names}) ORDER BY id LIMIT ?"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params![after_id, limit as i64], |row| {
+            let id: i64 = row.get("id")?;
+            let reference = unresolved_from_row(row)?;
+            Ok((id, reference))
+        })?;
         let mut refs = Vec::new();
         let mut last_id = after_id;
         for row in rows {

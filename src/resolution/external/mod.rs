@@ -7,9 +7,9 @@
 //! unresolved is examined here, and only a *resolved* target — one item of
 //! the crate a path or a typed receiver names — becomes an edge. Every
 //! other graph is opened read-only ([`open`]); nothing outside the
-//! project's own index is written. Rust is resolved today ([`rust`]); npm
-//! and Go shards join through [`graphs::discover`] and a resolver per
-//! language.
+//! project's own index is written. Rust ([`rust`]) and PHP ([`php`], into
+//! Composer packages) are resolved; npm and Go shards join through
+//! [`graphs::discover`] and a resolver per language.
 //!
 //! The pass runs where indexing does — `codegraph init|index|sync`, the
 //! watcher's syncs, and the background sync a finished `deps build`
@@ -23,6 +23,7 @@ pub(crate) mod manifest;
 mod names;
 pub mod open;
 pub mod pass;
+mod php;
 pub(crate) mod rust;
 mod worker;
 
