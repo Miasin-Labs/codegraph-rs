@@ -3,6 +3,7 @@
 //! Handles Laravel-specific patterns for reference resolution.
 //! Ported from `src/resolution/frameworks/laravel.ts`.
 
+pub(crate) mod auth;
 pub(crate) mod eloquent;
 mod eloquent_api;
 mod routes;

@@ -2,7 +2,9 @@
 //! property its receiver's type declares; on an Eloquent model also an
 //! attribute the model lists, documents or defines, a relation, or a
 //! column a migration adds to its table. Mass-assignment calls write the
-//! attributes their array literal names, else the model.
+//! attributes their array literal names, else the model. The authenticated
+//! user (`Auth::user()`, `auth()->user()`, `$request->user()`) is an
+//! instance of the user model.
 
 use std::fs;
 use std::path::Path;
@@ -87,12 +89,14 @@ const ADMIN: &str = r#"<?php
 namespace App\Services;
 
 use App\Models\User;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 
 class Admin
 {
     public function __construct(private User $owner) {}
 
-    public function grant(User $user, $request): void
+    public function grant(User $user, $request, Request $typed): void
     {
         $user->is_admin = true;
         $user->team->label .= '!';
@@ -102,6 +106,8 @@ class Admin
         User::$count++;
         $request->user()->is_admin;
         new User(['name' => $this->owner->name]);
+        Auth::user()->is_admin = $typed->user()->is_admin;
+        echo auth()->user()?->name;
     }
 }
 "#;
@@ -129,20 +135,23 @@ async fn reads_and_writes_reach_properties_and_eloquent_attributes() {
     assert_eq!(
         access_edges(dir.path()),
         [
-            "12 writes: grant -> User::is_admin",
-            "13 reads: grant -> User::team",
-            "13 writes: grant -> Team::label",
-            "14 reads: grant -> User::full_name",
-            "14 reads: grant -> User::posts",
-            "14 reads: grant -> users::title",
-            "15 writes: grant -> User [mass]",
-            "16 writes: grant -> User::is_admin",
-            "16 writes: grant -> User::name",
-            "17 writes: grant -> User::count",
+            "14 writes: grant -> User::is_admin",
+            "15 reads: grant -> User::team",
+            "15 writes: grant -> Team::label",
+            "16 reads: grant -> User::full_name",
+            "16 reads: grant -> User::posts",
+            "16 reads: grant -> users::title",
+            "17 writes: grant -> User [mass]",
+            "18 writes: grant -> User::is_admin",
+            "18 writes: grant -> User::name",
             "19 reads: getFullNameAttribute -> User::nickname",
-            "19 reads: grant -> Admin::owner",
-            "19 reads: grant -> User::name",
-            "19 writes: grant -> User::name",
+            "19 writes: grant -> User::count",
+            "21 reads: grant -> Admin::owner",
+            "21 reads: grant -> User::name",
+            "21 writes: grant -> User::name",
+            "22 reads: grant -> User::is_admin",
+            "22 writes: grant -> User::is_admin",
+            "23 reads: grant -> User::name",
         ]
     );
 }

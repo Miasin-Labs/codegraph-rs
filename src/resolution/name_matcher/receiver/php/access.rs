@@ -37,34 +37,30 @@ pub(crate) fn match_access(
         .and_then(|metadata| metadata.get(ATTRIBUTE))
         .and_then(Value::as_str);
     let massive = metadata.is_some_and(|metadata| metadata.contains_key(MASS_ASSIGNMENT));
+    let name = reference.reference_name.as_str();
     Some(if attribute.is_some() || massive {
         infer
-            .written_model(&reference.reference_name, at)
+            .written_model(name, at)
             .and_then(|model| match attribute {
                 Some(attribute) => infer
                     .member(&model, attribute)
                     .map(|found| edge(reference, found, ResolvedBy::Framework)),
                 None => Some(edge(reference, model, ResolvedBy::Framework)),
             })
-    } else if let Some((scope, property)) = reference.reference_name.rsplit_once("::") {
-        let class = class_named(scope, at.file, at.line, context);
-        property
-            .strip_prefix('$')
-            .zip(class)
-            .and_then(|(property, class)| field(&lineage(class, context), property, context))
-            .map(|found| edge(reference, found, ResolvedBy::QualifiedName))
-    } else {
-        reference
-            .reference_name
-            .rsplit_once('.')
-            .and_then(|(receiver, property)| {
-                let receiver = infer.chain(&chain::parse(receiver)?, at, 0)?;
-                let PhpType::Object(class) = receiver else {
-                    return None;
-                };
-                infer.member(&class, property)
+    } else if let Some((receiver, property)) = name.rsplit_once('.') {
+        chain::parse(receiver)
+            .and_then(|receiver| match infer.chain(&receiver, at, 0)? {
+                PhpType::Object(class) => infer.member(&class, property),
+                _ => None,
             })
             .map(|found| edge(reference, found, ResolvedBy::InstanceMethod))
+    } else {
+        name.rsplit_once("::$")
+            .and_then(|(scope, property)| {
+                let class = class_named(scope, at.file, at.line, context)?;
+                field(&lineage(class, context), property, context)
+            })
+            .map(|found| edge(reference, found, ResolvedBy::QualifiedName))
     })
 }
 
@@ -72,17 +68,15 @@ impl Infer<'_> {
     /// The model a mass-assignment call (`Model::create`, `$m->update`,
     /// `Model::__construct`, `$this->fill`) writes.
     fn written_model(&self, call: &str, at: At<'_>) -> Option<Node> {
-        let model = match call.rsplit_once("::") {
-            Some((class, _)) => class_named(class, at.file, at.line, self.context)?,
-            None => match call.rsplit_once('.') {
-                Some((receiver, _)) => match self.chain(&chain::parse(receiver)?, at, 0)? {
-                    PhpType::Object(model)
-                    | PhpType::Query { model, .. }
-                    | PhpType::Factory { model, .. } => model,
-                    PhpType::Many(_) => return None,
-                },
-                None => enclosing_class(at.file, at.line, self.context)?,
+        let model = match (call.rsplit_once('.'), call.rsplit_once("::")) {
+            (Some((receiver, _)), _) => match self.chain(&chain::parse(receiver)?, at, 0)? {
+                PhpType::Object(model)
+                | PhpType::Query { model, .. }
+                | PhpType::Factory { model, .. } => model,
+                PhpType::Many(_) | PhpType::Guard | PhpType::Request => return None,
             },
+            (None, Some((class, _))) => class_named(class, at.file, at.line, self.context)?,
+            (None, None) => enclosing_class(at.file, at.line, self.context)?,
         };
         is_model(&lineage(model.clone(), self.context)).then_some(model)
     }
