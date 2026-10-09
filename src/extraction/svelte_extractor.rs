@@ -59,10 +59,6 @@ static SCRIPT_RE: LazyLock<Regex> =
 static LANG_TS_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"lang\s*=\s*["'](ts|typescript)["']"#).unwrap());
 
-/// TS: `/context\s*=\s*["']module["']/`
-static CONTEXT_MODULE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"context\s*=\s*["']module["']"#).unwrap());
-
 /// TS: `/<(script|style)(\s[^>]*)?>[\s\S]*?<\/\1>/g` — the backreference is
 /// expanded into an equivalent two-branch alternation (the `regex` crate has
 /// no backreferences; with only two alternatives this is exactly equivalent).
@@ -90,9 +86,6 @@ struct ScriptBlock<'a> {
     /// Byte offset of `content` within the full `.svelte` source. Used to
     /// remap the inner extraction's byte ranges back to whole-file offsets.
     start_byte: u32,
-    /// Computed for parity with TS, which stores but never reads it.
-    #[allow(dead_code)]
-    is_module: bool,
     is_typescript: bool,
 }
 
@@ -227,9 +220,6 @@ impl<'a> SvelteExtractor<'a> {
             // Detect TypeScript from lang attribute
             let is_typescript = LANG_TS_RE.is_match(attrs);
 
-            // Detect module script
-            let is_module = CONTEXT_MODULE_RE.is_match(attrs);
-
             // Calculate start line of the script content (line after <script>)
             let full = caps.get(0).unwrap();
             let before_script = &self.source[..full.start()];
@@ -244,7 +234,6 @@ impl<'a> SvelteExtractor<'a> {
                 content,
                 start_line: content_start_line as u32,
                 start_byte: caps.name("content").map(|m| m.start() as u32).unwrap_or(0),
-                is_module,
                 is_typescript,
             });
         }

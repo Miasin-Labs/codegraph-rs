@@ -66,9 +66,6 @@ static SCRIPT_RE: LazyLock<Regex> =
 static LANG_TS_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"lang\s*=\s*["'](ts|typescript)["']"#).unwrap());
 
-/// TS: `/\bsetup\b/`
-static SETUP_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?-u:\b)setup(?-u:\b)").unwrap());
-
 /// TS: `/<(script|style)(\s[^>]*)?>[\s\S]*?<\/\1>/g` — the backreference is
 /// expanded into an equivalent two-branch alternation (the `regex` crate has
 /// no backreferences; with only two alternatives this is exactly equivalent).
@@ -88,9 +85,6 @@ struct ScriptBlock<'a> {
     /// Byte offset of `content` within the full `.vue` source. Used to
     /// remap the inner extraction's byte ranges back to whole-file offsets.
     start_byte: u32,
-    /// Computed for parity with TS, which stores but never reads it.
-    #[allow(dead_code)]
-    is_setup: bool,
     is_typescript: bool,
 }
 
@@ -218,9 +212,6 @@ impl<'a> VueExtractor<'a> {
             // Detect TypeScript from lang attribute
             let is_typescript = LANG_TS_RE.is_match(attrs);
 
-            // Detect <script setup>
-            let is_setup = SETUP_RE.is_match(attrs);
-
             // Calculate start line of the script content (line after <script>)
             let full = caps.get(0).unwrap();
             let before_script = &self.source[..full.start()];
@@ -235,7 +226,6 @@ impl<'a> VueExtractor<'a> {
                 content,
                 start_line: content_start_line as u32,
                 start_byte: caps.name("content").map(|m| m.start() as u32).unwrap_or(0),
-                is_setup,
                 is_typescript,
             });
         }
