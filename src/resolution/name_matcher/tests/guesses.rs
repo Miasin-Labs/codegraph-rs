@@ -161,3 +161,19 @@ fn go_bare_calls_never_run_methods() {
         None
     );
 }
+
+/// `new Logger("x").error()` in a `.tsx` file runs the `.ts` class's method.
+#[test]
+fn constructed_receivers_reach_across_js_dialects() {
+    let ctx = Fixture::new(vec![ts(
+        NodeKind::Method,
+        "Logger::error",
+        "src/logger.ts",
+        (2, 2),
+    )]);
+    let reference = call(r#"new Logger("x").error"#, 5, "src/app.tsx", Language::Tsx);
+    assert_eq!(
+        target(&ctx, &reference).as_deref(),
+        Some("method:src/logger.ts:Logger::error")
+    );
+}
