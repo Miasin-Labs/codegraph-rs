@@ -8,6 +8,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
+use crate::analyze::rules::models::{self, ModelDb};
 use crate::db::QueryBuilder;
 use crate::error::Result;
 use crate::resolution::go_module::load_go_module;
@@ -83,6 +84,7 @@ pub(super) struct SnapshotContext {
     all_files: Vec<String>,
     known_files: LookupIndex,
     project_aliases: Option<AliasMap>,
+    models: Option<Arc<ModelDb>>,
     go_module: Option<GoModule>,
     workspace_packages: Option<WorkspacePackages>,
     cpp_include_dirs: Vec<String>,
@@ -173,6 +175,7 @@ impl SnapshotContext {
             all_files,
             known_files,
             project_aliases: load_project_aliases(project_root),
+            models: models::for_project(std::path::Path::new(project_root)),
             go_module: load_go_module(project_root),
             workspace_packages: load_workspace_packages(project_root),
             cpp_include_dirs: load_cpp_include_dirs(project_root),

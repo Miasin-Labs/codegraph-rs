@@ -201,7 +201,7 @@ impl<'c> Actions<'c> {
                         added.push(format!("authorize:{written}"));
                     }
                 }
-            } else if eloquent::is_model(&lineage) {
+            } else if eloquent::Eloquent::of(self.context).is_model(&lineage) {
                 let name = param.trim_start_matches('$');
                 let snake = snake_case(name);
                 let Some(at) = placeholders

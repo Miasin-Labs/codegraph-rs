@@ -254,7 +254,9 @@ an interface's declaration, else nothing; an untyped one (or an unknown `m` on
 by receiver word overlap.
 
 In Laravel (`frameworks/laravel/eloquent.rs`; the framework facts are data
-only, in `eloquent_api.rs`): a model's `query()`/`where*`/builder methods give
+only: PHP type facts in `analyze/rules/models/data/php-laravel.tsv`, made by
+`codegraph models import-laravel`, layered with `~/.codegraph/models/` and
+the project's `.codegraph/models/`): a model's `query()`/`where*`/builder methods give
 a query over it, `find*`/`first*` the model, `get`/`all` a collection, a
 relation method (body `return $this->hasMany(X::class)…`) a relation over `X`,
 the magic property `->tasks` `X` or a collection, `scopeX($query)`'s first

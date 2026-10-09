@@ -23,6 +23,22 @@ pub(crate) enum ModelsCommands {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Read a laravel/framework checkout's Eloquent into type facts
+    /// (`php-laravel.tsv`): what models forward, what methods return,
+    /// relations, factories, facade aliases
+    ImportLaravel {
+        /// The checkout (or its `src/Illuminate`)
+        #[arg(value_name = "dir")]
+        dir: String,
+        /// Where to write: a `.tsv` file or a directory (default:
+        /// ~/.codegraph/models, the user's layer); point it at
+        /// src/analyze/rules/models/data to refresh the vendored facts
+        #[arg(short = 'o', long, value_name = "path")]
+        out: Option<String>,
+        /// Only report; write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// List the loaded models, filtered
     List {
         /// java, cpp, python, javascript, rust

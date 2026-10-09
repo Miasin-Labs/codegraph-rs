@@ -11,7 +11,7 @@ use super::facts::{FileTypes, file_types};
 use super::{At, Infer, PhpType, chain};
 use crate::extraction::languages::php::accesses::{ATTRIBUTE, MASS_ASSIGNMENT};
 use crate::extraction::languages::php::attributes::snake;
-use crate::resolution::frameworks::laravel::eloquent::is_model;
+use crate::resolution::frameworks::laravel::eloquent::Eloquent;
 use crate::resolution::php_classes::{Lineage, class_named, enclosing_class, find_method, lineage};
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::types::{EdgeKind, Language, Node, NodeKind};
@@ -27,7 +27,10 @@ pub(crate) fn match_access(
     {
         return None;
     }
-    let infer = Infer { context };
+    let infer = Infer {
+        context,
+        eloquent: Eloquent::of(context),
+    };
     let at = At {
         file: &reference.file_path,
         line: reference.line,
@@ -78,7 +81,9 @@ impl Infer<'_> {
             (None, Some((class, _))) => class_named(class, at.file, at.line, self.context)?,
             (None, None) => enclosing_class(at.file, at.line, self.context)?,
         };
-        is_model(&lineage(model.clone(), self.context)).then_some(model)
+        self.eloquent
+            .is_model(&lineage(model.clone(), self.context))
+            .then_some(model)
     }
 
     /// What `->name` on an instance of `class` reads or writes.
@@ -87,7 +92,7 @@ impl Infer<'_> {
         if let Some(found) = field(&lineage, name, self.context) {
             return Some(found);
         }
-        if !is_model(&lineage) {
+        if !self.eloquent.is_model(&lineage) {
             return None;
         }
         if let Some(method) = find_method(&lineage, name, self.context) {

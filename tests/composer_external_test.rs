@@ -167,6 +167,16 @@ const APP: &[(&str, &str)] = &[
         "<?php\nnamespace App;\n\nuse function Safe\\preg_match;\n\nfunction safe_match($text)\n{\n    return preg_match('/a/', $text);\n}\n",
     ),
     (
+        "routes/notify.php",
+        "<?php\n\nfunction notify($user)\n{\n    Mailer::to($user);\n}\n",
+    ),
+    // A project's model layer: a global alias, as Laravel's AliasLoader
+    // registers them.
+    (
+        ".codegraph/models/php-app.tsv",
+        "alias\t\tMailer\t0\t\t-\t-\t-\tAcme\\Support\\Facades\\Mail\t-\n",
+    ),
+    (
         "app/Builtin.php",
         "<?php\nnamespace App\\Other;\n\nfunction builtin_match($text)\n{\n    return preg_match('/a/', $text);\n}\n",
     ),
@@ -278,6 +288,7 @@ async fn php_references_resolve_into_composer_package_shards() {
         // before an interface's, the real class before a test double.
         "go Auth::login -> SessionGuard::login (forwarded, calls)",
         "go Mail::to -> Mailer::to (forwarded, calls)",
+        "notify Mailer::to -> Mailer::to (forwarded, calls)",
         "go Arr::get -> Arr::get (qualified-name, calls)",
         "go TextInput::make -> TextInput::make (qualified-name, calls)",
         // A vendor trait of a project class; a vendor ancestor's trait.

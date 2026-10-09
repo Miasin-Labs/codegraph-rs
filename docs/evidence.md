@@ -148,6 +148,15 @@ PHP `field` nodes 615 → 1,871 and 1,496 → 4,112 (787 / 1,977 migration colum
 edges right. monica `User::is_account_administrator`: all 9 app-code sites (4 reads, 5 writes); foundations2
 `User::role`: 112 of 126 textual `->role` sites.
 
+### PHP models data
+
+Moving the Eloquent tables 1:1 into `php-laravel.tsv`: index identical on monica (64,964 edges) and
+foundations2 (58,695), every edge with its metadata and every unresolved ref. Generated facts (laravel/framework
+848f3ed: 1,263 facts vs 953 hand-converted): foundations2 identical; monica 2 edges at the same site and target
+relabelled `wherePivot` → `newPivotQuery`. Global aliases with vendor shards: foundations2 external edges
+10,991 → 11,008 (+17: `DB::table` → `Connection::table`, `\Log::error` → `LogManager::error`; 17/17 right,
+0 lost); monica unchanged (2026-10).
+
 ## Analysis crate (CFG, IR, dataflow)
 
 ### CFG validation
