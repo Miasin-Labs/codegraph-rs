@@ -140,6 +140,24 @@ cargo test --workspace
   in `tests/mcp_tools_test.rs`. Heavy analyses may ALSO ship as
   `codegraph analyze …` CLI subcommands mirrored by `src/analyze/reports/`
   report fns.
+- **Call rows say how sure they are; callees say where the graph is blind**
+  (`resolution/unresolved_calls.rs`, `EdgeNote`). A callers/callees/node/
+  explore row carries `confidence` + `resolvedBy` only for a guess
+  (`Edge::guess`: confidence < `SURE_CONFIDENCE` 0.9 — a pick among
+  same-named candidates, word overlap, fuzzy, cross-language), or a
+  heuristic edge's synthesizer; sure rows stay bare. Callees (and node) list
+  the calls left in `unresolved_refs` — exactly the refs that resolved
+  nowhere, in-project or external — as written (args `(..)`, PHP `->`, a
+  dropped receiver `.m`), one entry per name with its lines, `unknown`
+  first: `external` when the qualifier is a PHP class or an import the
+  project does not define, or nothing in the project (same runtime; a
+  member call: a method) bears the called name or its Laravel scope
+  `scopeM`; else `unknown`. Callers add `possibleCallers` (unresolved,
+  non-external calls naming the symbol; one table scan). Query time only,
+  no index change. Measured (2026-10, 150 random PHP methods per corpus):
+  monica 651 external / 277 unknown, foundations2 640 / 118; 50/50 sampled
+  externals were vendor/builtin calls (scopes called as `->byReps()` were
+  the one false class, 10/605, fixed by the `scopeM` rule).
 - **Time-boxed callers must never do unbounded work.** Claude Code kills a
   `UserPromptSubmit` hook at 30s and MCP clients time out requests; a killed
   transaction rolls back, so inline work on a large index fails on every try.
