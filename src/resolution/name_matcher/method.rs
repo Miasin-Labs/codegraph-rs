@@ -204,14 +204,15 @@ pub fn match_method_call(
         }
     }
 
-    // Strategy 1: Direct class name match (existing logic)
+    // The receiver names a class (`Store.get`), or is an instance named
+    // after its class (`permissionEngine.check` on `PermissionEngine`).
     let mut class_candidates = context.get_nodes_by_name(object_or_class);
     class_candidates.sort_by_key(|node| node.file_path != reference.file_path);
 
     // Apex: case-folded receiver lookup when the exact one finds nothing
     // (`accountservice.create` → class `AccountService`). Restricted to Apex
-    // nodes; also subsumes the capitalized-receiver heuristic of strategy 2
-    // for instance variables (`acctService` folds onto `AcctService`).
+    // nodes; this also covers instance variables (`acctService` folds onto
+    // `AcctService`).
     if apex && class_candidates.is_empty() {
         class_candidates = context
             .get_nodes_by_lower_name(&object_or_class.to_lowercase())
@@ -233,17 +234,31 @@ pub fn match_method_call(
         }
     }
 
-    for class_node in class_candidate_order {
-        if class_node.kind == NodeKind::Class
-            || class_node.kind == NodeKind::Struct
-            || class_node.kind == NodeKind::Union
-            || class_node.kind == NodeKind::Interface
-        {
-            // Skip cross-language class matches
-            if class_node.language != reference.language {
+    let capitalized_receiver = capitalize_first(object_or_class);
+    let mut instance_classes = if capitalized_receiver != object_or_class {
+        context.get_nodes_by_name(&capitalized_receiver)
+    } else {
+        Vec::new()
+    };
+    instance_classes.sort_by_key(|node| node.file_path != reference.file_path);
+
+    let receiver_classes = [
+        (class_candidate_order, 0.85, ResolvedBy::QualifiedName),
+        (
+            instance_classes.iter().collect(),
+            0.8,
+            ResolvedBy::InstanceMethod,
+        ),
+    ];
+    for (classes, confidence, resolved_by) in receiver_classes {
+        for class_node in classes {
+            if !matches!(
+                class_node.kind,
+                NodeKind::Class | NodeKind::Struct | NodeKind::Union | NodeKind::Interface
+            ) || class_node.language != reference.language
+            {
                 continue;
             }
-
             let candidates =
                 methods_named_in_file(context, &class_node.file_path, method_name, apex);
             let method_node = candidates.iter().find(|n| {
@@ -251,51 +266,13 @@ pub fn match_method_call(
                     && names_eq(&n.name, method_name)
                     && n.qualified_name.contains(&class_node.name)
             });
-
             if let Some(method_node) = method_node {
                 return Some(ResolvedRef {
                     original: reference.clone(),
                     target_node_id: method_node.id.clone(),
-                    confidence: 0.85,
-                    resolved_by: ResolvedBy::QualifiedName,
+                    confidence,
+                    resolved_by,
                 });
-            }
-        }
-    }
-
-    // Strategy 2: Instance variable receiver - try capitalized form to find class
-    // e.g., "permissionEngine" → look for classes containing "PermissionEngine"
-    let capitalized_receiver = capitalize_first(object_or_class);
-    if capitalized_receiver != object_or_class {
-        let mut fuzzy_class_candidates = context.get_nodes_by_name(&capitalized_receiver);
-        fuzzy_class_candidates.sort_by_key(|node| node.file_path != reference.file_path);
-        for class_node in &fuzzy_class_candidates {
-            if class_node.kind == NodeKind::Class
-                || class_node.kind == NodeKind::Struct
-                || class_node.kind == NodeKind::Union
-                || class_node.kind == NodeKind::Interface
-            {
-                // Skip cross-language class matches
-                if class_node.language != reference.language {
-                    continue;
-                }
-
-                let candidates =
-                    methods_named_in_file(context, &class_node.file_path, method_name, apex);
-                let method_node = candidates.iter().find(|n| {
-                    n.kind == NodeKind::Method
-                        && names_eq(&n.name, method_name)
-                        && n.qualified_name.contains(&class_node.name)
-                });
-
-                if let Some(method_node) = method_node {
-                    return Some(ResolvedRef {
-                        original: reference.clone(),
-                        target_node_id: method_node.id.clone(),
-                        confidence: 0.8,
-                        resolved_by: ResolvedBy::InstanceMethod,
-                    });
-                }
             }
         }
     }
