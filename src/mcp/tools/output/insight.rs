@@ -441,12 +441,14 @@ mod tests {
             SymbolRef {
                 name: "parse".into(),
                 kind: "function",
+                container: None,
                 file: "src/a.rs".into(),
                 line: 1,
             },
             SymbolRef {
                 name: "parse".into(),
                 kind: "method",
+                container: Some("Parser".into()),
                 file: "src/b.rs".into(),
                 line: 2,
             },

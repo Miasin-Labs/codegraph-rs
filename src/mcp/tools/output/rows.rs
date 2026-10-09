@@ -58,11 +58,17 @@ impl SymbolRow {
 }
 
 /// Where a caller or callee is — the shortest row that still locates it.
+/// Includes `container` (the enclosing type/module) so the agent can
+/// distinguish same-named symbols in different scopes without re-querying.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::mcp::tools) struct SymbolRef {
     pub name: String,
     pub kind: &'static str,
+    /// The enclosing type, module, or namespace. Absent when the qualified
+    /// name only repeats the `name` or restates the file path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
     pub file: String,
     pub line: u32,
 }
@@ -72,6 +78,7 @@ impl From<&Node> for SymbolRef {
         Self {
             name: node.name.clone(),
             kind: node.kind.as_str(),
+            container: container(node),
             file: node.file_path.clone(),
             line: node.start_line,
         }
@@ -159,6 +166,7 @@ pub(in crate::mcp::tools) fn symbol_ref_schema() -> Value {
         "properties": {
             "name": { "type": "string" },
             "kind": { "type": "string" },
+            "container": { "type": "string" },
             "file": { "type": "string" },
             "line": { "type": "integer" }
         },
