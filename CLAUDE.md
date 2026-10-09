@@ -269,6 +269,23 @@ cargo test --workspace
   caller's file first, then the imported class; else nothing (older
   strategies still run). Old-vs-new: OWASP +880, Juliet Java CWE89 +976
   call edges, none lost.
+- **PHP `Class::m()` resolves on the class the file names, never by word
+  overlap** (`resolution/php_classes.rs`; extraction keeps the scope:
+  `Contact::find`, `self::m`, `parent::m`, `$class::m`, `\A\B::m`). The
+  name goes through the file's `use` imports, else its namespace, to one
+  project class (namespaces come from a per-file scan, `get_file_derived`);
+  `m` is looked up on it, the traits it uses, then up its `extends` chain.
+  `parent::` starts at the enclosing class's parent. A class the project
+  doesn't define (facades `Auth`/`Route`/`Arr`, vendor classes) runs
+  nothing — no other strategy guesses. In a Laravel app
+  (`frameworks/laravel/eloquent.rs`) a model's undeclared `m` (its chain
+  reaches `Eloquent\Model`/`Pivot`/`Foundation\Auth\User`) is a local
+  scope `scopeM`, or — for the forwarded Model/Builder/Query\Builder API
+  (a list generated from laravel/framework) and `where*` — a `calls` edge
+  to the model class with `dispatch: eloquent` (never turned into
+  `instantiates`; MCP rows say `dispatch: "eloquent"`). PHP instance calls
+  with an unknown receiver no longer take the sole same-named project
+  method (~36% right on monica/foundations2).
 - **Rust `recv.m()` resolves on the receiver's inferred type, `Type::m()` only
   on a project type named `Type`** (`name_matcher/rust_method.rs`, inference
   in `name_matcher/receiver/rust/`). A type the project doesn't define runs no

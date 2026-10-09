@@ -3,12 +3,15 @@
 //! Handles Laravel-specific patterns for reference resolution.
 //! Ported from `src/resolution/frameworks/laravel.ts`.
 
+mod eloquent;
+
 use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
 use crate::resolution::line_index::LineStarts;
+use crate::resolution::php_classes::{self, StaticCall};
 use crate::resolution::strip_comments::{CommentLang, strip_comments_for_regex};
 use crate::resolution::types::{
     FrameworkExtractionResult,
@@ -27,40 +30,10 @@ fn now_millis() -> i64 {
         .as_millis() as i64
 }
 
-/// Laravel facade mappings to underlying classes.
-/// Exported for potential use in facade resolution.
-pub static FACADE_MAPPINGS: &[(&str, &str)] = &[
-    ("Auth", "Illuminate\\Auth\\AuthManager"),
-    ("Cache", "Illuminate\\Cache\\CacheManager"),
-    ("Config", "Illuminate\\Config\\Repository"),
-    ("DB", "Illuminate\\Database\\DatabaseManager"),
-    ("Event", "Illuminate\\Events\\Dispatcher"),
-    ("File", "Illuminate\\Filesystem\\Filesystem"),
-    ("Gate", "Illuminate\\Auth\\Access\\Gate"),
-    ("Hash", "Illuminate\\Hashing\\HashManager"),
-    ("Log", "Illuminate\\Log\\LogManager"),
-    ("Mail", "Illuminate\\Mail\\Mailer"),
-    ("Queue", "Illuminate\\Queue\\QueueManager"),
-    ("Redis", "Illuminate\\Redis\\RedisManager"),
-    ("Request", "Illuminate\\Http\\Request"),
-    ("Response", "Illuminate\\Http\\Response"),
-    ("Route", "Illuminate\\Routing\\Router"),
-    ("Session", "Illuminate\\Session\\SessionManager"),
-    ("Storage", "Illuminate\\Filesystem\\FilesystemManager"),
-    ("URL", "Illuminate\\Routing\\UrlGenerator"),
-    ("Validator", "Illuminate\\Validation\\Factory"),
-    ("View", "Illuminate\\View\\Factory"),
-];
-
 static CONTROLLER_AT_CLAIM_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*Controller@\w+$").unwrap());
-static MODEL_CALL_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^([A-Z][a-zA-Z]+)::(\w+)$").unwrap());
-static FACADE_CALL_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"^(Auth|Cache|DB|Log|Mail|Queue|Session|Storage|Validator|Route|Request|Response)::(\w+)$",
-    )
-    .unwrap()
+static MODEL_CALL_CLAIM_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:self|static|parent|\\?[A-Za-z_]\w*(?:\\[A-Za-z_]\w*)+)::\w+$").unwrap()
 });
 static CONTROLLER_METHOD_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^([A-Z][a-zA-Z]+Controller)@(\w+)$").unwrap());
@@ -103,10 +76,12 @@ impl FrameworkResolver for LaravelResolver {
     }
 
     /// `Controller@method` route refs name no declared symbol, so resolveOne's
-    /// pre-filter would drop them before resolve() runs (Pattern 4). Claim them —
-    /// same hook the django ORM / Rails routing work needed.
+    /// pre-filter would drop them before resolve() runs (Pattern 3). Claim them —
+    /// same hook the django ORM / Rails routing work needed. So does an
+    /// Eloquent call whose class the pre-filter can't read as a name
+    /// (`static::where`, `\App\Models\User::find`).
     fn claims_reference(&self, name: &str) -> bool {
-        CONTROLLER_AT_CLAIM_RE.is_match(name)
+        CONTROLLER_AT_CLAIM_RE.is_match(name) || MODEL_CALL_CLAIM_RE.is_match(name)
     }
 
     fn resolve(
@@ -117,33 +92,19 @@ impl FrameworkResolver for LaravelResolver {
         let name = reference.reference_name.as_str();
 
         // Pattern 1: Model::method() - Eloquent static calls
-        if let Some(model_match) = MODEL_CALL_RE.captures(name) {
-            let class_name = &model_match[1];
-            let method_name = &model_match[2];
-            if let Some(result) = resolve_model_call(class_name, method_name, context) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.85,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if let Some(StaticCall::Undeclared(lineage)) = php_classes::static_call(reference, context)
+        {
+            let (_, method) = name.rsplit_once("::")?;
+            return eloquent::resolve_model_call(reference, method, &lineage, context);
         }
 
-        // Pattern 2: Facade calls - Auth::user(), Cache::get()
-        if FACADE_CALL_RE.is_match(name) {
-            // Facades typically resolve to external Laravel code
-            // Mark as external but note the facade
-            return None; // External, can't resolve to local node
-        }
-
-        // Pattern 3: Helper function calls - route(), view(), config()
+        // Pattern 2: Helper function calls - route(), view(), config()
         if LARAVEL_HELPERS.contains(&name) {
             // These are Laravel helpers - external
             return None;
         }
 
-        // Pattern 4: Controller method references
+        // Pattern 3: Controller method references
         if let Some(controller_match) = CONTROLLER_METHOD_RE.captures(name) {
             let controller = &controller_match[1];
             let method = &controller_match[2];
@@ -282,53 +243,6 @@ fn extract_laravel_handler(expr: &str) -> Option<String> {
     // Class::class (Route::resource controller) → `Class`
     if let Some(class_match) = CLASS_HANDLER_RE.captures(trimmed) {
         return Some(short(&class_match[1]));
-    }
-
-    None
-}
-
-/// Resolve a Model::method() call
-fn resolve_model_call(
-    class_name: &str,
-    method_name: &str,
-    context: &dyn ResolutionContext,
-) -> Option<String> {
-    // Try app/Models/ first (Laravel 8+)
-    let model_path = format!("app/Models/{class_name}.php");
-    if context.file_exists(&model_path) {
-        let nodes = context.get_nodes_in_file(&model_path);
-        // Look for the method in this class
-        if let Some(method_node) = nodes
-            .iter()
-            .find(|n| n.kind == NodeKind::Method && n.name == method_name)
-        {
-            return Some(method_node.id.clone());
-        }
-        // Return the class itself if method not found
-        if let Some(class_node) = nodes
-            .iter()
-            .find(|n| n.kind == NodeKind::Class && n.name == class_name)
-        {
-            return Some(class_node.id.clone());
-        }
-    }
-
-    // Try app/ (Laravel 7 and below)
-    let model_path = format!("app/{class_name}.php");
-    if context.file_exists(&model_path) {
-        let nodes = context.get_nodes_in_file(&model_path);
-        if let Some(method_node) = nodes
-            .iter()
-            .find(|n| n.kind == NodeKind::Method && n.name == method_name)
-        {
-            return Some(method_node.id.clone());
-        }
-        if let Some(class_node) = nodes
-            .iter()
-            .find(|n| n.kind == NodeKind::Class && n.name == class_name)
-        {
-            return Some(class_node.id.clone());
-        }
     }
 
     None

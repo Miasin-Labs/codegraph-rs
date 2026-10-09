@@ -31,6 +31,14 @@ impl ToolHandler {
                     registered_at: None,
                 });
             }
+            Some("eloquent") => {
+                return Some(SynthNote {
+                    label: "Eloquent call — the model forwards it to its query builder (or a local scope)"
+                        .to_string(),
+                    compact: "eloquent: model query call".to_string(),
+                    registered_at: None,
+                });
+            }
             _ => {}
         }
         if edge.provenance != Some(Provenance::Heuristic) {

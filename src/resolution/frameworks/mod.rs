@@ -57,7 +57,7 @@ pub use fabric::FabricViewResolver;
 pub use go::GoResolver;
 pub use goframe::GoFrameResolver;
 pub use java::SpringResolver;
-pub use laravel::{FACADE_MAPPINGS, LaravelResolver};
+pub use laravel::LaravelResolver;
 pub use nestjs::NestjsResolver;
 pub use play::PlayResolver;
 pub use python::{DjangoResolver, FastapiResolver, FlaskResolver};
