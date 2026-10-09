@@ -451,8 +451,7 @@ fn include_may_match_below(config: &ProjectConfig, rel: &str) -> bool {
 /// Test seam (see [`emit_watch_event_for_tests`]). Maps a watcher's project
 /// root to its live shared state so tests can synthesize a change event
 /// deterministically — real watch delivery latency races under parallel test
-/// runners. Only populated under a test runtime, so production carries no
-/// bookkeeping (entries are `Weak`, so nothing is retained either way).
+/// runners. Entries are `Weak`, so the registry retains nothing.
 fn live_watchers_for_tests()
 -> &'static Mutex<std::collections::HashMap<String, Weak<WatcherShared>>> {
     static REGISTRY: OnceLock<Mutex<std::collections::HashMap<String, Weak<WatcherShared>>>> =
@@ -460,22 +459,11 @@ fn live_watchers_for_tests()
     REGISTRY.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
 
-/// True when `VITEST` is non-empty or `NODE_ENV=test`. Checked at
-/// start()/stop() time (not cached) so tests can opt in by setting
-/// `NODE_ENV=test` before starting a watcher.
-fn is_test_runtime() -> bool {
-    std::env::var("VITEST")
-        .map(|v| !v.is_empty())
-        .unwrap_or(false)
-        || std::env::var("NODE_ENV").as_deref() == Ok("test")
-}
-
 /// Test-only: synthesize a source-file change for the live watcher running at
 /// `project_root`, exercising the real filter → pending_files → debounced-sync
 /// logic without depending on OS watch delivery timing. `rel_path` is
 /// project-relative POSIX (e.g. "src/foo.ts"). Returns false if no live
-/// watcher is registered for that root (e.g. outside a test runtime, where the
-/// registry is intentionally not populated).
+/// watcher is registered for that root.
 pub fn emit_watch_event_for_tests(project_root: &str, rel_path: &str) -> bool {
     let shared = {
         let registry = live_watchers_for_tests().lock().unwrap();
@@ -992,12 +980,10 @@ impl FileWatcher {
                 *self.shared.tx.lock().unwrap() = Some(tx);
                 *worker_slot = Some(WorkerHandle { join });
 
-                if is_test_runtime() {
-                    live_watchers_for_tests().lock().unwrap().insert(
-                        self.shared.project_root_str.clone(),
-                        Arc::downgrade(&self.shared),
-                    );
-                }
+                live_watchers_for_tests().lock().unwrap().insert(
+                    self.shared.project_root_str.clone(),
+                    Arc::downgrade(&self.shared),
+                );
 
                 let mut ctx = serde_json::json!({
                     "projectRoot": self.shared.project_root_str,
@@ -1062,12 +1048,10 @@ impl FileWatcher {
                 let _ = handle.join.join();
             }
         }
-        if is_test_runtime() {
-            live_watchers_for_tests()
-                .lock()
-                .unwrap()
-                .remove(&self.shared.project_root_str);
-        }
+        live_watchers_for_tests()
+            .lock()
+            .unwrap()
+            .remove(&self.shared.project_root_str);
         log_debug("File watcher stopped", None);
     }
 
