@@ -1,0 +1,262 @@
+//! Composer packages as dependency graphs: `composer.lock` + `vendor/` are
+//! recorded and built into shards, and the project's PHP references that
+//! in-project resolution leaves to vendor code resolve into them.
+
+use std::fs;
+use std::path::Path;
+use std::time::Duration;
+
+use codegraph::db::{DatabaseConnection, get_database_path};
+use codegraph::deps::builder::{BuildOptions, build_pending};
+use codegraph::deps::locate::SourceRoots;
+use codegraph::deps::project::{canonical_root, record_project};
+use codegraph::deps::registry::PendingScope;
+use codegraph::deps::{DepsHome, Ecosystem, Registry};
+use codegraph::resolution::external::{ExternalMode, ExternalOptions, FederationHome};
+use codegraph::{CodeGraph, ExternalScope, IndexOptions, OpenOptions};
+
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+const FRAMEWORK: &[(&str, &str)] = &[
+    (
+        "composer.json",
+        r#"{"name": "acme/framework", "autoload": {"psr-4": {"Acme\\": "src/"}, "files": ["src/helpers.php"]}}"#,
+    ),
+    (
+        "src/helpers.php",
+        "<?php\nfunction collect($value = null) { return $value; }\n",
+    ),
+    (
+        "src/Support/Facades/Facade.php",
+        "<?php\nnamespace Acme\\Support\\Facades;\n\nabstract class Facade\n{\n    public static function __callStatic($method, $args) {}\n}\n",
+    ),
+    (
+        "src/Support/Facades/Auth.php",
+        "<?php\nnamespace Acme\\Support\\Facades;\n\n/**\n * @see \\Acme\\Auth\\AuthManager\n * @see \\Acme\\Auth\\SessionGuard\n */\nclass Auth extends Facade\n{\n}\n",
+    ),
+    (
+        "src/Support/Facades/Mail.php",
+        "<?php\nnamespace Acme\\Support\\Facades;\n\n/**\n * @see \\Acme\\Mail\\MailManager\n * @see \\Acme\\Support\\Testing\\Fakes\\MailFake\n */\nclass Mail extends Facade\n{\n}\n",
+    ),
+    (
+        "src/Auth/AuthManager.php",
+        "<?php\nnamespace Acme\\Auth;\n\n/**\n * @mixin \\Acme\\Contracts\\StatefulGuard\n */\nclass AuthManager\n{\n    public function guard() {}\n\n    public function __call($method, $args) {}\n}\n",
+    ),
+    (
+        "src/Contracts/StatefulGuard.php",
+        "<?php\nnamespace Acme\\Contracts;\n\ninterface StatefulGuard\n{\n    public function login($user);\n}\n",
+    ),
+    (
+        "src/Auth/SessionGuard.php",
+        "<?php\nnamespace Acme\\Auth;\n\nuse Acme\\Contracts\\StatefulGuard;\n\nclass SessionGuard implements StatefulGuard\n{\n    public function login($user) {}\n}\n",
+    ),
+    (
+        "src/Mail/MailManager.php",
+        "<?php\nnamespace Acme\\Mail;\n\n/**\n * @mixin \\Acme\\Mail\\Mailer\n */\nclass MailManager\n{\n    public function __call($method, $args) {}\n}\n",
+    ),
+    (
+        "src/Mail/Mailer.php",
+        "<?php\nnamespace Acme\\Mail;\n\nclass Mailer\n{\n    public function to($users) {}\n}\n",
+    ),
+    (
+        "src/Support/Testing/Fakes/MailFake.php",
+        "<?php\nnamespace Acme\\Support\\Testing\\Fakes;\n\nclass MailFake\n{\n    public function to($users) {}\n}\n",
+    ),
+    (
+        "src/Support/Arr.php",
+        "<?php\nnamespace Acme\\Support;\n\nclass Arr\n{\n    public static function get($array, $key) {}\n}\n",
+    ),
+    (
+        "src/Database/Concerns/HasRelationships.php",
+        "<?php\nnamespace Acme\\Database\\Concerns;\n\ntrait HasRelationships\n{\n    public function belongsTo($related) {}\n}\n",
+    ),
+    (
+        "src/Database/Model.php",
+        "<?php\nnamespace Acme\\Database;\n\nuse Acme\\Database\\Concerns\\HasRelationships;\n\nabstract class Model\n{\n    use HasRelationships;\n}\n",
+    ),
+    (
+        "src/Bus/Dispatchable.php",
+        "<?php\nnamespace Acme\\Bus;\n\ntrait Dispatchable\n{\n    public static function dispatch(...$args) {}\n}\n",
+    ),
+    (
+        "src/Testing/TestCase.php",
+        "<?php\nnamespace Acme\\Testing;\n\nuse Legacy\\Framework\\TestCase as BaseTestCase;\n\nabstract class TestCase extends BaseTestCase\n{\n}\n",
+    ),
+    ("tests/ArrTest.php", "<?php\nclass ArrTest {}\n"),
+];
+
+/// A package autoloaded by `classmap` (no namespace prefix to go by).
+const LEGACY: &[(&str, &str)] = &[
+    (
+        "composer.json",
+        r#"{"name": "acme/legacy", "autoload": {"classmap": ["lib/"]}}"#,
+    ),
+    (
+        "lib/TestCase.php",
+        "<?php\nnamespace Legacy\\Framework;\n\nclass TestCase\n{\n    public function assertSame($expected, $actual) {}\n}\n",
+    ),
+];
+
+const APP: &[(&str, &str)] = &[
+    (
+        "composer.json",
+        r#"{"require": {"php": "^8.1", "acme/framework": "^1.0"}, "require-dev": {"acme/legacy": "^2.0"}}"#,
+    ),
+    (
+        "composer.lock",
+        r#"{"packages": [
+            {"name": "acme/framework", "version": "v1.0.0", "dist": {"type": "zip", "url": "https://a"}}
+        ], "packages-dev": [
+            {"name": "acme/legacy", "version": "2.0.0", "dist": {"type": "zip", "url": "https://b"}}
+        ]}"#,
+    ),
+    (
+        "vendor/composer/installed.json",
+        r#"{"packages": [
+            {"name": "acme/framework", "version": "v1.0.0"},
+            {"name": "acme/legacy", "version": "2.1.0"}
+        ]}"#,
+    ),
+    (
+        "app/Models/User.php",
+        "<?php\nnamespace App\\Models;\n\nuse Acme\\Database\\Model;\n\nclass User extends Model\n{\n    public function team()\n    {\n        return $this->belongsTo(Team::class);\n    }\n}\n",
+    ),
+    (
+        "app/Jobs/SendMail.php",
+        "<?php\nnamespace App\\Jobs;\n\nuse Acme\\Bus\\Dispatchable;\n\nclass SendMail\n{\n    use Dispatchable;\n}\n",
+    ),
+    (
+        "app/Http/Controller.php",
+        "<?php\nnamespace App\\Http;\n\nuse Acme\\Support\\Arr;\nuse Acme\\Support\\Facades\\Auth;\nuse Acme\\Support\\Facades\\Mail;\nuse App\\Jobs\\SendMail;\n\nclass Controller\n{\n    public function go($user)\n    {\n        Auth::login($user);\n        Mail::to($user);\n        Arr::get([], 'a');\n        Arr::missing();\n        SendMail::dispatch();\n        collect([1]);\n        $this->collect();\n    }\n}\n",
+    ),
+    (
+        "tests/ExampleTest.php",
+        "<?php\nnamespace Tests;\n\nuse Acme\\Testing\\TestCase;\n\nclass ExampleTest extends TestCase\n{\n    public function test_it()\n    {\n        $this->assertSame(1, 1);\n    }\n}\n",
+    ),
+];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn php_references_resolve_into_composer_package_shards() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    let app = root.join("app");
+    let home = DepsHome::at(root.join("cghome/deps"));
+    for (path, text) in APP {
+        write(&app.join(path), text);
+    }
+    for (package, files) in [("acme/framework", FRAMEWORK), ("acme/legacy", LEGACY)] {
+        for (path, text) in files {
+            write(&app.join("vendor").join(package).join(path), text);
+        }
+    }
+
+    let cg = CodeGraph::init_sync(&app).unwrap();
+    cg.index_all(&IndexOptions::default()).await.unwrap();
+    cg.close();
+    home.ensure().unwrap();
+    let mut registry = Registry::open(&home.registry_path()).unwrap();
+    record_project(&mut registry, &app, &SourceRoots::new(None, None), false, 1).unwrap();
+    let keys: Vec<String> = codegraph::deps::lockfile::read_project(&app)
+        .deps
+        .iter()
+        .filter(|dep| dep.key.ecosystem == Ecosystem::Composer)
+        .map(|dep| dep.key.to_string())
+        .collect();
+    // `vendor/` lags the lock for acme/legacy: the installed code is keyed.
+    assert_eq!(
+        keys,
+        [
+            "composer:acme/framework@v1.0.0",
+            "composer:acme/legacy@2.1.0"
+        ]
+    );
+    build_pending(
+        &home,
+        &registry,
+        PendingScope::Project(&canonical_root(&app)),
+        &BuildOptions::default(),
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+
+    let cg = CodeGraph::open(&app, &OpenOptions::default()).unwrap();
+    let report = cg
+        .resolve_external(
+            ExternalScope::AllUnresolved,
+            &ExternalOptions {
+                mode: ExternalMode::Full,
+                budget: Duration::from_secs(60),
+                max_open: 4,
+                home: FederationHome::at(&root.join("cghome")),
+                reach: None,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    cg.close();
+    assert!(
+        report.complete && report.dependency_graphs == 2,
+        "{report:#?}"
+    );
+
+    let conn = DatabaseConnection::open(get_database_path(&app)).unwrap();
+    let db = conn.get_db().unwrap();
+    let edges: Vec<String> = db
+        .conn()
+        .prepare(
+            "SELECT s.name, e.reference_name, e.target_qualified_name, e.resolved_by, e.kind
+             FROM external_edges e JOIN nodes s ON s.id = e.source ORDER BY 1, 2",
+        )
+        .unwrap()
+        .query_map([], |row| {
+            Ok(format!(
+                "{} {} -> {} ({}, {})",
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    for expected in [
+        // Facades: `__callStatic` to the `@see` classes, a class's method
+        // before an interface's, the real class before a test double.
+        "go Auth::login -> SessionGuard::login (forwarded, calls)",
+        "go Mail::to -> Mailer::to (forwarded, calls)",
+        "go Arr::get -> Arr::get (qualified-name, calls)",
+        // A vendor trait of a project class; a vendor ancestor's trait.
+        "go SendMail::dispatch -> Dispatchable::dispatch (inherited, calls)",
+        "team belongsTo -> HasRelationships::belongsTo (inherited, calls)",
+        // Across packages, into a classmap-autoloaded one.
+        "test_it assertSame -> TestCase::assertSame (inherited, calls)",
+        "go collect -> collect (function, calls)",
+        "User Model -> Model (qualified-name, extends)",
+    ] {
+        assert!(
+            edges.iter().any(|edge| edge == expected),
+            "missing {expected}:\n{edges:#?}"
+        );
+    }
+    // `$this->collect()` on a class with no vendor ancestor is not the
+    // helper function; an undeclared static stays unresolved.
+    assert_eq!(
+        edges
+            .iter()
+            .filter(|edge| edge.contains(" collect "))
+            .count(),
+        1,
+        "{edges:#?}"
+    );
+    assert!(
+        !edges.iter().any(|edge| edge.contains("Arr::missing")),
+        "{edges:#?}"
+    );
+}

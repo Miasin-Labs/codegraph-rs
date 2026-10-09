@@ -58,6 +58,14 @@ pub enum ExternalResolvedBy {
     DependencyChain,
     /// A bare name of the standard prelude (`Ok`, `Vec`, `Clone`).
     Prelude,
+    /// PHP: a method a project class inherits from a vendor ancestor or
+    /// trait (`$this->belongsTo()`, `Job::dispatch()`).
+    Inherited,
+    /// PHP: a call a vendor class forwards by `__callStatic`/`__call` to a
+    /// class its docblock names (`@see`, `@mixin`): `Auth::login`.
+    Forwarded,
+    /// PHP: a function a package autoloads (`collect()`).
+    Function,
 }
 
 impl ExternalResolvedBy {
@@ -70,6 +78,9 @@ impl ExternalResolvedBy {
             Self::ReceiverChain => "receiver-chain",
             Self::DependencyChain => "dependency-chain",
             Self::Prelude => "prelude",
+            Self::Inherited => "inherited",
+            Self::Forwarded => "forwarded",
+            Self::Function => "function",
         }
     }
 }

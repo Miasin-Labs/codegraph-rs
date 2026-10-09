@@ -234,6 +234,8 @@ pub(crate) struct Memo {
     pub(crate) api_incoherent: RefCell<HashMap<IncoherentKey, Vec<(usize, Node)>>>,
     /// Each project file's traits in scope.
     pub(crate) api_scopes: RefCell<HashMap<String, Rc<TraitScope>>>,
+    /// PHP classes, methods and functions of the Composer packages.
+    pub(crate) php: super::php::PhpMemo,
 }
 
 /// The reachable graphs of one pass, opened on first need.

@@ -6,8 +6,9 @@
 //! 2. On a change (a shard built, rebuilt or gone, a lockfile bump, a linked
 //!    project re-indexed), in [`ExternalMode::Full`]: turn the external
 //!    edges into changed or vanished graphs back into unresolved references,
-//!    then examine *every* unresolved Rust reference. Otherwise examine only
-//!    the references this index run left unresolved.
+//!    then examine *every* unresolved reference of a language the graphs
+//!    serve (Rust; PHP once a Composer shard is reachable). Otherwise
+//!    examine only the references this index run left unresolved.
 //! 3. Resolve each within the time budget; store the edges and drop the
 //!    references they resolve, in batches.
 //! 4. Record the fingerprints only when a full pass finished — a pass cut
@@ -64,7 +65,7 @@ pub enum ExternalMode {
 /// Which references a pass starts from.
 #[derive(Debug, Clone, Copy)]
 pub enum ExternalRefs<'a> {
-    /// Every unresolved Rust reference (after a full index).
+    /// Every unresolved reference the graphs may answer (after a full index).
     All,
     /// These (what an incremental resolution left unresolved).
     These(&'a [UnresolvedRef]),
@@ -126,7 +127,7 @@ pub struct ExternalReport {
     pub skipped: Skipped,
     /// The reachable graphs differ from the last complete pass's.
     pub graphs_changed: bool,
-    /// Every unresolved Rust reference was examined.
+    /// Every unresolved reference the graphs may answer was examined.
     pub full: bool,
     /// External edges turned back into unresolved references.
     pub restored: usize,
@@ -268,7 +269,7 @@ pub fn plan<'a>(
 }
 
 impl Plan<'_> {
-    /// The pass will examine every unresolved Rust reference (worth a
+    /// The pass will examine every unresolved reference it may answer (worth a
     /// context over the whole project held in memory, shared by workers).
     pub fn examines_everything(&self) -> bool {
         self.report.full && !self.reach.is_empty()
@@ -342,6 +343,7 @@ impl Plan<'_> {
             deadline,
         } = self;
         let mut finished_through = resume_after;
+        let languages = reach.languages();
         if !reach.is_empty() {
             let many = report.full
                 || matches!(refs, ExternalRefs::These(these) if these.len() > FILTER_THRESHOLD);
@@ -360,10 +362,8 @@ impl Plan<'_> {
             if report.full {
                 let mut after = resume_after;
                 loop {
-                    let page = queries.get_unresolved_references_for_language_after_id(
-                        Language::Rust,
-                        after,
-                        PAGE,
+                    let page = queries.get_unresolved_references_for_languages_after_id(
+                        &languages, after, PAGE,
                     )?;
                     if page.refs.is_empty() {
                         break;
@@ -383,12 +383,12 @@ impl Plan<'_> {
                     finished_through = after;
                 }
             } else if let ExternalRefs::These(these) = refs {
-                let rust: Vec<UnresolvedRef> = these
+                let ours: Vec<UnresolvedRef> = these
                     .iter()
-                    .filter(|reference| reference.language == Language::Rust)
+                    .filter(|reference| languages.contains(&reference.language))
                     .cloned()
                     .collect();
-                let outcomes = resolve(&reach, &names, &rust, max_open, deadline);
+                let outcomes = resolve(&reach, &names, &ours, max_open, deadline);
                 store.take(outcomes, &mut report, &mut misses);
                 store.flush(queries)?;
             }
@@ -436,8 +436,11 @@ pub fn resolve_read_only(
     };
     let mut after = 0;
     loop {
-        let page =
-            queries.get_unresolved_references_for_language_after_id(Language::Rust, after, PAGE)?;
+        let page = queries.get_unresolved_references_for_languages_after_id(
+            &[Language::Rust],
+            after,
+            PAGE,
+        )?;
         if page.refs.is_empty() {
             return Ok((edges, true));
         }
