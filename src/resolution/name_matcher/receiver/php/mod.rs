@@ -313,7 +313,7 @@ impl Infer<'_> {
                 scopes: vec![method.to_string()],
             });
         }
-        Some(of_model(self.eloquent.query_returns(method)?, class))
+        Some(of_model(self.eloquent.record_returns(method)?, class))
     }
 
     /// What project method `method` returns when called on `receiver`.
@@ -479,7 +479,9 @@ impl Infer<'_> {
                         &scopes,
                     ));
                 }
-                if self.eloquent.query_returns(method).is_some() {
+                let queries = self.eloquent.query_returns(method).is_some()
+                    || self.eloquent.record_returns(method) == Some(Returns::Query);
+                if queries {
                     Some(eloquent::edge(reference, &class, method, Over::Model, &[]))
                 } else if loaded
                     && self.eloquent.is_forwarded(method)

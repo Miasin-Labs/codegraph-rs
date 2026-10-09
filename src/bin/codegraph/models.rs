@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use codegraph::analyze::rules::models::laravel::import_laravel;
 use codegraph::analyze::rules::models::mad::{ImportOptions, import_dir, write_import};
 use codegraph::analyze::rules::models::{self, FactRole, ModelLanguage, Role, kinds};
 
@@ -16,6 +17,9 @@ pub(crate) fn cmd_models(command: ModelsCommands) {
             generated,
             dry_run,
         } => cmd_import(&dir, out.as_deref(), generated, dry_run),
+        ModelsCommands::ImportLaravel { dir, out, dry_run } => {
+            cmd_import_laravel(&dir, out.as_deref(), dry_run)
+        }
         ModelsCommands::List {
             language,
             role,
@@ -66,6 +70,29 @@ fn cmd_import(dir: &str, out: Option<&str>, generated: bool, dry_run: bool) -> R
         "use it with CODEGRAPH_MODELS_DIR={}",
         out.canonicalize().unwrap_or(out.clone()).display()
     );
+    Ok(())
+}
+
+fn cmd_import_laravel(dir: &str, out: Option<&str>, dry_run: bool) -> Result<(), String> {
+    let import = import_laravel(Path::new(dir)).map_err(|e| e.to_string())?;
+    print!("{}", import.report());
+    if dry_run {
+        return Ok(());
+    }
+    let out = out.map_or_else(
+        || codegraph::directory::codegraph_home().join("models"),
+        PathBuf::from,
+    );
+    let path = if out.extension().is_some_and(|ext| ext == "tsv") {
+        out
+    } else {
+        out.join("php-laravel.tsv")
+    };
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&path, import.file()).map_err(|e| e.to_string())?;
+    println!("wrote {}", path.display());
     Ok(())
 }
 

@@ -28,6 +28,7 @@
 
 mod facts;
 pub mod kinds;
+pub mod laravel;
 pub mod mad;
 pub mod matcher;
 mod report;
