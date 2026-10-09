@@ -280,6 +280,15 @@ cargo test --workspace
   other language 0 (were 886+13 monica, 851+82 foundations2), Rust edges
   identical; known real losses: PyO3 Python→Rust, names only an unfollowed
   workspace re-export binds.
+- **Name guesses are measured against a compiler** (`tools/resolution-precision/`,
+  SCIP from rust-analyzer/scip-typescript/scip-python/scip-go; 2026-10, 10
+  corpora, this repo left out of the Rust figures): typed and scoped
+  strategies are 96–100% right; the guesses are not — receiver-word overlap
+  (`instance-method@0.65`) 27–35% (Go 80%), the best of several same-named
+  (`exact-match@0.40/0.70`) 17–47% (Go 0.70: 98%), the sole same-named
+  (`exact-match@0.90`) 80–97%; most misses are std/dependency methods (`.map`,
+  `.get`, `.append`) landed on a same-named project method. Re-run it before
+  changing a guess.
 - **`new X(…).m()` resolves to `X::m`** (`name_matcher/constructed.rs`;
   Java/Kotlin/C#/JS/TS/PHP): the one method of project class `X`, the
   caller's file first, then the imported class; else nothing (older
