@@ -7,8 +7,6 @@ use super::{
     format_number,
     get_glyphs,
     info,
-    js_to_fixed,
-    parse_int_js,
     print_report_json,
     print_symbol_line,
     process,
@@ -18,7 +16,7 @@ use super::{
 /// codegraph analyze complexity [--top N]
 pub(crate) fn cmd_analyze_complexity(
     path_arg: Option<&str>,
-    top_arg: &str,
+    top: usize,
     no_cache: bool,
     json: bool,
 ) {
@@ -26,7 +24,6 @@ pub(crate) fn cmd_analyze_complexity(
 
     let body = || -> Result<(), String> {
         let bridged = bridge_project(&project_path, no_cache, json)?;
-        let top = parse_int_js(top_arg).unwrap_or(20).max(1) as usize;
         let report = analysis_reports::complexity_report(&bridged.graph, &project_path, top);
 
         if json {
@@ -49,7 +46,7 @@ pub(crate) fn cmd_analyze_complexity(
         for f in &report.functions {
             let mi = f
                 .maintainability_index
-                .map(|v| format!(", MI {}", js_to_fixed(v, 0)))
+                .map(|v| format!(", MI {v:.0}"))
                 .unwrap_or_default();
             print_symbol_line(
                 &f.symbol.kind,

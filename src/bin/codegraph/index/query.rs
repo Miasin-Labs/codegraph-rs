@@ -9,8 +9,6 @@ use super::{
     error_msg,
     info,
     is_initialized,
-    js_to_fixed,
-    parse_int_js,
     process,
     resolve_project_path,
     white,
@@ -20,7 +18,7 @@ use super::{
 pub(crate) fn cmd_query(
     search: &str,
     path_arg: Option<&str>,
-    limit_arg: &str,
+    limit: usize,
     kind: Option<&str>,
     json: bool,
 ) {
@@ -38,7 +36,6 @@ pub(crate) fn cmd_query(
         let cg =
             CodeGraph::open(&project_path, &OpenOptions::default()).map_err(|e| e.to_string())?;
 
-        let limit = parse_int_js(limit_arg).unwrap_or(10).max(0) as usize;
         // An unknown kind matches no rows: short-circuit to an empty result set.
         let (kinds, kind_invalid) = match kind {
             Some(k) => match k.parse::<NodeKind>() {
@@ -93,10 +90,7 @@ pub(crate) fn cmd_query(
             for result in &results {
                 let node = &result.node;
                 let location = format!("{}:{}", node.file_path, node.start_line);
-                let score = dim(&format!(
-                    "({}%)",
-                    js_to_fixed((result.score / max_score) * 100.0, 0)
-                ));
+                let score = dim(&format!("({:.0}%)", (result.score / max_score) * 100.0));
 
                 println!(
                     "{}{} {score}",

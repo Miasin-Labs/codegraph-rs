@@ -6,8 +6,6 @@ use super::{
     error_msg,
     format_number,
     info,
-    js_to_fixed,
-    parse_int_js,
     print_report_json,
     process,
     resolve_project_path,
@@ -19,9 +17,9 @@ use super::{
 /// codegraph analyze co-change [symbol] [--min-support N] [--max-commits N]
 pub(crate) fn cmd_analyze_co_change(
     symbol: Option<&str>,
-    min_support_arg: &str,
-    max_commits_arg: &str,
-    top_arg: &str,
+    min_support: u32,
+    max_commits: usize,
+    top: usize,
     path_arg: Option<&str>,
     no_cache: bool,
     json: bool,
@@ -43,9 +41,6 @@ pub(crate) fn cmd_analyze_co_change(
             }
             None => None,
         };
-        let min_support = parse_int_js(min_support_arg).unwrap_or(2).max(1) as u32;
-        let max_commits = parse_int_js(max_commits_arg).unwrap_or(500).max(1) as usize;
-        let top = parse_int_js(top_arg).unwrap_or(25).max(1) as usize;
         let report = analysis_reports::co_change_report(
             &bridged.graph,
             &project_path,
@@ -95,11 +90,8 @@ pub(crate) fn cmd_analyze_co_change(
             println!(
                 "{}",
                 dim(&format!(
-                    "    together {}x, confidence {} ({} <-> {})",
-                    pair.times_changed_together,
-                    js_to_fixed(pair.confidence, 2),
-                    pair.a.file,
-                    pair.b.file
+                    "    together {}x, confidence {:.2} ({} <-> {})",
+                    pair.times_changed_together, pair.confidence, pair.a.file, pair.b.file
                 ))
             );
         }

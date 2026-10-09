@@ -6,7 +6,6 @@ use super::{
     error_msg,
     get_glyphs,
     info,
-    parse_int_js,
     print_report_json,
     print_symbol_line,
     process,
@@ -18,7 +17,7 @@ use super::{
 pub(crate) fn cmd_analyze_dominators(
     symbol: &str,
     path_arg: Option<&str>,
-    top_arg: &str,
+    top: usize,
     no_cache: bool,
     json: bool,
 ) {
@@ -32,7 +31,6 @@ pub(crate) fn cmd_analyze_dominators(
             ));
             return Ok(());
         };
-        let top = parse_int_js(top_arg).unwrap_or(50).max(1) as usize;
         let Some(report) = analysis_reports::dominators_report(&bridged.graph, &entry, top) else {
             info(&format!(
                 "Symbol \"{symbol}\" not found in the analysis graph"

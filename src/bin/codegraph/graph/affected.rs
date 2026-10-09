@@ -11,7 +11,6 @@ use super::{
     info,
     io,
     is_initialized,
-    parse_int_js,
     process,
     resolve_project_path,
 };
@@ -59,7 +58,7 @@ pub(crate) fn cmd_affected(
     file_args: Vec<String>,
     path_arg: Option<&str>,
     stdin: bool,
-    depth_arg: &str,
+    max_depth: i64,
     filter: Option<&str>,
     json: bool,
     quiet: bool,
@@ -102,8 +101,6 @@ pub(crate) fn cmd_affected(
 
         let cg =
             CodeGraph::open(&project_path, &OpenOptions::default()).map_err(|e| e.to_string())?;
-        let max_depth = parse_int_js(depth_arg).unwrap_or(5);
-
         // Common test file patterns
         let default_test_patterns: Vec<regex::Regex> = [
             r"\.spec\.",

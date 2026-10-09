@@ -9,7 +9,6 @@ use super::{
     get_glyphs,
     info,
     is_initialized,
-    parse_int_js,
     process,
     resolve_project_path,
 };
@@ -85,7 +84,7 @@ pub(crate) fn cmd_files(
     filter: Option<&str>,
     pattern: Option<&str>,
     format: &str,
-    max_depth_arg: Option<&str>,
+    max_depth: Option<i64>,
     include_metadata: bool,
     json: bool,
 ) {
@@ -149,8 +148,6 @@ pub(crate) fn cmd_files(
             cg.close();
             return Ok(());
         }
-
-        let max_depth = max_depth_arg.and_then(parse_int_js);
 
         // Format output
         match format {

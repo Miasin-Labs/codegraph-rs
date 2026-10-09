@@ -12,6 +12,17 @@ pub(crate) use history::HistoryCommands;
 pub(crate) use models::ModelsCommands;
 pub(crate) use projects::ProjectsCommands;
 
+/// Parser for a whole number; values outside `min..=max` are clamped into it.
+fn clamped<T>(
+    min: T,
+    max: T,
+) -> impl Fn(&str) -> Result<T, std::num::ParseIntError> + Clone + Send + Sync + 'static
+where
+    T: std::str::FromStr<Err = std::num::ParseIntError> + Ord + Copy + Send + Sync + 'static,
+{
+    move |value| value.parse::<T>().map(|n| n.clamp(min, max))
+}
+
 #[derive(Parser)]
 #[command(
     name = "codegraph",
@@ -115,7 +126,7 @@ pub(crate) enum Commands {
         path: Option<String>,
         /// Maximum results
         #[arg(short = 'l', long, value_name = "number", default_value = "10")]
-        limit: String,
+        limit: usize,
         /// Filter by node kind (function, class, etc.)
         #[arg(short = 'k', long, value_name = "kind")]
         kind: Option<String>,
@@ -132,7 +143,7 @@ pub(crate) enum Commands {
         path: Option<String>,
         /// Maximum number of files to include source from
         #[arg(long = "max-files", value_name = "number")]
-        max_files: Option<String>,
+        max_files: Option<u64>,
     },
     /// Show one symbol with source/trail, or read one indexed file
     Node {
@@ -146,10 +157,10 @@ pub(crate) enum Commands {
         file: Option<String>,
         /// File mode: 1-based start line
         #[arg(long, value_name = "number")]
-        offset: Option<String>,
+        offset: Option<u64>,
         /// File mode: maximum number of lines
         #[arg(long, value_name = "number")]
-        limit: Option<String>,
+        limit: Option<u64>,
         /// File mode: print only the symbol map and dependents
         #[arg(long = "symbols-only")]
         symbols_only: bool,
@@ -174,7 +185,7 @@ pub(crate) enum Commands {
         format: String,
         /// Maximum directory depth for tree format
         #[arg(long = "max-depth", value_name = "number")]
-        max_depth: Option<String>,
+        max_depth: Option<i64>,
         /// Hide file metadata (language, symbol count)
         #[arg(long = "no-metadata")]
         no_metadata: bool,
@@ -236,7 +247,7 @@ pub(crate) enum Commands {
         file: Option<String>,
         /// Maximum results
         #[arg(short = 'l', long, value_name = "number", default_value = "20")]
-        limit: String,
+        limit: usize,
         /// Output as JSON
         #[arg(short = 'j', long)]
         json: bool,
@@ -253,7 +264,7 @@ pub(crate) enum Commands {
         file: Option<String>,
         /// Maximum results
         #[arg(short = 'l', long, value_name = "number", default_value = "20")]
-        limit: String,
+        limit: usize,
         /// Output as JSON
         #[arg(short = 'j', long)]
         json: bool,
@@ -269,8 +280,8 @@ pub(crate) enum Commands {
         #[arg(short = 'f', long, value_name = "file")]
         file: Option<String>,
         /// Traversal depth
-        #[arg(short = 'd', long, value_name = "number", default_value = "2")]
-        depth: String,
+        #[arg(short = 'd', long, value_name = "number", default_value = "2", value_parser = clamped::<u32>(1, 10))]
+        depth: u32,
         /// Output as JSON
         #[arg(short = 'j', long)]
         json: bool,
@@ -287,7 +298,7 @@ pub(crate) enum Commands {
         stdin: bool,
         /// Max dependency traversal depth
         #[arg(short = 'd', long, value_name = "number", default_value = "5")]
-        depth: String,
+        depth: i64,
         /// Custom glob filter for test files (e.g. "e2e/*.spec.ts")
         #[arg(short = 'f', long, value_name = "glob")]
         filter: Option<String>,
@@ -306,8 +317,8 @@ pub(crate) enum Commands {
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,
         /// Trim output to roughly this many tokens (~4 chars/token)
-        #[arg(short = 'b', long, value_name = "tokens")]
-        budget: Option<String>,
+        #[arg(short = 'b', long, value_name = "tokens", value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..))]
+        budget: Option<usize>,
         /// Selection strategy: "classic" (FTS + graph expansion) or
         /// "analysis" (token-budgeted, dataflow-seeded engine)
         #[arg(
@@ -418,18 +429,26 @@ pub(crate) enum Commands {
 mod tests {
     use super::{Cli, Parser};
 
-    #[test]
-    fn files_rejects_an_unknown_format() {
-        // Building the full command tree needs more than a test thread's
-        // default stack in debug builds.
+    /// Building the full command tree needs more than a test thread's
+    /// default stack in debug builds.
+    fn parses(args: &'static [&'static str]) -> bool {
         std::thread::Builder::new()
             .stack_size(16 << 20)
-            .spawn(|| {
-                assert!(Cli::try_parse_from(["codegraph", "files", "--format", "tree"]).is_ok());
-                assert!(Cli::try_parse_from(["codegraph", "files", "--format", "table"]).is_err());
-            })
+            .spawn(move || Cli::try_parse_from(args).is_ok())
             .unwrap()
             .join()
-            .unwrap();
+            .unwrap()
+    }
+
+    #[test]
+    fn files_rejects_an_unknown_format() {
+        assert!(parses(&["codegraph", "files", "--format", "tree"]));
+        assert!(!parses(&["codegraph", "files", "--format", "table"]));
+    }
+
+    #[test]
+    fn query_rejects_a_non_numeric_limit() {
+        assert!(parses(&["codegraph", "query", "foo", "--limit", "5"]));
+        assert!(!parses(&["codegraph", "query", "foo", "--limit", "5x"]));
     }
 }

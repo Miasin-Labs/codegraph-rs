@@ -23,7 +23,6 @@ use super::{
     green,
     info,
     is_initialized,
-    parse_int_js,
     print_report_json,
     process,
     red,
@@ -54,7 +53,7 @@ pub(crate) fn cmd_analyze_fuzz_targets(
     finding: Option<&str>,
     function: Option<&str>,
     no_findings: bool,
-    top_arg: &str,
+    top: usize,
     path_arg: Option<&str>,
     json: bool,
 ) {
@@ -70,7 +69,7 @@ pub(crate) fn cmd_analyze_fuzz_targets(
         };
         let options = TargetsOptions {
             focus,
-            top: parse_int_js(top_arg).unwrap_or(20).max(1) as usize,
+            top,
             findings: !no_findings,
         };
         let cg = open_graph(&project_path)?;
@@ -253,20 +252,16 @@ pub(crate) fn cmd_analyze_fuzz_harness(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cmd_analyze_fuzz_run(
     target: &str,
-    seconds_arg: &str,
+    seconds: u64,
     input: Option<&str>,
     fuzz_dir: Option<&str>,
     sanitizer: Option<String>,
-    build_timeout_arg: &str,
+    build_timeout: u64,
     path_arg: Option<&str>,
     json: bool,
 ) {
     let project_path = resolve_project_path(path_arg);
     let body = || -> Result<RunStatus, String> {
-        let seconds = parse_int_js(seconds_arg).unwrap_or(60).clamp(1, 3600) as u64;
-        let build_timeout = parse_int_js(build_timeout_arg)
-            .unwrap_or(900)
-            .clamp(10, 7200) as u64;
         let fuzz_dir = match fuzz_dir {
             Some(dir) => {
                 let dir = PathBuf::from(dir);

@@ -7,8 +7,6 @@ use super::{
     error_msg,
     format_number,
     info,
-    js_to_fixed,
-    parse_int_js,
     print_report_json,
     process,
     resolve_project_path,
@@ -17,7 +15,7 @@ use super::{
 /// codegraph analyze communities
 pub(crate) fn cmd_analyze_communities(
     path_arg: Option<&str>,
-    sample_arg: &str,
+    sample: usize,
     no_cache: bool,
     json: bool,
 ) {
@@ -25,7 +23,6 @@ pub(crate) fn cmd_analyze_communities(
 
     let body = || -> Result<(), String> {
         let bridged = bridge_project(&project_path, no_cache, json)?;
-        let sample = parse_int_js(sample_arg).unwrap_or(8).max(1) as usize;
         let report = analysis_reports::communities_report(&bridged.graph, sample);
 
         if json {
@@ -40,9 +37,8 @@ pub(crate) fn cmd_analyze_communities(
         println!(
             "{}",
             bold(&format!(
-                "\nCall-graph communities ({} multi-member, modularity {}):\n",
-                report.multi_member_count,
-                js_to_fixed(report.modularity, 2)
+                "\nCall-graph communities ({} multi-member, modularity {:.2}):\n",
+                report.multi_member_count, report.modularity
             ))
         );
         for community in &report.communities {

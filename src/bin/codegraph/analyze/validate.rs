@@ -6,7 +6,6 @@ use super::{
     dim,
     error_msg,
     info,
-    parse_int_js,
     print_report_json,
     print_symbol_line,
     process,
@@ -20,27 +19,13 @@ use super::{
 /// codegraph analyze validate <symbol> --params-before N --params-after M
 pub(crate) fn cmd_analyze_validate(
     symbol: &str,
-    params_before_arg: &str,
-    params_after_arg: &str,
+    params_before: usize,
+    params_after: usize,
     path_arg: Option<&str>,
     no_cache: bool,
     json: bool,
 ) {
     let project_path = resolve_project_path(path_arg);
-
-    let parse_params = |label: &str, value: &str| -> usize {
-        match parse_int_js(value) {
-            Some(n) if n >= 0 => n as usize,
-            _ => {
-                error_msg(&format!(
-                    "--{label} must be a non-negative integer (got \"{value}\")."
-                ));
-                process::exit(1);
-            }
-        }
-    };
-    let params_before = parse_params("params-before", params_before_arg);
-    let params_after = parse_params("params-after", params_after_arg);
 
     let body = || -> Result<(), String> {
         let bridged = bridge_project(&project_path, no_cache, json)?;

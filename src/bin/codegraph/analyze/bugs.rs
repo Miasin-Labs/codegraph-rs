@@ -40,7 +40,6 @@ use super::{
     green,
     info,
     is_initialized,
-    parse_int_js,
     print_report_json,
     process,
     red,
@@ -57,7 +56,7 @@ pub(crate) fn cmd_analyze_bugs(
     waits: Waits<'_>,
     include_tests: bool,
     ecosystem: bool,
-    top_arg: Option<&str>,
+    top: Option<usize>,
     sarif: Option<&str>,
     path_arg: Option<&str>,
     json: bool,
@@ -72,7 +71,7 @@ pub(crate) fn cmd_analyze_bugs(
             ));
         }
         let options = bugs_options(&project_path, base, detectors, waits, include_tests, false)?;
-        let top = findings_limit(top_arg, json);
+        let top = findings_limit(top, json);
 
         let cg =
             CodeGraph::open(&project_path, &OpenOptions::default()).map_err(|e| e.to_string())?;
@@ -113,11 +112,10 @@ pub(crate) fn cmd_analyze_bugs(
 /// How many findings `analyze bugs|rules` report: `--top` when given; else
 /// every finding for `--json` (a consumer filters them itself) and the 50
 /// most confident for a person reading them.
-pub(crate) fn findings_limit(top_arg: Option<&str>, json: bool) -> Option<usize> {
-    match top_arg {
-        Some(arg) => Some(parse_int_js(arg).unwrap_or(50).max(1) as usize),
-        None if json => None,
-        None => Some(50),
+pub(crate) fn findings_limit(top: Option<usize>, json: bool) -> Option<usize> {
+    match top {
+        None if !json => Some(50),
+        top => top,
     }
 }
 
@@ -263,7 +261,7 @@ pub(crate) fn cmd_analyze_review(
     waits: Waits<'_>,
     sources: &RuleSources,
     include_tests: bool,
-    top_arg: &str,
+    top: usize,
     path_arg: Option<&str>,
     json: bool,
 ) {
@@ -285,7 +283,7 @@ pub(crate) fn cmd_analyze_review(
         let selection = ReviewSelection {
             rule,
             at: at.map(parse_at),
-            top: parse_int_js(top_arg).unwrap_or(10).max(1) as usize,
+            top,
         };
 
         let cg =
@@ -492,7 +490,7 @@ pub(crate) fn cmd_analyze_rules(
     score: Option<ScoreArgs>,
     base: Option<&str>,
     include_tests: bool,
-    top_arg: Option<&str>,
+    top: Option<usize>,
     sarif: Option<&str>,
     path_arg: Option<&str>,
     json: bool,
@@ -549,7 +547,7 @@ pub(crate) fn cmd_analyze_rules(
             dependency_summaries: cli_dependency_summaries(),
             codeql: None,
         };
-        let top = findings_limit(top_arg, json);
+        let top = findings_limit(top, json);
         let cg =
             CodeGraph::open(&project_path, &OpenOptions::default()).map_err(|e| e.to_string())?;
         let report = rules_report(&cg, &project_path, &rules, &options);

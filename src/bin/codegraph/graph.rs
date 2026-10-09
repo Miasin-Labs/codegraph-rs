@@ -12,7 +12,6 @@ use super::{
     info,
     io,
     is_initialized,
-    parse_int_js,
     process,
     resolve_project_path,
     white,

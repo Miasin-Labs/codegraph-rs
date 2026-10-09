@@ -17,7 +17,6 @@ use super::{
     is_initialized,
     load_auto_base_snapshot,
     load_explicit_base_snapshot,
-    parse_int_js,
     print_report_json,
     process,
     red,
@@ -44,8 +43,8 @@ const NO_BASE_NOTE: &str = "no base snapshot — run any analyze command on the 
 /// metrics.
 pub(crate) fn cmd_analyze_diff(
     base_arg: &str,
-    depth_arg: &str,
-    top_arg: &str,
+    depth: usize,
+    top: usize,
     path_arg: Option<&str>,
     no_cache: bool,
     json: bool,
@@ -97,8 +96,6 @@ pub(crate) fn cmd_analyze_diff(
             return Ok(());
         };
 
-        let depth = parse_int_js(depth_arg).unwrap_or(3).max(1) as usize;
-        let top = parse_int_js(top_arg).unwrap_or(50).max(1) as usize;
         let current_complexity =
             analysis_reports::measure_complexity_map(&bridged.graph, &project_path);
         let report =

@@ -32,8 +32,8 @@ annotate the graph before the query runs (see `analyze coverage`).")]
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,
         /// Maximum result nodes
-        #[arg(long = "max-nodes", value_name = "number", default_value = "50")]
-        max_nodes: String,
+        #[arg(long = "max-nodes", value_name = "number", default_value = "50", value_parser = super::clamped(1, usize::MAX))]
+        max_nodes: usize,
         /// Include why-provenance: which operators/predecessors produced each row
         #[arg(long)]
         why: bool,
@@ -56,8 +56,8 @@ annotate the graph before the query runs (see `analyze coverage`).")]
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,
         /// Show the N most complex functions
-        #[arg(short = 't', long, value_name = "number", default_value = "20")]
-        top: String,
+        #[arg(short = 't', long, value_name = "number", default_value = "20", value_parser = super::clamped(1, usize::MAX))]
+        top: usize,
         /// Rebuild the analysis graph from the index, ignoring the cached snapshot
         #[arg(long = "no-cache")]
         no_cache: bool,
@@ -71,8 +71,8 @@ annotate the graph before the query runs (see `analyze coverage`).")]
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,
         /// Maximum members listed per community
-        #[arg(long, value_name = "number", default_value = "8")]
-        sample: String,
+        #[arg(long, value_name = "number", default_value = "8", value_parser = super::clamped(1, usize::MAX))]
+        sample: usize,
         /// Rebuild the analysis graph from the index, ignoring the cached snapshot
         #[arg(long = "no-cache")]
         no_cache: bool,
@@ -88,8 +88,8 @@ annotate the graph before the query runs (see `analyze coverage`).")]
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,
         /// Maximum reachable nodes analyzed
-        #[arg(short = 't', long, value_name = "number", default_value = "50")]
-        top: String,
+        #[arg(short = 't', long, value_name = "number", default_value = "50", value_parser = super::clamped(1, usize::MAX))]
+        top: usize,
         /// Rebuild the analysis graph from the index, ignoring the cached snapshot
         #[arg(long = "no-cache")]
         no_cache: bool,
@@ -108,8 +108,8 @@ annotate the graph before the query runs (see `analyze coverage`).")]
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,
         /// Maximum slice depth (call hops)
-        #[arg(long, value_name = "number", default_value = "10")]
-        depth: String,
+        #[arg(long, value_name = "number", default_value = "10", value_parser = super::clamped::<usize>(1, 100))]
+        depth: usize,
         /// Value-level precision via per-function dataflow IR (needs byte
         /// offsets in the index; re-index pre-v5 projects to enable)
         #[arg(long = "value-level")]
@@ -180,11 +180,11 @@ annotate the graph before the query runs (see `analyze coverage`).")]
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,
         /// Maximum intermediate nodes per path
-        #[arg(long = "max-nodes", value_name = "number", default_value = "6")]
-        max_nodes: String,
+        #[arg(long = "max-nodes", value_name = "number", default_value = "6", value_parser = super::clamped::<usize>(0, 32))]
+        max_nodes: usize,
         /// Maximum suggested pairs (--suggest mode)
-        #[arg(short = 't', long, value_name = "number", default_value = "20")]
-        top: String,
+        #[arg(short = 't', long, value_name = "number", default_value = "20", value_parser = super::clamped(1, usize::MAX))]
+        top: usize,
         /// Rebuild the analysis graph from the index, ignoring the cached snapshot
         #[arg(long = "no-cache")]
         no_cache: bool,
@@ -199,14 +199,14 @@ annotate the graph before the query runs (see `analyze coverage`).")]
         #[arg(value_name = "symbol")]
         symbol: Option<String>,
         /// Minimum co-occurrence count for a pair to be reported
-        #[arg(long = "min-support", value_name = "number", default_value = "2")]
-        min_support: String,
+        #[arg(long = "min-support", value_name = "number", default_value = "2", value_parser = super::clamped(1, u32::MAX))]
+        min_support: u32,
         /// Maximum commits mined from git log
-        #[arg(long = "max-commits", value_name = "number", default_value = "500")]
-        max_commits: String,
+        #[arg(long = "max-commits", value_name = "number", default_value = "500", value_parser = super::clamped(1, usize::MAX))]
+        max_commits: usize,
         /// Show the N strongest pairs
-        #[arg(short = 't', long, value_name = "number", default_value = "25")]
-        top: String,
+        #[arg(short = 't', long, value_name = "number", default_value = "25", value_parser = super::clamped(1, usize::MAX))]
+        top: usize,
         /// Project path
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,
@@ -252,8 +252,8 @@ the license: open-source code, research, testing only). `--sarif FILE` writes SA
         #[arg(long = "no-ecosystem")]
         no_ecosystem: bool,
         /// Show at most N findings (default: 50, or all with --json)
-        #[arg(short = 't', long, value_name = "number")]
-        top: Option<String>,
+        #[arg(short = 't', long, value_name = "number", value_parser = super::clamped(1, usize::MAX))]
+        top: Option<usize>,
         /// Also write the findings as SARIF 2.1.0 to FILE (`-` = stdout, in
         /// place of the report), for GitHub code scanning and other SARIF tools
         #[arg(long, value_name = "file")]
@@ -306,8 +306,8 @@ confirm or dismiss each finding: `codegraph analyze review --at src/sync.rs:1922
         #[arg(long)]
         tests: bool,
         /// Review at most N findings
-        #[arg(short = 't', long, value_name = "number", default_value = "10")]
-        top: String,
+        #[arg(short = 't', long, value_name = "number", default_value = "10", value_parser = super::clamped(1, usize::MAX))]
+        top: usize,
         /// Project path
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,
@@ -384,8 +384,8 @@ whether to keep it: `codegraph analyze rules --builtin --score bench/juliet-c --
         #[arg(long)]
         tests: bool,
         /// Show at most N findings (default: 50, or all with --json)
-        #[arg(short = 't', long, value_name = "number")]
-        top: Option<String>,
+        #[arg(short = 't', long, value_name = "number", value_parser = super::clamped(1, usize::MAX))]
+        top: Option<usize>,
         /// Also write the findings as SARIF 2.1.0 to FILE (`-` = stdout, in
         /// place of the report), for GitHub code scanning and other SARIF tools
         #[arg(long, value_name = "file")]
@@ -419,8 +419,8 @@ rules). Functions an existing fuzz/fuzz_targets/*.rs already calls are left out.
         #[arg(long = "no-findings")]
         no_findings: bool,
         /// Show the N best targets
-        #[arg(short = 't', long, value_name = "number", default_value = "20")]
-        top: String,
+        #[arg(short = 't', long, value_name = "number", default_value = "20", value_parser = super::clamped(1, usize::MAX))]
+        top: usize,
         /// Project path
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,
@@ -477,8 +477,8 @@ and the project function at the first project frame. `--input <file>` replays on
         #[arg(long, value_name = "name")]
         target: String,
         /// Fuzzing time in seconds (1-3600)
-        #[arg(long, value_name = "number", default_value = "60")]
-        seconds: String,
+        #[arg(long, value_name = "number", default_value = "60", value_parser = super::clamped::<u64>(1, 3600))]
+        seconds: u64,
         /// Replay this input once instead of fuzzing
         #[arg(long, value_name = "file")]
         input: Option<String>,
@@ -489,8 +489,8 @@ and the project function at the first project frame. `--input <file>` replays on
         #[arg(long, value_name = "name")]
         sanitizer: Option<String>,
         /// Wall-clock limit for the build, in seconds
-        #[arg(long = "build-timeout", value_name = "number", default_value = "900")]
-        build_timeout: String,
+        #[arg(long = "build-timeout", value_name = "number", default_value = "900", value_parser = super::clamped::<u64>(10, 7200))]
+        build_timeout: u64,
         /// Project path
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,
@@ -529,7 +529,7 @@ academic research, or to test or demonstrate the software — not on other priva
         suites: Vec<String>,
         /// Seconds to wait for the run before reporting it still running
         #[arg(long, value_name = "secs", default_value = "900")]
-        wait: String,
+        wait: u64,
         /// Also run these YAML rules and merge agreeing findings (repeatable)
         #[arg(long = "rules", value_name = "file|dir")]
         rules: Vec<String>,
@@ -540,8 +540,8 @@ academic research, or to test or demonstrate the software — not on other priva
         #[arg(long)]
         tests: bool,
         /// Show at most N findings (default: 50, or all with --json)
-        #[arg(short = 't', long, value_name = "number")]
-        top: Option<String>,
+        #[arg(short = 't', long, value_name = "number", value_parser = super::clamped(1, usize::MAX))]
+        top: Option<usize>,
         /// Also write the findings as SARIF 2.1.0 to FILE (`-` = stdout, in
         /// place of the report), for GitHub code scanning and other SARIF tools
         #[arg(long, value_name = "file")]
@@ -578,14 +578,14 @@ the Miri report beside them. `--log FILE` maps a Miri output you ran yourself."
         #[arg(long = "all-unsafe")]
         all_unsafe: bool,
         /// Wall-clock limit per test run, in seconds (the process group is killed)
-        #[arg(long, value_name = "number", default_value = "120")]
-        seconds: String,
+        #[arg(long, value_name = "number", default_value = "120", value_parser = super::clamped::<u64>(1, 7200))]
+        seconds: u64,
         /// Wall-clock limit per test-binary build, in seconds
-        #[arg(long = "build-timeout", value_name = "number", default_value = "900")]
-        build_timeout: String,
+        #[arg(long = "build-timeout", value_name = "number", default_value = "900", value_parser = super::clamped::<u64>(10, 7200))]
+        build_timeout: u64,
         /// Run at most N tests (existing tests and harness inputs)
-        #[arg(long = "max-tests", value_name = "number", default_value = "16")]
-        max_tests: String,
+        #[arg(long = "max-tests", value_name = "number", default_value = "16", value_parser = super::clamped::<usize>(1, 1000))]
+        max_tests: usize,
         /// Aliasing model: stacked (Miri's default), tree, or none
         #[arg(long, value_name = "model", default_value = "stacked")]
         borrows: String,
@@ -636,17 +636,17 @@ needed: `codegraph analyze risk --base origin/master --untested`."
         #[arg(long, value_name = "rev", default_value = "HEAD")]
         base: String,
         /// Impact depth counted as a function's dependents
-        #[arg(short = 'd', long, value_name = "number", default_value = "2")]
-        depth: String,
+        #[arg(short = 'd', long, value_name = "number", default_value = "2", value_parser = super::clamped::<u32>(1, 10))]
+        depth: u32,
         /// How many caller hops to search for tests
-        #[arg(long = "test-depth", value_name = "number", default_value = "4")]
-        test_depth: String,
+        #[arg(long = "test-depth", value_name = "number", default_value = "4", value_parser = super::clamped::<u32>(1, 10))]
+        test_depth: u32,
         /// List only functions no test reaches
         #[arg(long)]
         untested: bool,
         /// Show at most N functions
-        #[arg(short = 't', long, value_name = "number", default_value = "30")]
-        top: String,
+        #[arg(short = 't', long, value_name = "number", default_value = "30", value_parser = super::clamped(1, usize::MAX))]
+        top: usize,
         /// Project path
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,
@@ -667,8 +667,8 @@ operator: `codegraph analyze query --lcov coverage/lcov.info 'entrypoints | unte
         #[arg(long)]
         untested: bool,
         /// Show at most N functions
-        #[arg(short = 't', long, value_name = "number", default_value = "50")]
-        top: String,
+        #[arg(short = 't', long, value_name = "number", default_value = "50", value_parser = super::clamped(1, usize::MAX))]
+        top: usize,
         /// Project path
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,
@@ -685,10 +685,10 @@ operator: `codegraph analyze query --lcov coverage/lcov.info 'entrypoints | unte
         symbol: String,
         /// Parameter count before the edit
         #[arg(long = "params-before", value_name = "number")]
-        params_before: String,
+        params_before: usize,
         /// Parameter count after the edit
         #[arg(long = "params-after", value_name = "number")]
-        params_after: String,
+        params_after: usize,
         /// Project path
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,
@@ -717,8 +717,8 @@ operator: `codegraph analyze query --lcov coverage/lcov.info 'entrypoints | unte
     /// PageRank centrality: the most depended-upon symbols
     Centrality {
         /// Show the N most central symbols
-        #[arg(short = 't', long, value_name = "number", default_value = "20")]
-        top: String,
+        #[arg(short = 't', long, value_name = "number", default_value = "20", value_parser = super::clamped(1, usize::MAX))]
+        top: usize,
         /// Project path
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,
@@ -732,8 +732,8 @@ operator: `codegraph analyze query --lcov coverage/lcov.info 'entrypoints | unte
     /// Articulation nodes and bridge edges: single points of failure
     Critical {
         /// Show at most N nodes and N edges
-        #[arg(short = 't', long, value_name = "number", default_value = "25")]
-        top: String,
+        #[arg(short = 't', long, value_name = "number", default_value = "25", value_parser = super::clamped(1, usize::MAX))]
+        top: usize,
         /// Project path
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,
@@ -753,8 +753,8 @@ operator: `codegraph analyze query --lcov coverage/lcov.info 'entrypoints | unte
         #[arg(short = 's', long, value_name = "symbol")]
         symbol: Option<String>,
         /// Neighborhood depth around --symbol (hops, both directions)
-        #[arg(short = 'd', long, value_name = "number", default_value = "2")]
-        depth: String,
+        #[arg(short = 'd', long, value_name = "number", default_value = "2", value_parser = super::clamped::<usize>(1, 64))]
+        depth: usize,
         /// Project path
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,
@@ -832,8 +832,8 @@ formatted_output."
         #[arg(long = "estimate-reachability")]
         estimate_reachability: bool,
         /// Show the N widest-reaching nodes
-        #[arg(short = 't', long, value_name = "number", default_value = "10")]
-        top: String,
+        #[arg(short = 't', long, value_name = "number", default_value = "10", value_parser = super::clamped(1, usize::MAX))]
+        top: usize,
         /// Project path
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,
@@ -899,11 +899,11 @@ per-function complexity so the NEXT diff reports full before/after deltas."
         #[arg(long, value_name = "snapshot|auto", default_value = "auto")]
         base: String,
         /// Impact BFS depth from the changed/added/removed symbols
-        #[arg(long, value_name = "number", default_value = "3")]
-        depth: String,
+        #[arg(long, value_name = "number", default_value = "3", value_parser = super::clamped(1, usize::MAX))]
+        depth: usize,
         /// Maximum entries listed per section
-        #[arg(short = 't', long, value_name = "number", default_value = "50")]
-        top: String,
+        #[arg(short = 't', long, value_name = "number", default_value = "50", value_parser = super::clamped(1, usize::MAX))]
+        top: usize,
         /// Project path
         #[arg(short = 'p', long, value_name = "path")]
         path: Option<String>,

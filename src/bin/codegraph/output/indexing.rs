@@ -21,7 +21,6 @@ use super::{
     format_number,
     get_glyphs,
     io,
-    js_to_fixed,
     now_ms,
     write_error_log,
 };
@@ -32,7 +31,7 @@ pub(crate) fn create_verbose_progress() -> impl Fn(&IndexProgress) {
     let start_time = now_ms();
 
     move |progress: &IndexProgress| {
-        let elapsed = js_to_fixed((now_ms() - start_time) as f64 / 1000.0, 1);
+        let elapsed = format!("{:.1}", (now_ms() - start_time) as f64 / 1000.0);
         let phase = progress.phase.as_str();
 
         if phase != last_phase.borrow().as_str() {

@@ -14,7 +14,6 @@ use super::{
     info,
     is_initialized,
     iso_from_epoch_ms,
-    js_to_fixed,
     process,
     resolve_absolute,
     resolve_project_path_quiet,
@@ -164,8 +163,8 @@ pub(crate) fn cmd_status(path_arg: Option<&str>, json: bool) {
         println!("  Nodes:     {}", format_number(stats.node_count));
         println!("  Edges:     {}", format_number(stats.edge_count));
         println!(
-            "  DB Size:   {} MB",
-            js_to_fixed(stats.db_size_bytes as f64 / 1024.0 / 1024.0, 2)
+            "  DB Size:   {:.2} MB",
+            stats.db_size_bytes as f64 / 1024.0 / 1024.0
         );
         // Surface the active SQLite backend.
         let backend_label = green(&format!(

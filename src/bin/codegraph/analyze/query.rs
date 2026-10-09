@@ -8,7 +8,6 @@ use super::{
     error_msg,
     get_glyphs,
     info,
-    parse_int_js,
     print_report_json,
     process,
     resolve_project_path,
@@ -27,7 +26,7 @@ use super::{
 pub(crate) fn cmd_analyze_query(
     query: &str,
     path_arg: Option<&str>,
-    max_nodes_arg: &str,
+    max_nodes: usize,
     why: bool,
     explain: bool,
     lcov: Option<&str>,
@@ -68,7 +67,6 @@ pub(crate) fn cmd_analyze_query(
                 &project_path,
             )?;
         }
-        let max_nodes = parse_int_js(max_nodes_arg).unwrap_or(50).max(1) as usize;
         let report = analysis_reports::query_report_with_sources(
             &bridged.graph,
             query,

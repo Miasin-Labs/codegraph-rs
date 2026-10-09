@@ -12,7 +12,6 @@ use super::{
     error_msg,
     info,
     is_initialized,
-    parse_int_js,
     print_json,
     process,
     resolve_project_path,
@@ -35,26 +34,13 @@ use super::{
 pub(crate) fn cmd_context(
     task: &str,
     path_arg: Option<&str>,
-    budget_arg: Option<&str>,
+    budget_tokens: Option<usize>,
     strategy: &str,
     fields: bool,
     json: bool,
     verbose: bool,
 ) {
     let project_path = resolve_project_path(path_arg);
-
-    let budget_tokens = match budget_arg {
-        Some(raw) => match parse_int_js(raw) {
-            Some(n) if n > 0 => Some(n as usize),
-            _ => {
-                error_msg(&format!(
-                    "Invalid --budget \"{raw}\" — expected a positive token count"
-                ));
-                process::exit(1);
-            }
-        },
-        None => None,
-    };
 
     let body = || -> Result<(), String> {
         match strategy {
