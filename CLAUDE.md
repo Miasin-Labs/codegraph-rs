@@ -330,6 +330,38 @@ cargo test --workspace
   `instantiates`; MCP rows say `dispatch: "eloquent"`). PHP instance calls
   with an unknown receiver no longer take the sole same-named project
   method (~36% right on monica/foundations2).
+- **PHP `$x->m()` resolves on the receiver's type, never by word overlap**
+  (`name_matcher/receiver/php/`). The receiver extraction keeps
+  (`this->contact->tasks()`, `User::query()`, `(new X)`; `$this->m()` is a
+  bare `m` without `phpFunction`) is read as a chain: its head typed from
+  `$this`, a parameter or property type (hints, promoted parameters,
+  `@var`/`@param`/`@property(-read)`), the latest assignment or `foreach`
+  before the line (a closure sees the names it `use`s, an arrow fn all),
+  `new X`, `X::m()`; each link by a project method's declared or `@return`
+  type (`static`/`self` = the receiver), a property's type, or Eloquent's
+  rules. A union types only if one member is a project class. The facts
+  come from one tree-sitter parse per file (`get_file_derived`
+  "php-type-facts"); per reference only lookups. A typed receiver runs its
+  class lineage's method, else an interface's declaration, else nothing; an
+  untyped one (or an unknown `m` on `$this` in a trait) goes to the name
+  rules, which no longer guess PHP methods by receiver word overlap (~20%
+  right once receivers are typed). In Laravel (`frameworks/laravel/
+  eloquent.rs`; the framework facts are data only, in `eloquent_api.rs`):
+  a model's `query()`/`where*`/builder methods give a query over it,
+  `find*`/`first*` the model, `get`/`all` a collection, a relation method
+  (body `return $this->hasMany(X::class)…`) a relation over `X`, the magic
+  property `->tasks` `X` or a collection, `scopeX($query)`'s first
+  parameter a query over its model, `Model::factory()` its factory, and a
+  statement `$q->active();` narrows `$q`. A forwarded call is a `calls`
+  edge to the model with `dispatch: eloquent`, `eloquentMethod` and
+  `eloquentScope` `model`|`relation`|`local-scope` (+ `eloquentScopes`)|
+  `record` — static calls too. Calls of one chain share the chain's start,
+  so edge identity keeps one edge per target (the outermost call's), and a
+  `record` edge is made only on a plain variable/property so
+  `X::find($id)->update()` keeps its lookup. Old-vs-new against master
+  (2026-10): monica +2,614 PHP call edges, 500 dropped or retargeted
+  (30/30 sampled were wrong); foundations2 +787, 175 (28/30 wrong);
+  150/150 sampled new edges right.
 - **PHP `f()` resolves by PHP's function-name rules, never by name guess**
   (`resolution/php_functions.rs`, run first in `resolver/engine.rs` for refs
   extraction marks `phpFunction` — `$this->m()` is also named bare `m`, so

@@ -20,6 +20,10 @@ static NAMESPACE_RE: LazyLock<Regex> = LazyLock::new(|| {
 static EXTENDS_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\bextends\s+(\\?[A-Za-z_][\w\\]*)").expect("valid extends regex")
 });
+static INTERFACES_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(implements|extends)\s+(\\?[A-Za-z_][\w\\]*(?:\s*,\s*\\?[A-Za-z_][\w\\]*)*)")
+        .expect("valid interfaces regex")
+});
 static TRAIT_USE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^\s*use\s+(\\?[A-Za-z_][\w\\]*(?:\s*,\s*\\?[A-Za-z_][\w\\]*)*)\s*[;{]")
         .expect("valid trait-use regex")
@@ -58,6 +62,8 @@ pub(crate) enum StaticCall {
 struct ClassHead {
     extends: Option<String>,
     traits: Vec<String>,
+    /// What a class `implements`, or an interface `extends`.
+    interfaces: Vec<String>,
 }
 
 /// A PHP file's namespace declarations (by line) and the heads of its
@@ -114,7 +120,22 @@ fn derive_file_facts(file: &str, context: &dyn ResolutionContext) -> FileFacts {
                 .map_or(source.len(), |end| (end as usize).min(source.len()));
             let span = source.get(start..end).unwrap_or("");
             let (header, body) = span.split_once('{').unwrap_or((span, ""));
+            let interface_keyword = if node.kind == NodeKind::Interface {
+                "extends"
+            } else {
+                "implements"
+            };
             let head = ClassHead {
+                interfaces: INTERFACES_RE
+                    .captures_iter(header)
+                    .filter(|captures| &captures[1] == interface_keyword)
+                    .flat_map(|captures| {
+                        captures[2]
+                            .split(',')
+                            .map(|name| name.trim().to_string())
+                            .collect::<Vec<_>>()
+                    })
+                    .collect(),
                 extends: (node.kind == NodeKind::Class)
                     .then(|| EXTENDS_RE.captures(header))
                     .flatten()
@@ -308,6 +329,91 @@ pub(crate) fn find_method(
     })
 }
 
+/// The class-like declaration enclosing `line` of `file`.
+pub(crate) fn enclosing_class(
+    file: &str,
+    line: u32,
+    context: &dyn ResolutionContext,
+) -> Option<Node> {
+    context
+        .scopes_enclosing_line(file, line)
+        .into_iter()
+        .find(is_class_like)
+}
+
+/// What `written` names at `line` of `file`: `self`/`static` the enclosing
+/// class, `parent` its parent, else [`resolve_class_name`].
+fn class_name_at(
+    written: &str,
+    file: &str,
+    line: u32,
+    context: &dyn ResolutionContext,
+) -> Option<ClassName> {
+    match written {
+        "self" | "static" => {
+            enclosing_class(file, line, context).map(|class| ClassName::Project(Box::new(class)))
+        }
+        "parent" => {
+            let enclosing = enclosing_class(file, line, context)?;
+            let parent = with_head(&enclosing, context, |head| head.extends.clone())?;
+            resolve_class_name(&parent, &enclosing.file_path, enclosing.start_line, context)
+        }
+        _ => resolve_class_name(written, file, line, context),
+    }
+}
+
+/// The project class `written` names at `line` of `file`, as
+/// [`class_name_at`] reads it.
+pub(crate) fn class_named(
+    written: &str,
+    file: &str,
+    line: u32,
+    context: &dyn ResolutionContext,
+) -> Option<Node> {
+    match class_name_at(written, file, line, context)? {
+        ClassName::Project(class) => Some(*class),
+        ClassName::External(_) => None,
+    }
+}
+
+/// The method `method` that a call on `lineage`'s class runs, else its
+/// declaration in an interface the class or an ancestor implements (an
+/// abstract class need not declare it).
+pub(crate) fn find_declared(
+    lineage: &Lineage,
+    method: &str,
+    context: &dyn ResolutionContext,
+) -> Option<Node> {
+    if let Some(found) = find_method(lineage, method, context) {
+        return Some(found);
+    }
+    let mut seen = HashSet::new();
+    let mut pending: Vec<Node> = lineage.members.clone();
+    while let Some(class) = pending.pop() {
+        let interfaces = with_head(&class, context, |head| head.interfaces.clone());
+        for name in interfaces {
+            let Some(ClassName::Project(interface)) =
+                resolve_class_name(&name, &class.file_path, class.start_line, context)
+            else {
+                continue;
+            };
+            if !seen.insert(interface.id.clone()) {
+                continue;
+            }
+            let qualified = format!("{}::{method}", interface.name);
+            let declared = context
+                .get_nodes_in_file_named(&interface.file_path, method)
+                .into_iter()
+                .find(|node| node.kind == NodeKind::Method && node.qualified_name == qualified);
+            if declared.is_some() {
+                return declared;
+            }
+            pending.push(*interface);
+        }
+    }
+    None
+}
+
 /// A PHP `Scope::m()` call (`None` for any other reference, a chain
 /// `A::b().c` included): what it runs. `self::`/`static::` name the
 /// enclosing class, `parent::` its parent; `$class::m()` is unknown.
@@ -323,27 +429,13 @@ pub(crate) fn static_call(
         return None;
     }
     let class = match scope {
+        _ if scope.starts_with('$') => None,
         "self" | "static" | "parent" => {
-            let enclosing = context
-                .scopes_enclosing_line(&reference.file_path, reference.line)
-                .into_iter()
-                .find(is_class_like);
-            let Some(enclosing) = enclosing else {
-                return Some(StaticCall::Unknown);
-            };
-            if scope == "parent" {
-                let parent = with_head(&enclosing, context, |head| head.extends.clone());
-                parent.and_then(|parent| {
-                    resolve_class_name(&parent, &enclosing.file_path, enclosing.start_line, context)
-                })
-            } else {
-                Some(ClassName::Project(Box::new(enclosing)))
-            }
+            class_name_at(scope, &reference.file_path, reference.line, context)
         }
         _ if is_class_path(scope) => {
-            resolve_class_name(scope, &reference.file_path, reference.line, context)
+            class_name_at(scope, &reference.file_path, reference.line, context)
         }
-        _ if scope.starts_with('$') => None,
         _ => return None,
     };
     let Some(ClassName::Project(class)) = class else {
