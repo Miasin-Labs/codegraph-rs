@@ -7,6 +7,7 @@
 //! (`crate::resolution::name_matcher::match_reference`, etc.).
 
 pub mod alias_binding;
+mod call_target;
 pub mod callback_synthesizer;
 pub mod external;
 pub mod foreign;

@@ -1,5 +1,6 @@
 //! Fuzzy fallback matching strategy.
 
+use crate::resolution::call_target;
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::types::{Node, NodeKind};
 
@@ -20,12 +21,14 @@ pub fn match_fuzzy_hinted(
     fuzzy: Option<Option<(&Node, bool)>>,
 ) -> Option<ResolvedRef> {
     if let Some(precomputed) = fuzzy {
-        return precomputed.map(|(node, cross)| ResolvedRef {
-            original: reference.clone(),
-            target_node_id: node.id.clone(),
-            confidence: if cross { 0.3 } else { 0.5 },
-            resolved_by: ResolvedBy::Fuzzy,
-        });
+        return precomputed
+            .filter(|(node, _)| call_target::admits(reference, node, ResolvedBy::Fuzzy))
+            .map(|(node, cross)| ResolvedRef {
+                original: reference.clone(),
+                target_node_id: node.id.clone(),
+                confidence: if cross { 0.3 } else { 0.5 },
+                resolved_by: ResolvedBy::Fuzzy,
+            });
     }
     let lower_name = reference.reference_name.to_lowercase();
 
@@ -36,7 +39,10 @@ pub fn match_fuzzy_hinted(
     let callable_candidates: Vec<&Node> = candidates
         .iter()
         .filter(|n| {
-            n.kind == NodeKind::Function || n.kind == NodeKind::Method || n.kind == NodeKind::Class
+            (n.kind == NodeKind::Function
+                || n.kind == NodeKind::Method
+                || n.kind == NodeKind::Class)
+                && call_target::admits(reference, n, ResolvedBy::Fuzzy)
         })
         .collect();
 

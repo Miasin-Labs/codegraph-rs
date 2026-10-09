@@ -5,7 +5,7 @@ use crate::resolution::import_resolver::{resolve_jvm_import, resolve_via_import}
 use crate::resolution::types::{FrameworkResolver, ResolutionContext, ResolvedRef, UnresolvedRef};
 #[cfg(not(feature = "gpu"))]
 use crate::resolution::types::{ResolutionResult, ResolutionStats};
-use crate::resolution::{alias_binding, name_matcher};
+use crate::resolution::{alias_binding, call_target, name_matcher};
 use crate::types::{EdgeKind, Language, Node, NodeKind};
 
 pub(super) trait ResolutionPolicy {
@@ -127,7 +127,8 @@ where
         return None;
     }
 
-    let jvm_import = resolve_jvm_import(reference, context);
+    let jvm_import = resolve_jvm_import(reference, context)
+        .filter(|r| call_target::admits_resolved(reference, context, r));
     if jvm_import.is_some() {
         return jvm_import;
     }
@@ -148,7 +149,9 @@ where
         }
     }
 
-    if let Some(import_result) = resolve_via_import(reference, context) {
+    if let Some(import_result) = resolve_via_import(reference, context)
+        .filter(|r| call_target::admits_resolved(reference, context, r))
+    {
         if import_result.confidence >= 0.9 {
             return Some(import_result);
         }

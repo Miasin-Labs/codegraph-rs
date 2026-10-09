@@ -30,12 +30,12 @@ fn fuzzy_match_same_and_cross_language_confidence() {
 
     // Cross language: single callable candidate → 0.3
     let func = node(
-        "func:a.py:myFunc:1",
+        "func:a.js:myFunc:1",
         NodeKind::Function,
         "myFunc",
-        "a.py::myFunc",
-        "a.py",
-        Language::Python,
+        "a.js::myFunc",
+        "a.js",
+        Language::Javascript,
         1,
         2,
     );
