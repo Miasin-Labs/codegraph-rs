@@ -195,6 +195,8 @@ pub fn map_runs(project: &Project, runs: &[SarifRun]) -> Mapped {
                 message,
                 confidence: reached_confidence(base, security, reached.as_ref()),
                 evidence,
+                id: None,
+                verdict: None,
             });
         }
     }

@@ -400,6 +400,8 @@ pub(super) fn check(scan: &FileScan<'_>, node: Node<'_>) -> Option<Vec<ArmDevian
                     message: String::new(),
                     confidence: 0.4 + 0.5 * ratio,
                     evidence: evidence.clone(),
+                    id: None,
+                    verdict: None,
                 },
                 lines: *body,
                 sites: sites.clone(),

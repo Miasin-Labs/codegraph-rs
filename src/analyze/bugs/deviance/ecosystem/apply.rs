@@ -162,6 +162,8 @@ fn finding(site: &ObservedSite, belief: &Belief, message: String) -> Finding {
                 note: format!("`{}` agrees", example.krate),
             })
             .collect(),
+        id: None,
+        verdict: None,
     }
 }
 

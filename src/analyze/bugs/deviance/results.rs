@@ -381,6 +381,8 @@ pub(super) fn findings(project: &Project, uses: &[Option<Use>]) -> Vec<Departure
                     ),
                     confidence,
                     evidence: evidence.clone(),
+                    id: None,
+                    verdict: None,
                 },
                 site,
                 standalone: how == Use::Discarded && status && used.len() >= MIN_USED_ALONE,
