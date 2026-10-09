@@ -422,29 +422,14 @@ fn posix_dirname(p: &str) -> &str {
     }
 }
 
-/// JS truthiness for a JSON value (used for edge metadata checks).
-fn js_truthy(v: Option<&serde_json::Value>) -> bool {
-    match v {
-        None | Some(serde_json::Value::Null) => false,
-        Some(serde_json::Value::Bool(b)) => *b,
-        Some(serde_json::Value::String(s)) => !s.is_empty(),
-        Some(serde_json::Value::Number(n)) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
-        Some(_) => true, // arrays/objects are truthy
-    }
+/// A non-empty string value from edge metadata.
+fn meta_str<'a>(m: &'a serde_json::Map<String, serde_json::Value>, key: &str) -> Option<&'a str> {
+    m.get(key)
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.is_empty())
 }
 
-/// JS `String(value)` for the JSON values that appear in edge metadata.
-fn js_string(v: &serde_json::Value) -> String {
-    match v {
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Null => "null".to_string(),
-        serde_json::Value::Bool(b) => b.to_string(),
-        serde_json::Value::Number(n) => n.to_string(),
-        other => other.to_string(),
-    }
-}
-
-/// Stable descending sort by score (JS `sort((a, b) => b.score - a.score)`).
+/// Stable descending sort by score.
 fn sort_by_score_desc(results: &mut [SearchResult]) {
     results.sort_by(|a, b| {
         b.score
@@ -868,46 +853,30 @@ impl ContextBuilder {
             let Some(m) = e.metadata.as_ref() else {
                 continue;
             };
-            if !js_truthy(m.get("synthesizedBy")) {
+            let Some(synthesized_by) = meta_str(m, "synthesizedBy") else {
                 continue;
-            }
+            };
             let at = match m.get("registeredAt") {
                 Some(serde_json::Value::String(s)) => format!(" @{s}"),
                 _ => String::new(),
             };
-            let synthesized_by = m.get("synthesizedBy").and_then(|v| v.as_str());
             let label = match synthesized_by {
-                Some("callback") => {
-                    let via = if js_truthy(m.get("via")) {
-                        format!("`{}`", js_string(m.get("via").unwrap()))
-                    } else {
-                        "registrar".to_string()
-                    };
+                "callback" => {
+                    let via =
+                        meta_str(m, "via").map_or("registrar".to_string(), |v| format!("`{v}`"));
                     format!("callback via {via}{at}")
                 }
-                Some("react-render") => format!("React re-render via setState{at}"),
-                Some("jsx-render") => {
-                    let via = if js_truthy(m.get("via")) {
-                        js_string(m.get("via").unwrap())
-                    } else {
-                        "child".to_string()
-                    };
+                "react-render" => format!("React re-render via setState{at}"),
+                "jsx-render" => {
+                    let via = meta_str(m, "via").unwrap_or("child");
                     format!("renders <{via}>")
                 }
-                Some("vue-handler") => {
-                    let event = if js_truthy(m.get("event")) {
-                        js_string(m.get("event").unwrap())
-                    } else {
-                        "event".to_string()
-                    };
+                "vue-handler" => {
+                    let event = meta_str(m, "event").unwrap_or("event");
                     format!("Vue @{event} handler")
                 }
                 _ => {
-                    let event = if js_truthy(m.get("event")) {
-                        format!("`{}`", js_string(m.get("event").unwrap()))
-                    } else {
-                        String::new()
-                    };
+                    let event = meta_str(m, "event").map_or(String::new(), |e| format!("`{e}`"));
                     format!("event {event}{at}")
                 }
             };
