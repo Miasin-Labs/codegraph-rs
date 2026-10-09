@@ -53,6 +53,17 @@ impl<'a> Locator<'a> {
         }
     }
 
+    /// Hash (12 hex digits) of the lines `range.0..range.1`, comments and
+    /// blank lines left out and each line trimmed.
+    pub fn version(&self, (from, to): (usize, usize)) -> String {
+        let end = to.saturating_sub(1).min(self.lines.len());
+        let lines = self.lines[from.saturating_sub(1).min(end)..end]
+            .iter()
+            .filter(|line| !is_blank(line))
+            .map(|line| line.trim());
+        super::verdicts::short_hash(lines)
+    }
+
     pub fn line_count(&self) -> usize {
         self.lines.len()
     }

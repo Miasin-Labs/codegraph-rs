@@ -25,6 +25,7 @@ use codegraph::analyze::rules::{
     rules_report,
     saved_rule_texts,
     score_rules,
+    verdicts,
 };
 use codegraph::analyze::sarif::write::{ToolInfo, to_sarif};
 
@@ -44,6 +45,7 @@ use super::{
     process,
     red,
     resolve_project_path,
+    warn,
     white,
     yellow,
 };
@@ -490,6 +492,7 @@ pub(crate) fn cmd_analyze_rules(
     score: Option<ScoreArgs>,
     base: Option<&str>,
     include_tests: bool,
+    all: bool,
     top: Option<usize>,
     sarif: Option<&str>,
     path_arg: Option<&str>,
@@ -553,6 +556,9 @@ pub(crate) fn cmd_analyze_rules(
         let report = rules_report(&cg, &project_path, &rules, &options);
         cg.close();
         let mut report = report?;
+        if let Some(problem) = verdicts::apply(&mut report, &rules, &project_path, all) {
+            warn(&problem);
+        }
         report.rule_docs = rule_docs(&rules);
         if write_sarif(&report, &project_path, sarif)? {
             return Ok(());
@@ -753,11 +759,19 @@ fn print_check(report: &CheckReport) {
 pub(crate) fn print_findings(report: &BugsReport, base: Option<&str>, title: &str) {
     if report.findings.is_empty() {
         info(&format!(
-            "No findings across {} files and {} call sites{}",
+            "No findings across {} files and {} call sites{}{}",
             format_number(report.files_scanned as u64),
             format_number(report.call_sites as u64),
             base.map(|b| format!(" (changes since {b})"))
-                .unwrap_or_default()
+                .unwrap_or_default(),
+            if report.hidden > 0 {
+                format!(
+                    "; {} judged fp or wontfix not shown (--all shows them)",
+                    report.hidden
+                )
+            } else {
+                String::new()
+            }
         ));
         return;
     }
@@ -779,15 +793,23 @@ pub(crate) fn print_findings(report: &BugsReport, base: Option<&str>, title: &st
             yellow(&finding.rule),
             white(&format!("{}:{}", finding.file, finding.line)),
             dim(&format!(
-                "({:.0}%{})",
+                "({:.0}%{}){}",
                 finding.confidence * 100.0,
                 finding
                     .function
                     .as_deref()
                     .map(|f| format!(", in {f}"))
+                    .unwrap_or_default(),
+                finding
+                    .id
+                    .as_deref()
+                    .map(|id| format!(" {id}"))
                     .unwrap_or_default()
             ))
         );
+        if let Some(verdict) = finding.verdict {
+            println!("     {}", bold(&format!("judged {}", verdict.as_str())));
+        }
         println!("     {}", finding.message);
         for evidence in finding.evidence.iter().take(4) {
             println!(
@@ -809,6 +831,15 @@ pub(crate) fn print_findings(report: &BugsReport, base: Option<&str>, title: &st
             dim(&format!(
                 "\n  … {} more (raise --top)",
                 report.findings_omitted
+            ))
+        );
+    }
+    if report.hidden > 0 {
+        println!(
+            "{}",
+            dim(&format!(
+                "  {} judged fp or wontfix not shown (--all shows them)",
+                report.hidden
             ))
         );
     }

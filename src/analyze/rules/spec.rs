@@ -58,6 +58,11 @@ pub struct RuleSpec {
     pub id: String,
     #[serde(default)]
     pub author: Option<String>,
+    /// Where the rule came from (`foundations2 audit 2026-10`). Its
+    /// precision is not written here: `codegraph findings stats` computes it
+    /// from the verdicts on its findings.
+    #[serde(default)]
+    pub provenance: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
     #[serde(default)]

@@ -235,6 +235,8 @@ pub(super) fn detect(project: &mut Project) -> Vec<Finding> {
                         note,
                     })
                     .collect(),
+                id: None,
+                verdict: None,
             });
         }
     }
