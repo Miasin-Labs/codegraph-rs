@@ -1,5 +1,7 @@
 //! Method-call matching strategy.
 
+use super::guess::{self, Guess};
+use super::library_methods::is_library_method_name;
 use super::receiver::{
     infer_cpp_receiver_type,
     infer_java_field_receiver_type,
@@ -243,14 +245,18 @@ pub fn match_method_call(
     instance_classes.sort_by_key(|node| node.file_path != reference.file_path);
 
     let receiver_classes = [
-        (class_candidate_order, 0.85, ResolvedBy::QualifiedName),
+        (
+            class_candidate_order,
+            Guess::ClassNamed,
+            ResolvedBy::QualifiedName,
+        ),
         (
             instance_classes.iter().collect(),
-            0.8,
+            Guess::InstanceNamed,
             ResolvedBy::InstanceMethod,
         ),
     ];
-    for (classes, confidence, resolved_by) in receiver_classes {
+    for (classes, guess, resolved_by) in receiver_classes {
         for class_node in classes {
             if !matches!(
                 class_node.kind,
@@ -270,23 +276,20 @@ pub fn match_method_call(
                 return Some(ResolvedRef {
                     original: reference.clone(),
                     target_node_id: method_node.id.clone(),
-                    confidence,
+                    confidence: guess::confidence(reference.language, guess)?,
                     resolved_by,
                 });
             }
         }
     }
 
-    // Strategy 3: Find methods by name across the codebase, match by receiver
-    // name similarity with the containing class. Handles abbreviated variable
-    // names like permissionEngine → PermissionRuleEngine. Not for PHP: there
-    // the name is mostly a framework method the project happens to define
-    // (`$model->save()` on `UploadFile::save`, `$ids->toArray()` on a
-    // resource's): the sole same-named method was ~36% right on two Laravel
-    // apps, the word-overlap pick ~20% once receivers are typed (2026-10).
-    if !method_name.is_empty() && reference.language != Language::Php {
+    // The method of that name elsewhere: the only one, else the one whose
+    // class shares the most words with the receiver (`permissionEngine` →
+    // `PermissionRuleEngine`). Not when the standard library has a method of
+    // that name: an untyped receiver more likely runs it.
+    if !method_name.is_empty() {
         let mut method_candidates = context.get_nodes_by_name(method_name);
-        // Apex case-folded fallback, mirroring the strategy-1 retry above.
+        // Apex case-folded fallback, mirroring the receiver retry above.
         if apex && method_candidates.is_empty() {
             method_candidates = context
                 .get_nodes_by_lower_name(&method_name.to_lowercase())
@@ -311,18 +314,21 @@ pub fn match_method_call(
             &methods
         };
 
-        // If only one same-language method with this name exists, use it.
+        let library = is_library_method_name(reference.language, method_name);
         if target_methods.len() == 1 && target_methods[0].language == reference.language {
+            let confidence =
+                guess::confidence(reference.language, Guess::SoleMethod).filter(|_| !library)?;
             return Some(ResolvedRef {
                 original: reference.clone(),
                 target_node_id: target_methods[0].id.clone(),
-                confidence: 0.7,
+                confidence,
                 resolved_by: ResolvedBy::InstanceMethod,
             });
         }
 
-        // Multiple methods: score by receiver name word overlap with class name
-        if target_methods.len() > 1 {
+        let word_overlap = guess::confidence(reference.language, Guess::WordOverlap)
+            .filter(|_| !library && target_methods.len() > 1);
+        if let Some(confidence) = word_overlap {
             let receiver_words = split_camel_case(object_or_class);
             let mut best_match: Option<&Node> = None;
             let mut best_score: i64 = 0;
@@ -352,7 +358,7 @@ pub fn match_method_call(
                     return Some(ResolvedRef {
                         original: reference.clone(),
                         target_node_id: best.id.clone(),
-                        confidence: 0.65,
+                        confidence,
                         resolved_by: ResolvedBy::InstanceMethod,
                     });
                 }

@@ -1,8 +1,8 @@
-//! What JS/TS, Python and Go calls written without a receiver can run.
+//! The guesses name matching makes for JS/TS, Python and Go calls.
 
 use super::{Fixture, make_ref, match_reference, node};
 use crate::resolution::types::UnresolvedRef;
-use crate::types::{EdgeKind, Language, Node, NodeKind};
+use crate::types::{EdgeKind, Language, Node, NodeKind, receiver_dropped_metadata};
 
 fn ts(kind: NodeKind, qualified_name: &str, file_path: &str, lines: (u32, u32)) -> Node {
     let name = qualified_name.rsplit("::").next().unwrap();
@@ -90,6 +90,34 @@ fn self_calls_on_a_library_base_stay_unresolved() {
     );
     let run = call("run", 3, "pkg/worker.py", Language::Python);
     assert_eq!(target(&ctx, &run), None);
+}
+
+/// `[a, b].map(f)`: a standard library method on a receiver of unknown type
+/// is not the one project `map`; a project-specific name still resolves,
+/// unless several project methods share it.
+#[test]
+fn dropped_receivers_guess_neither_library_names_nor_among_several() {
+    let ctx = Fixture::new(vec![
+        ts(NodeKind::Method, "RGBA::map", "src/rgba.ts", (2, 2)),
+        ts(
+            NodeKind::Method,
+            "Editor::gotoLine",
+            "src/editor.ts",
+            (2, 2),
+        ),
+        ts(NodeKind::Method, "Timeline::add", "src/timeline.ts", (2, 2)),
+        ts(NodeKind::Method, "Group::add", "src/group.ts", (2, 2)),
+    ]);
+    let dropped = |name: &str| UnresolvedRef {
+        metadata: Some(receiver_dropped_metadata()),
+        ..call(name, 5, "src/main.ts", Language::Typescript)
+    };
+    assert_eq!(target(&ctx, &dropped("map")), None);
+    assert_eq!(target(&ctx, &dropped("add")), None);
+    assert_eq!(
+        target(&ctx, &dropped("gotoLine")).as_deref(),
+        Some("method:src/editor.ts:Editor::gotoLine")
+    );
 }
 
 /// `check(x)` runs a function in scope: never a method, nor a function

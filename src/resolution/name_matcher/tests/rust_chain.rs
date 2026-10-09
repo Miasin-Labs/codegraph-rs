@@ -319,14 +319,14 @@ impl Foreign {
 }
 
 /// A link whose type is not known stops the chain: the call is then
-/// decided as before, by the method's name.
+/// decided by the method's name alone.
 #[test]
 fn an_unknown_link_leaves_the_call_to_its_name() {
     let fixture = fixture();
-    // `unknown()` is on no type: `render` is project-specific, so name
-    // matching still gets it, but no link after `unknown` is guessed.
+    // `unknown()` is on no type: of `Widget::render` and `Page::render`,
+    // the name picks neither.
     let reference = chained(&fixture, "// vec get", "render", "self.items.unknown()");
-    assert!(target(&fixture, &reference).is_some());
+    assert_eq!(target(&fixture, &reference), None);
     // `clear` is a std name: unresolved.
     let reference = chained(&fixture, "// refcell", "clear", "self.cache.unknown()");
     assert_eq!(target(&fixture, &reference), None);

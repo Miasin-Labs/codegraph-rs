@@ -1,5 +1,6 @@
 //! Fuzzy fallback matching strategy.
 
+use super::guess::{self, Guess};
 use crate::resolution::call_target;
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::types::{Node, NodeKind};
@@ -39,15 +40,18 @@ pub fn match_fuzzy(
         &callable_candidates
     };
 
-    if final_candidates.len() == 1 {
-        let is_cross_language = final_candidates[0].language != reference.language;
-        return Some(ResolvedRef {
-            original: reference.clone(),
-            target_node_id: final_candidates[0].id.clone(),
-            confidence: if is_cross_language { 0.3 } else { 0.5 },
-            resolved_by: ResolvedBy::Fuzzy,
-        });
-    }
-
-    None
+    let [only] = final_candidates else {
+        return None;
+    };
+    let guess = if only.language == reference.language {
+        Guess::OtherCase
+    } else {
+        Guess::OtherCaseOtherLanguage
+    };
+    Some(ResolvedRef {
+        original: reference.clone(),
+        target_node_id: only.id.clone(),
+        confidence: guess::confidence(reference.language, guess)?,
+        resolved_by: ResolvedBy::Fuzzy,
+    })
 }

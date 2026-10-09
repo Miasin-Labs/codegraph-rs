@@ -13,7 +13,10 @@ mod exact;
 pub(crate) mod external;
 mod file;
 mod fuzzy;
+mod guess;
+mod library_methods;
 mod method;
+mod python_library_methods;
 mod qualified;
 mod razor;
 mod receiver;
@@ -24,6 +27,7 @@ mod rust_path;
 mod std_method_names;
 mod std_methods;
 mod support;
+mod typescript_library_methods;
 
 #[cfg(test)]
 mod tests;
