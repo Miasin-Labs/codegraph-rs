@@ -354,8 +354,12 @@ pub fn match_method_call_hinted(
 
     // Strategy 3: Find methods by name across the codebase, match by receiver
     // name similarity with the containing class. Handles abbreviated variable
-    // names like permissionEngine → PermissionRuleEngine.
-    if !method_name.is_empty() {
+    // names like permissionEngine → PermissionRuleEngine. Not for PHP: there
+    // the name is mostly a framework method the project happens to define
+    // (`$model->save()` on `UploadFile::save`, `$ids->toArray()` on a
+    // resource's): the sole same-named method was ~36% right on two Laravel
+    // apps, the word-overlap pick ~20% once receivers are typed (2026-10).
+    if !method_name.is_empty() && reference.language != Language::Php {
         let mut method_candidates = context.get_nodes_by_name(method_name);
         // Apex case-folded fallback, mirroring the strategy-1 retry above.
         if apex && method_candidates.is_empty() {
@@ -383,13 +387,7 @@ pub fn match_method_call_hinted(
         };
 
         // If only one same-language method with this name exists, use it.
-        // Not for PHP: there the name is mostly a framework method the
-        // project happens to define once (`$model->save()` on
-        // `UploadFile::save`; ~36% right on two Laravel apps, 2026-10).
-        if target_methods.len() == 1
-            && target_methods[0].language == reference.language
-            && reference.language != Language::Php
-        {
+        if target_methods.len() == 1 && target_methods[0].language == reference.language {
             return Some(ResolvedRef {
                 original: reference.clone(),
                 target_node_id: target_methods[0].id.clone(),
