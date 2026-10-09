@@ -77,22 +77,22 @@ fn prefers_same_module_candidates_over_cross_module_matches() {
 fn lowers_confidence_for_cross_module_exact_matches() {
     let ctx = Fixture::new(vec![
         node(
-            "func:apps/app_b/src/server.py:navigate:10",
+            "func:apps/app_b/src/server.rb:navigate:10",
             NodeKind::Function,
             "navigate",
-            "apps/app_b/src/server.py::navigate",
-            "apps/app_b/src/server.py",
-            Language::Python,
+            "apps/app_b/src/server.rb::navigate",
+            "apps/app_b/src/server.rb",
+            Language::Ruby,
             10,
             20,
         ),
         node(
-            "func:apps/app_c/src/server.py:navigate:10",
+            "func:apps/app_c/src/server.rb:navigate:10",
             NodeKind::Function,
             "navigate",
-            "apps/app_c/src/server.py::navigate",
-            "apps/app_c/src/server.py",
-            Language::Python,
+            "apps/app_c/src/server.rb::navigate",
+            "apps/app_c/src/server.rb",
+            Language::Ruby,
             10,
             20,
         ),
@@ -103,12 +103,12 @@ fn lowers_confidence_for_cross_module_exact_matches() {
         "navigate",
         EdgeKind::Calls,
         5,
-        "apps/app_a/src/handler.py",
-        Language::Python,
+        "apps/app_a/src/handler.rb",
+        Language::Ruby,
     );
     let result = match_reference(&r, &ctx).expect("should resolve");
 
-    // Should still resolve but with low confidence
+    // Should still resolve, with the far pick's lower confidence
     assert!(result.confidence <= 0.4);
 }
 

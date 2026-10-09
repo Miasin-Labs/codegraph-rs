@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::resolution::call_target::share_runtime;
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::types::{Language, Node, NodeKind};
 
@@ -61,7 +62,7 @@ pub(super) fn match_constructed_call(
         .into_iter()
         .filter(|node| {
             node.kind == NodeKind::Method
-                && node.language == reference.language
+                && share_runtime(node.language, reference.language)
                 && (node.qualified_name == exact || node.qualified_name.ends_with(&suffix))
         })
         .collect();

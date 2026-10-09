@@ -1,9 +1,12 @@
 //! Exact-name matching strategy.
 
+use super::guess::{self, Guess};
+use super::library_methods::is_library_method_name;
+use super::receiver::{BareCall, bare_call_reaches};
 use super::support::{compute_path_proximity, find_best_match};
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::resolution::{call_target, jvm_scope};
-use crate::types::{Language, Node};
+use crate::types::{Language, Node, receiver_was_dropped};
 
 /// Try to resolve a reference by exact name match
 pub fn match_by_exact_name(
@@ -26,6 +29,9 @@ pub fn match_by_exact_name(
     }
 
     candidates.retain(|n| call_target::admits(reference, n, ResolvedBy::ExactMatch));
+    if BareCall::of(reference, context) == Some(BareCall::Function) {
+        candidates.retain(|n| bare_call_reaches(n, reference, context));
+    }
     if candidates.is_empty() {
         return None;
     }
@@ -38,7 +44,26 @@ pub fn match_by_exact_name(
         }
     }
 
-    pick_exact(reference, &candidates, context)
+    guess_exact(reference, &candidates, context)
+}
+
+/// The name guess among `candidates`, all named like the reference. A method
+/// call whose receiver extraction dropped (`a.b().m()`) is no guess when the
+/// standard library has a method of that name, and it never takes the
+/// nearest of several: nearness says nothing about an unknown receiver's
+/// type (one of several was right 7-30% of the time, 2026-10).
+pub(super) fn guess_exact(
+    reference: &UnresolvedRef,
+    candidates: &[Node],
+    context: &dyn ResolutionContext,
+) -> Option<ResolvedRef> {
+    if receiver_was_dropped(reference.metadata.as_ref())
+        && (candidates.len() > 1
+            || is_library_method_name(reference.language, &reference.reference_name))
+    {
+        return None;
+    }
+    pick_exact(reference, candidates, context)
 }
 
 /// Pick the target among `candidates`, all named like the reference: the
@@ -49,29 +74,26 @@ pub(super) fn pick_exact(
     candidates: &[Node],
     context: &dyn ResolutionContext,
 ) -> Option<ResolvedRef> {
-    // If only one match, use it — but penalize cross-language matches
-    if candidates.len() == 1 {
-        let is_cross_language = candidates[0].language != reference.language;
-        return Some(ResolvedRef {
-            original: reference.clone(),
-            target_node_id: candidates[0].id.clone(),
-            confidence: if is_cross_language { 0.5 } else { 0.9 },
-            resolved_by: ResolvedBy::ExactMatch,
-        });
-    }
-
-    // Multiple matches - try to narrow down
-    if let Some(best_match) = find_best_match(reference, candidates, context) {
-        // Lower confidence when the match is from a distant/unrelated module
-        let proximity = compute_path_proximity(&reference.file_path, &best_match.file_path);
-        let confidence = if proximity >= 30 { 0.7 } else { 0.4 };
-        return Some(ResolvedRef {
-            original: reference.clone(),
-            target_node_id: best_match.id.clone(),
-            confidence,
-            resolved_by: ResolvedBy::ExactMatch,
-        });
-    }
-
-    None
+    let (target, guess) = match candidates {
+        [] => return None,
+        [only] if only.language == reference.language => {
+            if receiver_was_dropped(reference.metadata.as_ref()) {
+                (only, Guess::SoleOnUnknownReceiver)
+            } else {
+                (only, Guess::Sole)
+            }
+        }
+        [only] => (only, Guess::SoleOtherLanguage),
+        _ => {
+            let best = find_best_match(reference, candidates, context)?;
+            let near = compute_path_proximity(&reference.file_path, &best.file_path) >= 30;
+            (best, if near { Guess::Near } else { Guess::Far })
+        }
+    };
+    Some(ResolvedRef {
+        original: reference.clone(),
+        target_node_id: target.id.clone(),
+        confidence: guess::confidence(reference.language, guess)?,
+        resolved_by: ResolvedBy::ExactMatch,
+    })
 }

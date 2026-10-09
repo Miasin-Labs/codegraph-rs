@@ -48,13 +48,37 @@ impl<'a> TreeSitterExtractor<'a> {
         });
     }
 
-    /// Rust: a method call on anything but a plain identifier or `self`
-    /// (`v.iter().next()`, `self.map.get(k)`, `x[0].len()`) is named by its
-    /// bare method, and resolution must know the receiver was dropped (and
-    /// gets it back as compact text, to follow the chain's types).
-    fn drops_rust_receiver(&self, receiver: Option<SyntaxNode<'_>>) -> bool {
-        self.language == Language::Rust
-            && receiver.is_some_and(|receiver| receiver.kind() != "self")
+    fn is_js_new_expression(&self, receiver: SyntaxNode<'_>) -> bool {
+        let receiver = if receiver.kind() == "parenthesized_expression" {
+            match receiver.named_child(0) {
+                Some(inner) => inner,
+                None => return false,
+            }
+        } else {
+            receiver
+        };
+        matches!(
+            self.language,
+            Language::Typescript | Language::Tsx | Language::Javascript | Language::Jsx
+        ) && receiver.kind() == "new_expression"
+    }
+
+    /// A method call on anything but a plain identifier or `self`/`this`
+    /// (`v.iter().next()`, `self.map.get(k)`, `[a, b].map(f)`) is named by
+    /// its bare method, and resolution must know the receiver was dropped:
+    /// the call is no bare function call. Rust also gets the receiver back
+    /// as compact text, to follow the chain's types.
+    fn drops_receiver(&self, receiver: Option<SyntaxNode<'_>>) -> bool {
+        matches!(
+            self.language,
+            Language::Rust
+                | Language::Typescript
+                | Language::Tsx
+                | Language::Javascript
+                | Language::Jsx
+                | Language::Python
+                | Language::Go
+        ) && receiver.is_some_and(|receiver| !matches!(receiver.kind(), "self" | "this" | "super"))
     }
 
     /// C++ operator overloads invoked via infix (`a + b`) or subscript (`a[i]`)
@@ -559,6 +583,18 @@ impl<'a> TreeSitterExtractor<'a> {
                             {
                                 callee_name =
                                     self.go_reencode_call_receiver(receiver, &method_name);
+                                if callee_name == method_name {
+                                    metadata = Some(dropped_receiver_metadata(None));
+                                }
+                            }
+                            // JS/TS `new X(…).m()`, `(new X()).m()`: written out,
+                            // as Java's are, so resolution runs `X::m`.
+                            Some(receiver) if self.is_js_new_expression(receiver) => {
+                                let receiver = get_node_text(receiver, self.source)
+                                    .split_whitespace()
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+                                callee_name = format!("{receiver}.{method_name}");
                             }
                             Some(receiver)
                                 if matches!(
@@ -575,13 +611,17 @@ impl<'a> TreeSitterExtractor<'a> {
                             }
                             _ => {
                                 if let Some(receiver) =
-                                    receiver.filter(|_| self.drops_rust_receiver(receiver))
+                                    receiver.filter(|_| self.drops_receiver(receiver))
                                 {
                                     metadata = Some(dropped_receiver_metadata(
-                                        crate::extraction::languages::rust::receiver_text(
-                                            receiver,
-                                            self.source,
-                                        ),
+                                        (self.language == Language::Rust)
+                                            .then(|| {
+                                                crate::extraction::languages::rust::receiver_text(
+                                                    receiver,
+                                                    self.source,
+                                                )
+                                            })
+                                            .flatten(),
                                     ));
                                 }
                                 callee_name = method_name;
@@ -685,6 +725,68 @@ mod tests {
                 .map(|reference| reference.reference_name.as_str())
                 .collect();
             assert_eq!(calls, ["helper"], "{language}: {result:#?}");
+        }
+    }
+
+    /// `new X(…).m()` is written out, receiver included, for `constructed`.
+    #[test]
+    fn js_calls_on_a_constructed_object_keep_the_new_expression() {
+        let source = "function f() { new Codec(a,\n  b).encode(x); (new Codec()).decode(y); }";
+        let result = TreeSitterExtractor::new(
+            "a.ts",
+            source,
+            Some(Language::Typescript),
+            extractor_for(Language::Typescript),
+        )
+        .extract();
+        let calls: Vec<&str> = result
+            .unresolved_references
+            .iter()
+            .filter(|reference| reference.reference_kind == EdgeKind::Calls)
+            .map(|reference| reference.reference_name.as_str())
+            .collect();
+        assert!(calls.contains(&"new Codec(a, b).encode"), "{calls:?}");
+        assert!(calls.contains(&"(new Codec()).decode"), "{calls:?}");
+    }
+
+    /// A method call on anything but a plain identifier or `this`/`self`
+    /// keeps its bare method name and says its receiver was dropped.
+    #[test]
+    fn js_python_and_go_calls_flag_a_dropped_receiver() {
+        for (language, path, source, dropped) in [
+            (
+                Language::Typescript,
+                "a.ts",
+                "function f() { [a].map(g); this.items.push(1); this.run(); x.y(); h(); }",
+                vec!["map", "push"],
+            ),
+            (
+                Language::Python,
+                "a.py",
+                "def f(self):\n    self.items.append(1)\n    super().run()\n    self.go()\n    x.y()\n",
+                vec!["append", "run"],
+            ),
+            (
+                Language::Go,
+                "a.go",
+                "package a\nfunc f() { a.b.C(); x.Y().Z(); x.D() }\n",
+                vec!["C", "Z"],
+            ),
+        ] {
+            let result =
+                TreeSitterExtractor::new(path, source, Some(language), extractor_for(language))
+                    .extract();
+            let mut flagged: Vec<&str> = result
+                .unresolved_references
+                .iter()
+                .filter(|reference| {
+                    reference.reference_kind == EdgeKind::Calls
+                        && crate::types::receiver_was_dropped(reference.metadata.as_ref())
+                })
+                .map(|reference| reference.reference_name.as_str())
+                .collect();
+            flagged.sort_unstable();
+            assert_eq!(flagged, dropped, "{language}");
         }
     }
 }
