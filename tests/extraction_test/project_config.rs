@@ -17,7 +17,7 @@ async fn project_config_custom_extension_is_scanned_parsed_and_stored_as_mapped_
 
     let (_connection, queries) = open_graph(temp.path());
     let orchestrator = ExtractionOrchestrator::new(temp.path(), &queries);
-    let result = orchestrator.index_all(None, None, false).await.unwrap();
+    let result = orchestrator.index_all(None, None).await.unwrap();
 
     assert!(result.success, "{:#?}", result.errors);
     let file = queries

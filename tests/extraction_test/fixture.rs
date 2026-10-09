@@ -8,11 +8,9 @@ pub(crate) use codegraph::extraction::{
     detect_language,
     extract_from_source,
     get_supported_languages,
-    init_grammars,
     is_ida_generated_c,
     is_language_supported,
     is_source_file,
-    load_all_grammars,
     scan_directory,
 };
 pub(crate) use codegraph::types::{
@@ -26,10 +24,7 @@ pub(crate) use codegraph::types::{
 };
 pub(crate) use codegraph::utils::normalize_path;
 
-/// `extractFromSource(path, code)` - the two-arg TS call shape.
 pub(crate) fn extract(path: &str, code: &str) -> ExtractionResult {
-    init_grammars();
-    load_all_grammars();
     extract_from_source(path, code, None, None)
 }
 

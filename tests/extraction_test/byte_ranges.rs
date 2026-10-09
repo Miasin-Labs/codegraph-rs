@@ -55,7 +55,7 @@ async fn byte_ranges_round_trip_through_full_indexing() {
 
     let (_conn, queries) = open_graph(temp_dir.path());
     let orch = ExtractionOrchestrator::new(temp_dir.path(), &queries);
-    let result = orch.index_all(None, None, false).await.expect("index_all");
+    let result = orch.index_all(None, None).await.expect("index_all");
     assert!(result.success);
 
     // Byte offsets survive SQLite storage and slice the on-disk source back

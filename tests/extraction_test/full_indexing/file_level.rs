@@ -8,7 +8,7 @@ async fn full_indexing_counts_file_level_tracked_yaml_files_as_indexed() {
 
     let (_conn, queries) = open_graph(temp_dir.path());
     let orch = ExtractionOrchestrator::new(temp_dir.path(), &queries);
-    let result = orch.index_all(None, None, false).await.expect("index_all");
+    let result = orch.index_all(None, None).await.expect("index_all");
 
     assert!(result.success);
     assert_eq!(result.files_indexed, 2);
@@ -62,7 +62,7 @@ async fn full_indexing_counts_file_level_tracked_properties_files_as_indexed() {
 
     let (_conn, queries) = open_graph(temp_dir.path());
     let orch = ExtractionOrchestrator::new(temp_dir.path(), &queries);
-    let result = orch.index_all(None, None, false).await.expect("index_all");
+    let result = orch.index_all(None, None).await.expect("index_all");
 
     assert!(result.success);
     assert_eq!(result.files_indexed, 2);

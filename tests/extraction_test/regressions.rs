@@ -88,7 +88,7 @@ async fn regression_index_all_reports_unsupported_extensions_issue_1502() {
 
     let (_connection, queries) = open_graph(root);
     let orchestrator = ExtractionOrchestrator::new(root, &queries);
-    let result = orchestrator.index_all(None, None, false).await.unwrap();
+    let result = orchestrator.index_all(None, None).await.unwrap();
 
     assert_eq!(result.files_indexed, 0);
     assert_eq!(result.files_skipped_unsupported, Some(3));
@@ -110,7 +110,7 @@ async fn regression_index_all_omits_unsupported_report_on_a_healthy_project_issu
 
     let (_connection, queries) = open_graph(root);
     let orchestrator = ExtractionOrchestrator::new(root, &queries);
-    let result = orchestrator.index_all(None, None, false).await.unwrap();
+    let result = orchestrator.index_all(None, None).await.unwrap();
 
     assert!(result.files_indexed >= 1);
     assert_eq!(result.files_skipped_unsupported, None);

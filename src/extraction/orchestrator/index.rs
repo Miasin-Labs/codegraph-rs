@@ -55,13 +55,11 @@ fn skip_summary(stats: &ScanSkipStats) -> (Option<usize>, Option<Vec<Unsupported
 impl<'a> ExtractionOrchestrator<'a> {
     /// Index all files in the project.
     ///
-    /// `signal`: cooperative abort flag — set to `true` to abort. `verbose` is
-    /// currently unused.
+    /// `signal`: cooperative abort flag — set to `true` to abort.
     pub async fn index_all(
         &self,
         on_progress: Option<&dyn Fn(&IndexProgress)>,
         signal: Option<&AtomicBool>,
-        _verbose: bool,
     ) -> Result<IndexResult> {
         let start_time = now_ms();
         let mut errors: Vec<ExtractionError> = Vec::new();

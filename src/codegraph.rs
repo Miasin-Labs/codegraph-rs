@@ -56,11 +56,8 @@ pub use crate::extraction::{
     SyncResult,
     detect_language,
     get_supported_languages,
-    init_grammars,
     is_grammar_loaded,
     is_language_supported,
-    load_all_grammars,
-    load_grammars_for_languages,
 };
 use crate::extraction::{ExtractionOrchestrator, IndexPhase, extract_from_source};
 use crate::graph::{GraphQueryManager, GraphTraverser};
@@ -445,7 +442,6 @@ impl CodeGraph {
         project_root: impl AsRef<Path>,
         options: &InitOptions<'_>,
     ) -> Result<CodeGraph> {
-        init_grammars();
         let resolved_root = resolve_root(project_root.as_ref());
 
         // Check if already initialized
@@ -504,7 +500,6 @@ impl CodeGraph {
         project_root: impl AsRef<Path>,
         options: &OpenOptions,
     ) -> Result<CodeGraph> {
-        init_grammars();
         let resolved_root = resolve_root(project_root.as_ref());
 
         // Check if initialized
@@ -548,7 +543,6 @@ impl CodeGraph {
                 "OpenOptions::sync requires CodeGraph::open_async",
             ));
         }
-        init_grammars();
         Self::open_sync(project_root)
     }
 
@@ -612,7 +606,6 @@ impl CodeGraph {
         source_root: impl AsRef<Path>,
         data_dir: impl AsRef<Path>,
     ) -> Result<CodeGraph> {
-        init_grammars();
         let source_root = resolve_root(source_root.as_ref());
         let data_dir = resolve_root(data_dir.as_ref());
         let db = DatabaseConnection::open(data_dir.join(crate::db::DATABASE_FILENAME))?;
@@ -775,7 +768,7 @@ impl CodeGraph {
         let before = self.queries.get_node_and_edge_count()?;
         let orchestrator = self.orchestrator();
         let result = orchestrator
-            .index_all(options.on_progress, options.signal, options.verbose)
+            .index_all(options.on_progress, options.signal)
             .await?;
         let reconcile_removed = if result.success {
             orchestrator.reconcile_removed_files()?.files_removed

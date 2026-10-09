@@ -541,15 +541,6 @@ pub fn get_supported_languages() -> Vec<Language> {
         .collect()
 }
 
-/// No-op: grammars are compiled in.
-pub fn init_grammars() {}
-
-/// No-op: grammars are compiled in.
-pub fn load_grammars_for_languages(_languages: &[Language]) {}
-
-/// No-op: grammars are compiled in.
-pub fn load_all_grammars() {}
-
 /// Get language display name
 pub fn get_language_display_name(language: Language) -> &'static str {
     match language {
