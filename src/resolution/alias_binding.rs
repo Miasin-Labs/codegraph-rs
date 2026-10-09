@@ -19,7 +19,7 @@
 //! only ever applied to `calls` refs. A `references` edge to the binding is
 //! correct as-is - reading the alias as a value is a genuine use of the alias.
 //!
-//! Ported from `src/resolution/alias-binding.ts` (upstream #1482 / PR #1485).
+//! Upstream #1482 / PR #1485.
 
 use std::sync::LazyLock;
 
@@ -44,31 +44,12 @@ fn is_callable_kind(kind: NodeKind) -> bool {
     )
 }
 
-// NOTE on regex classes: the TS source uses `\\w`/`[\\w$]` without the `u`
-// flag, i.e. ASCII `[A-Za-z0-9_]`. The Rust `regex` crate's `\\w` is Unicode,
-// so the ASCII classes are spelled out to keep matching byte-for-byte
-// identical to the TS original.
 /// `= identifier`, optionally with a cast or trailing semicolon, and nothing
-/// else. (TS `BARE_ALIAS_RE`.)
+/// else. Identifier classes are ASCII-only (`[A-Za-z0-9_$]`).
 static BARE_ALIAS_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^=\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:as\s+[A-Za-z0-9_.<>\[\]]+\s*)?;?$")
         .expect("valid regex")
 });
-
-/// Escape regex metacharacters (mirrors the TS `escapeRegExp`).
-fn escape_regex(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        if matches!(
-            ch,
-            '.' | '*' | '+' | '?' | '^' | '$' | '{' | '}' | '(' | ')' | '|' | '[' | ']' | '\\'
-        ) {
-            out.push('\\');
-        }
-        out.push(ch);
-    }
-    out
-}
 
 /// The symbol name an alias binding forwards to, or `None` when the
 /// initializer is anything else (a call, a literal, an expression - all
@@ -81,7 +62,7 @@ pub fn alias_target_name(signature: Option<&str>, member_name: Option<&str>) -> 
     let initializer = signature.trim();
 
     if let Some(member_name) = member_name {
-        let key = escape_regex(member_name);
+        let key = regex::escape(member_name);
         let explicit = Regex::new(&format!(
             r"[{{,]\s*{key}\s*:\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*[,}}]"
         ))
