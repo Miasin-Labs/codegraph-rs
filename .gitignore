@@ -23,3 +23,4 @@ testsprite_tests/*
 
 # IDE (Jython/PyCharm) package index cache — machine-local
 /.jython_cache/
+python/.jython_cache/

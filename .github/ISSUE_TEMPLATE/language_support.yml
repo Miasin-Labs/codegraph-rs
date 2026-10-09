@@ -1,0 +1,97 @@
+name: Language Support
+description: Report missing or incorrect extraction for a language
+title: "[Language]: "
+labels: ["extraction", "language-support"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this template for issues with how codegraph extracts symbols,
+        calls, or imports from a specific programming language.
+
+  - type: dropdown
+    id: language
+    attributes:
+      label: Language
+      description: Which language has the issue?
+      options:
+        - Rust
+        - TypeScript
+        - JavaScript
+        - Python
+        - Go
+        - PHP
+        - Java
+        - C#
+        - C
+        - C++
+        - Ruby
+        - Swift
+        - Kotlin
+        - Vue
+        - Svelte
+        - Other (specify below)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: issue-type
+    attributes:
+      label: Issue type
+      description: What kind of extraction issue is this?
+      options:
+        - Missing symbols (functions, classes, etc. not indexed)
+        - Missing calls (call edges not captured)
+        - Missing imports (import/use edges not captured)
+        - Wrong node kind (method shown as function, etc.)
+        - Wrong qualified name
+        - Dynamic dispatch not resolved
+        - Framework-specific patterns (e.g., Eloquent, React hooks)
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: code-example
+    attributes:
+      label: Code example
+      description: A minimal code snippet that shows the problem.
+      placeholder: |
+        ```php
+        // This Eloquent call doesn't create a call edge to the find method
+        $user = User::find($id);
+        ```
+      render: markdown
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should be extracted?
+      description: What nodes, edges, or relationships should codegraph find?
+      placeholder: |
+        Should create a call edge from MyController::show to User::find,
+        or at least an unresolved reference to "find" on type "User"...
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: What is actually extracted?
+      description: |
+        Run `codegraph node <symbol>` or `codegraph callees <symbol>` and
+        paste the output, or describe what's missing.
+      render: shell
+    validations:
+      required: false
+
+  - type: input
+    id: version
+    attributes:
+      label: Codegraph version
+      description: Run `codegraph --version`
+      placeholder: codegraph 0.42.0
+    validations:
+      required: true
