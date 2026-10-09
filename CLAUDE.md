@@ -85,7 +85,10 @@ cargo test --workspace
   already finished once — to rank it identically). Keep `server_instructions.rs` naming exactly the default set. The
   surface is shaped by mined agent behaviour (627k tool calls, 2026-09):
   `search`/`node` take a `symbols` batch (agents otherwise grep `a|b|c`),
-  `search` takes `projectPaths` for several indexes in one call, and every
+  `search` takes `projectPaths` for several indexes in one call,
+  `callers`/`callees` take `depth` (1–5, default 1; past one hop each row
+  carries its `hop` and, from hop 2, the `via` row it was reached through —
+  the shortest hop wins when rows of several definitions meet), and every
   tool that emits source (`LEDGER_TOOLS` in `service/execution.rs`: explore,
   node — file view AND symbol `code`, rules — `variant`'s function window,
   `kind: ruleVariant`) gets the per-connection ledger
