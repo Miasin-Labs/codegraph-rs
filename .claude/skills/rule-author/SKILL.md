@@ -14,7 +14,7 @@ labeled code, its precision beats the **base rate** — the precision of
 firing at random — by a margin, on enough findings to trust it.
 
 The tool: `codegraph_rules` with `action` = `variant` | `check` | `run` |
-`score` | `save`. CLI equivalents: `codegraph analyze rules --check FILE`,
+`score` | `save` | `judge`. CLI equivalents: `codegraph analyze rules --check FILE`,
 `codegraph analyze rules FILE`, `codegraph analyze rules FILE --score
 CORPUS`; `save` has no CLI — write `.codegraph/rules/<id>.yaml` yourself
 after `--check` passes. Saved rules run on every `analyze rules` sweep
@@ -94,6 +94,22 @@ Corpora (bugbench, `$BUGBENCH_ROOT`, see its MANIFEST.md): `juliet-c`
 rules), `webapps/<app>` (positives only: recall, not precision),
 `rustsec-adjacent` (Rust soundness/logic at the fix boundary; `sample` =
 pairs).
+
+## Verdicts — what a sweep learns from being read
+
+Every `run` / `analyze rules` finding has an `id`: a hash of the rule, the
+file, the enclosing function and the reported code without whitespace (not
+the line), so it survives edits elsewhere and line shifts. After reading a
+finding, record the verdict: `judge` with `id` and `verdict` (`tp`, `fp`,
+`wontfix`) and a `note`; CLI `codegraph findings judge <id> fp --note
+"shared reference data"`. Later sweeps hide `fp`/`wontfix` findings (`all:
+true` / `--all` shows them). `codegraph findings stats` is each rule's
+precision (tp ÷ (tp + fp)) over every project's verdicts, and how many of
+them were made on an older version of the rule — use it, not a number
+written in the rule, to decide whether a rule stays. A rule's optional
+`provenance:` says where it came from (`foundations2 audit 2026-10`). The
+store is `~/.codegraph/findings.db` (`CODEGRAPH_FINDINGS_DB`): ids, paths,
+qualified names and hashes, no source text.
 
 ## Rule-writing notes
 

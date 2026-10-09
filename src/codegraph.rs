@@ -1594,7 +1594,7 @@ impl CodeGraph {
     /// Run the resolution pass over up to `limit` pending unresolved
     /// references WITHOUT persisting edges or deleting refs, and return a
     /// throughput report. Hidden harness behind `codegraph resolve-bench` so
-    /// resolver changes (memoization, parallelism, GPU offload) are measured
+    /// resolver changes (memoization, parallelism) are measured
     /// against real project databases instead of microbenchmarks.
     pub async fn resolve_bench(&self, limit: usize) -> Result<String> {
         let _guard = self.lock_index_mutex().await;

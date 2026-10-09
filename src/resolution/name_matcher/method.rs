@@ -22,7 +22,6 @@ use crate::resolution::jvm_scope;
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::types::{Language, Node, NodeKind};
 
-/// Try to resolve by method name on a class/object
 /// True when `type_name` names a project type node (a class/struct/union/
 /// interface/trait/protocol/enum) in a compatible language — i.e. the graph
 /// actually indexed such a type. When receiver-type inference yields a type
@@ -50,39 +49,10 @@ fn is_project_type(
     })
 }
 
+/// Try to resolve by method name on a class/object
 pub fn match_method_call(
     reference: &UnresolvedRef,
     context: &dyn ResolutionContext,
-) -> Option<ResolvedRef> {
-    match_method_call_hinted(reference, context, None)
-}
-
-/// The exact `obj.method` / `Class::method` split `match_method_call` uses.
-/// Shared with the GPU marshal so both sides gate on identical references.
-#[cfg(feature = "gpu")]
-pub(crate) fn split_method_call(name: &str) -> Option<(&str, &str)> {
-    let caps = dot_call_re()
-        .captures(name)
-        .or_else(|| colon_call_re().captures(name))?;
-    Some((caps.get(1)?.as_str(), caps.get(2)?.as_str()))
-}
-
-/// Shared with the GPU marshal (strategy-2 capitalized-receiver parity).
-#[cfg(feature = "gpu")]
-pub(crate) fn capitalize_first_shared(s: &str) -> String {
-    capitalize_first(s)
-}
-
-/// `match_method_call` with an optional GPU-precomputed strategy-1/2 outcome
-/// (feature `gpu`): the language-specific inference chain always runs first
-/// (host-bound — file-content scans); only the class-candidate × file-method
-/// scan block is replaced by the kernel's winner. `Some(None)` = the kernel
-/// proved strategies 1+2 find nothing (fall through to strategy 3);
-/// `Some(Some((method, via_strategy1)))` = the kernel's first-match winner.
-pub fn match_method_call_hinted(
-    reference: &UnresolvedRef,
-    context: &dyn ResolutionContext,
-    s12: Option<Option<(&Node, bool)>>,
 ) -> Option<ResolvedRef> {
     // Parse method call patterns like "obj.method" or "Class::method".
     // C++ operator overloads reach the resolver as `a.operator+` (explicit
@@ -234,37 +204,15 @@ pub fn match_method_call_hinted(
         }
     }
 
-    // GPU fast path: strategies 1+2 were precomputed by the containment-join
-    // kernel in candidate order — identical selection to the loops below.
-    // `Some(None)` = kernel proved no S1/S2 match — both loops are skipped
-    // below via `run_s12_on_cpu`.
-    if let Some(Some((method_node, via_strategy1))) = s12 {
-        return Some(ResolvedRef {
-            original: reference.clone(),
-            target_node_id: method_node.id.clone(),
-            confidence: if via_strategy1 { 0.85 } else { 0.8 },
-            resolved_by: if via_strategy1 {
-                ResolvedBy::QualifiedName
-            } else {
-                ResolvedBy::InstanceMethod
-            },
-        });
-    }
-    let run_s12_on_cpu = s12.is_none();
-
     // Strategy 1: Direct class name match (existing logic)
-    let mut class_candidates = if run_s12_on_cpu {
-        context.get_nodes_by_name(object_or_class)
-    } else {
-        Vec::new()
-    };
+    let mut class_candidates = context.get_nodes_by_name(object_or_class);
     class_candidates.sort_by_key(|node| node.file_path != reference.file_path);
 
     // Apex: case-folded receiver lookup when the exact one finds nothing
     // (`accountservice.create` → class `AccountService`). Restricted to Apex
     // nodes; also subsumes the capitalized-receiver heuristic of strategy 2
     // for instance variables (`acctService` folds onto `AcctService`).
-    if apex && run_s12_on_cpu && class_candidates.is_empty() {
+    if apex && class_candidates.is_empty() {
         class_candidates = context
             .get_nodes_by_lower_name(&object_or_class.to_lowercase())
             .into_iter()
@@ -318,7 +266,7 @@ pub fn match_method_call_hinted(
     // Strategy 2: Instance variable receiver - try capitalized form to find class
     // e.g., "permissionEngine" → look for classes containing "PermissionEngine"
     let capitalized_receiver = capitalize_first(object_or_class);
-    if run_s12_on_cpu && capitalized_receiver != object_or_class {
+    if capitalized_receiver != object_or_class {
         let mut fuzzy_class_candidates = context.get_nodes_by_name(&capitalized_receiver);
         fuzzy_class_candidates.sort_by_key(|node| node.file_path != reference.file_path);
         for class_node in &fuzzy_class_candidates {

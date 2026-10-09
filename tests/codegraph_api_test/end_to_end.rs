@@ -3,8 +3,6 @@ mod end_to_end {
 
     use super::*;
 
-    /// extraction.test.ts — "should resolve IDA sub callers and callees after
-    /// indexAll" (deferred by notes/extraction-orchestrator.md).
     #[tokio::test(flavor = "current_thread")]
     async fn resolves_ida_sub_callers_and_callees_after_index_all() {
         let dir = TempDir::new().unwrap();
@@ -49,9 +47,8 @@ mod end_to_end {
         cg.close();
     }
 
-    /// object-literal-methods.test.ts — "resolves callers of store actions
-    /// across files (destructured + chained getState())" (deferred by
-    /// notes/resolution-stitch.md).
+    /// Callers of store actions resolve across files (destructured + chained
+    /// `getState()`).
     #[tokio::test(flavor = "current_thread")]
     async fn resolves_callers_of_store_actions_across_files() {
         let dir = TempDir::new().unwrap();

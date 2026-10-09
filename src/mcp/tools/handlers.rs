@@ -322,7 +322,7 @@ mod tests {
         // One success branch per tool, plus node's file view, projects'
         // one-project view and a branch per `rules` action beyond the first
         // (opt-in tools' schemas are served when enabled).
-        assert_eq!(checked, 24);
+        assert_eq!(checked, 25);
     }
 
     #[test]

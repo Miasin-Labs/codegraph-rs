@@ -836,6 +836,36 @@ fn taint_findings_carry_source_hops_and_sink() {
 }
 
 #[test]
+fn finding_ids_survive_line_shifts_and_number_repeats() {
+    let ids = |source: &str, lines: (u32, u32)| {
+        let run = span("f1", "run", "src/A.java", lines);
+        let (_dir, project) = project(&[("src/A.java", source)], vec![run], Vec::new());
+        let semantics = IndexSemantics::for_tests(&project);
+        let mut found = scan(
+            &project,
+            &semantics,
+            &load(TAINT_RULE),
+            &BugsOptions::default(),
+        )
+        .findings;
+        super::verdicts::number_repeats(&mut found);
+        found.sort_by_key(|f| f.line);
+        found.into_iter().map(|f| f.id.unwrap()).collect::<Vec<_>>()
+    };
+    let before = ids(
+        "class A {\n    void run(Runtime r) {\n        String v = System.getenv(\"X\");\n        r.exec(v);\n        r.exec(v);\n    }\n}\n",
+        (2, 6),
+    );
+    let after = ids(
+        "class A {\n\n    // moved down\n    void run(Runtime r) {\n        String v = System.getenv(\"X\");\n        r.exec( v );\n        r.exec(v);\n    }\n}\n",
+        (4, 8),
+    );
+    assert_eq!(before.len(), 2);
+    assert_ne!(before[0], before[1]);
+    assert_eq!(before, after);
+}
+
+#[test]
 fn a_spent_taint_budget_reports_what_it_found_and_says_so() {
     let source = "class A {\n    void run(Runtime r) {\n        String v = System.getenv(\"X\");\n        r.exec(v);\n    }\n}\n";
     let run = span("f1", "run", "src/A.java", (2, 5));

@@ -151,7 +151,7 @@ impl RustResolver {
         // repeated `file_exists()` (statx) calls per resolution pass, which
         // the file watcher's debounce loop reads as filesystem churn and
         // reschedules on, producing a sustained near-100%-CPU busy loop with
-        // no forward progress (see notes/frameworks-systems.md).
+        // no forward progress.
         if matches!(name, "super" | "self" | "crate") {
             return None;
         }

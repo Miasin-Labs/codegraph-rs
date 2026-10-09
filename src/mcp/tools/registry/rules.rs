@@ -29,15 +29,17 @@ pub(in crate::mcp::tools::registry) fn push_rules_tool(out: &mut Vec<ToolDefinit
              — every bad example must match, no good one — and say why one fails. `run`: the \
              rules over this project → findings. `score`: the rules on a labeled `corpus` → \
              precision, recall, base rate, keep/discard. `save`: a rule that passes check → \
-             .codegraph/rules/<id>.yaml, run by every later sweep.",
-            &["check", "run", "variant", "save", "score"],
+             .codegraph/rules/<id>.yaml, run by every later sweep. `judge`: record a `run` \
+             finding's `verdict` by its `id` — later runs hide fp/wontfix, and the verdicts give \
+             each rule's precision across projects.",
+            &["check", "run", "variant", "save", "score", "judge"],
         ),
     );
     props.insert(
         "yaml".into(),
         prop(
             "string",
-            "Rule YAML (one rule, a list, or `---` documents): id, severity, language, \
+            "Rule YAML (one rule, a list, or `---` documents): id, severity, provenance, language, \
              check-patterns (a tree-sitter `query`, or a weggli `pattern` for C/C++, with `where` \
              predicates resolves-to / not-resolves-to / edge-metadata {key: regex} / regex / \
              not-regex / inside / not-inside / enclosing-function {calls, calls-not, contains, \
@@ -94,6 +96,30 @@ pub(in crate::mcp::tools::registry) fn push_rules_tool(out: &mut Vec<ToolDefinit
             "run: findings listed (default: 50)",
             Value::from(50),
         ),
+    );
+    props.insert(
+        "all".into(),
+        prop_default(
+            "boolean",
+            "run: also list findings judged fp or wontfix",
+            Value::from(false),
+        ),
+    );
+    props.insert(
+        "id".into(),
+        prop(
+            "string",
+            "judge: the finding's `id` from `run` (or a unique prefix)",
+        ),
+    );
+    props.insert(
+        "verdict".into(),
+        prop_enum("string", "judge: the verdict", &["tp", "fp", "wontfix"]),
+    );
+    props.insert("note".into(), prop("string", "judge: why"));
+    props.insert(
+        "by".into(),
+        prop("string", "judge: who judges (default: mcp)"),
     );
     props.insert(
         "corpus".into(),

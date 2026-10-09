@@ -8,22 +8,12 @@ mod context;
 mod edges;
 mod engine;
 mod external;
-#[cfg(feature = "gpu")]
-mod gpu_batch;
-#[cfg(feature = "gpu")]
-mod gpu_exact;
-#[cfg(feature = "gpu")]
-mod gpu_fuzzy;
-#[cfg(feature = "gpu")]
-mod gpu_method;
 mod lookup;
-#[cfg(not(feature = "gpu"))]
 mod parallel;
 mod persist;
 mod policy;
 mod post_extract;
 mod resolution;
-#[cfg(not(feature = "gpu"))]
 mod snapshot;
 
 #[cfg(test)]

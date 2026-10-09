@@ -1,25 +1,9 @@
 //! Integration tests for the "systems ecosystems" framework resolvers
 //! (Go/Gin, Rust/Axum/Actix, Cargo workspaces, Swift/Vapor, Swift↔ObjC bridge).
 //!
-//! Ports the matching cases from:
-//! - `__tests__/frameworks.test.ts` — `goResolver.extract`,
-//!   `rustResolver.extract`, `rustResolver.resolve cargo workspace crates`,
-//!   `vaporResolver.extract`, and the go/rust/vapor cases of
-//!   "framework extractors ignore commented-out routes".
-//! - `__tests__/swift-objc-bridge-resolver.test.ts` — the full suite
-//!   (detect / claimsReference / both resolve directions). The TS file's
-//!   in-memory `ResolutionContext` fixture is reproduced as a Rust struct
-//!   implementing the trait (it is a test fixture, not a DB mock).
-//!
-//! DEFERRED (depend on modules still in flight — see
-//! `notes/frameworks-systems.md`):
-//! - `__tests__/gin-middleware-chain.test.ts` — end-to-end through
-//!   `CodeGraph.init`/`indexAll` and the `gin-middleware-chain`
-//!   synthesizer in `callback-synthesizer.ts` (resolution core + public
-//!   API wiring, both owned by other agents).
-//! - `__tests__/frameworks-integration.test.ts` "Go gRPC stub→impl
-//!   synthesis" — same end-to-end dependency (and the synthesis lives in
-//!   the callback synthesizer, not the go framework resolver).
+//! The Swift↔ObjC bridge tests use an in-memory `ResolutionContext` struct (a
+//! fixture, not a DB mock). End-to-end synthesis (gin middleware chains, Go
+//! gRPC stub→impl) is in `tests/callback_synthesizer_test.rs`.
 
 use std::collections::{HashMap, HashSet};
 

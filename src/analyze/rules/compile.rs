@@ -58,6 +58,10 @@ impl fmt::Display for LoadError {
 pub struct Rule {
     pub id: String,
     pub author: Option<String>,
+    pub provenance: Option<String>,
+    /// Hash of the rule's text (comments and blank lines left out): a
+    /// verdict records the version of the rule it judged.
+    pub version: String,
     pub description: Option<String>,
     pub severity: Severity,
     pub confidence: f64,
@@ -541,6 +545,8 @@ fn compile_rule(spec: RuleSpec, at: &RuleAt) -> Result<Rule, LoadError> {
         confidence: spec.confidence.unwrap_or_else(|| severity.confidence()),
         severity,
         author: spec.author,
+        provenance: spec.provenance,
+        version: at.locator.version(at.range),
         description: spec.description.map(|d| d.trim().to_string()),
         tags: spec.tags,
         message: spec.message,
