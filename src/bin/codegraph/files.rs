@@ -179,7 +179,7 @@ pub(crate) fn cmd_files(
                     "{}",
                     bold(&format!("\nFiles by Language ({} total):\n", files.len()))
                 );
-                // Insertion-ordered Map<lang, files> (TS `Map`).
+                // Languages in first-seen order; the stable sort below keeps it among ties.
                 let mut by_lang: Vec<(String, Vec<&FileRecord>)> = Vec::new();
                 for file in &files {
                     let lang = file.language.as_str().to_string();
@@ -207,7 +207,6 @@ pub(crate) fn cmd_files(
                 }
             }
             _ => {
-                // "tree" and unknown formats fall through to tree (TS default)
                 println!(
                     "{}",
                     bold(&format!("\nProject Structure ({} files):\n", files.len()))

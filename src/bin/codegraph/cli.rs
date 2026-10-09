@@ -169,8 +169,8 @@ pub(crate) enum Commands {
         /// Filter files matching this glob pattern
         #[arg(long, value_name = "glob")]
         pattern: Option<String>,
-        /// Output format (tree, flat, grouped)
-        #[arg(long, value_name = "format", default_value = "tree")]
+        /// Output format
+        #[arg(long, value_name = "format", default_value = "tree", value_parser = ["tree", "flat", "grouped"])]
         format: String,
         /// Maximum directory depth for tree format
         #[arg(long = "max-depth", value_name = "number")]
@@ -412,4 +412,24 @@ pub(crate) enum Commands {
     PromptHook,
     /// Print the installed CodeGraph version
     Version,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cli, Parser};
+
+    #[test]
+    fn files_rejects_an_unknown_format() {
+        // Building the full command tree needs more than a test thread's
+        // default stack in debug builds.
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(|| {
+                assert!(Cli::try_parse_from(["codegraph", "files", "--format", "tree"]).is_ok());
+                assert!(Cli::try_parse_from(["codegraph", "files", "--format", "table"]).is_err());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 }
