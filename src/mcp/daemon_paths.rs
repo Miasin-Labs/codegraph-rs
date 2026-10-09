@@ -103,54 +103,24 @@ fn pid_in_valid_range(pid: f64) -> bool {
     pid.is_finite() && pid.fract() == 0.0 && pid > 1.0 && pid <= MAX_DAEMON_PID
 }
 
-/// Parse a pidfile body. Tolerant of old-format pidfiles (plain pid that fails
-/// JSON parsing, e.g. a leading-zero decimal) so a 0.10.x daemon doesn't trip
-/// over a 0.9.x lockfile if that ever happens — we treat such a lockfile as
-/// "process is unknown version, refuse to share."
-///
-/// The legacy plain-pid branch is reached only when JSON parsing *fails*. A
-/// bare decimal such as `12345` IS valid JSON (a number), so it takes the JSON
-/// branch, fails the field checks, and decodes to `None`.
+/// Parse a pidfile body: a JSON object with numeric `pid`/`startedAt` and
+/// string `version`/`socketPath`. Anything else decodes to `None`.
 pub fn decode_lock_info(raw: &str) -> Option<DaemonLockInfo> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    let parsed = serde_json::from_str::<serde_json::Value>(raw.trim()).ok()?;
+    let pid = parsed.get("pid")?.as_f64()?;
+    let version = parsed.get("version")?.as_str()?;
+    let socket_path = parsed.get("socketPath")?.as_str()?;
+    let started_at = parsed.get("startedAt")?.as_f64()?;
+    // Reject pids that cannot be signalled safely on this platform.
+    if !pid_in_valid_range(pid) {
         return None;
     }
-    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
-        // pid + startedAt must be JSON numbers, version + socketPath must be
-        // strings.
-        let pid = parsed.get("pid").and_then(|v| v.as_f64());
-        let version = parsed.get("version").and_then(|v| v.as_str());
-        let socket_path = parsed.get("socketPath").and_then(|v| v.as_str());
-        let started_at = parsed.get("startedAt").and_then(|v| v.as_f64());
-        if let (Some(pid), Some(version), Some(socket_path), Some(started_at)) =
-            (pid, version, socket_path, started_at)
-        {
-            // Reject pids that cannot be signalled safely on this platform.
-            if !pid_in_valid_range(pid) {
-                return None;
-            }
-            return Some(DaemonLockInfo {
-                pid: pid as i64,
-                version: version.to_string(),
-                socket_path: socket_path.to_string(),
-                started_at: started_at as i64,
-            });
-        }
-        return None;
-    }
-    // Fall through to legacy plain-pid handling.
-    if let Ok(pid) = trimmed.parse::<f64>() {
-        if pid_in_valid_range(pid) {
-            return Some(DaemonLockInfo {
-                pid: pid as i64,
-                version: "unknown".to_string(),
-                socket_path: String::new(),
-                started_at: 0,
-            });
-        }
-    }
-    None
+    Some(DaemonLockInfo {
+        pid: pid as i64,
+        version: version.to_string(),
+        socket_path: socket_path.to_string(),
+        started_at: started_at as i64,
+    })
 }
 
 #[cfg(test)]
@@ -247,21 +217,11 @@ mod tests {
             decode_lock_info(&json("4294967295")).map(|i| i.pid),
             Some(u32::MAX as i64)
         );
-        // Legacy plain-pid branch gets the same range guard.
-        assert_eq!(decode_lock_info("-00123"), None);
-        assert_eq!(decode_lock_info("04294967296"), None);
     }
 
     #[test]
-    fn decode_legacy_branch_only_for_non_json_bodies() {
-        // Bare decimal is valid JSON → JSON branch → field checks fail → None
-        // (the legacy branch only fires when JSON parsing fails).
+    fn decode_rejects_a_plain_pid_body() {
         assert_eq!(decode_lock_info("12345"), None);
-        // Leading zero is NOT valid JSON → legacy plain-pid branch.
-        let legacy = decode_lock_info("00123").expect("legacy pid decodes");
-        assert_eq!(legacy.pid, 123);
-        assert_eq!(legacy.version, "unknown");
-        assert_eq!(legacy.socket_path, "");
-        assert_eq!(legacy.started_at, 0);
+        assert_eq!(decode_lock_info("00123"), None);
     }
 }
