@@ -782,11 +782,18 @@ cargo test --workspace
   `at`, and `where` predicates (`semantics.rs`): `resolves-to`/
   `not-resolves-to` (the call's resolved callee — `calls` edges matched by
   the call's start line/col, plus `external_edges` as `<pkg>::<qname>`),
+  `edge-metadata` {key: regex} (an edge of the call whose metadata matches;
+  a missing key reads as ``; an edge is named by its `referenceName`'s last
+  name, so `User::find` finds its edge to class `User`),
   `enclosing-function` {`calls`, `calls-not` (resolved callees, or the
-  callee as written when unresolved), `name-regex`, `is-test`},
+  callee as written when unresolved), `contains`/`contains-not` (a query
+  matched anywhere in the innermost function, cached per function),
+  `name-regex`, `is-test`},
   `inside`/`not-inside` (an ancestor matches a query), capture `regex`/
   `not-regex`, and `reached-from: [route|extractor|listener|message|
-  public-api]` (`server` = the first four; evidence: the call path).
+  public-api]` (`server` = the first four; evidence: the call path);
+  `entry-not: RE` leaves out routes with a middleware it matches (route
+  nodes' `decorators`; one more walk per regex).
   **Reach** (`src/analyze/bugs/reach.rs`, `Project::reach()`: computed once
   per project, shared with the compiler detector) — entries: index
   `route` nodes (any framework the index extracts), request-typed params
@@ -904,6 +911,17 @@ cargo test --workspace
   91.4%. Left out: `System.getProperty` is not a Java source (OWASP uses it
   for config), Juliet 75 (values through object streams), C 3x (aliasing
   through pointers/unions in one function).
+  `php-laravel.yaml` `laravel-unscoped-model-lookup` (IDOR, taint): a
+  controller's scalar params / `$request->input|all|validated…` reach a
+  `find|findOrFail|findOr|findMany|findSole` whose edge is `dispatch:
+  eloquent` with `eloquentScope` model (relation/local-scope/record never),
+  unless the chain narrows by a `*_id` column, the function authorizes
+  (`authorize`/`can`/`Gate::`/ownership `abort_if`/owner compare) or every
+  reaching route has `can:` middleware; Eloquent reads sanitize (a loaded
+  record's foreign keys are not input). 2026-10, hand-judged: foundations2
+  14 findings, 11 real (impersonate any user, unscoped Orion models,
+  policies, form downloads), 3 shared reference data; monica 1 (re-checked
+  in the service) — 131 before `can:` middleware counted.
   **The authoring loop** (skill: `.claude/skills/rule-author/SKILL.md`):
   a project's **saved rules** (`.codegraph/rules/*.yaml`, `saved.rs`) run on
   every `analyze rules` sweep (and `--check` with no rules named) unless
