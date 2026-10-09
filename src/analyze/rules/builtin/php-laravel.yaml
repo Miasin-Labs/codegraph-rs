@@ -3,6 +3,7 @@
 # their controller's, the FormRequests that authorize them (`authorize:`) and
 # the records they bind (`bind:$param`; `frameworks/laravel/routes/actions.rs`).
 - id: laravel-unscoped-model-lookup
+  provenance: foundations2 audit 2026-10
   description: >-
     A route handler loads a record by a key the request supplies (a route
     parameter, `$request->input(..)`, validated data) with a lookup over the
@@ -206,6 +207,7 @@
         edge-metadata: {"FormSubmission::find": {dispatch: eloquent}}
 
 - id: laravel-unscoped-route-binding
+  provenance: foundations2 audit 2026-10
   description: >-
     A route binds a controller parameter to the record its path names
     (implicit route-model binding: `Route::get('/contacts/{contact}', ..)`
@@ -293,6 +295,7 @@
           }
 
 - id: laravel-path-from-request
+  provenance: foundations2 audit 2026-10
   description: >-
     A route handler reads, sends, writes or deletes a file at a path built
     from request input (a route parameter, `$request->input(..)`) with no
