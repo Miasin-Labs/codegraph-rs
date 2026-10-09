@@ -319,7 +319,7 @@ pub(in crate::resolution::name_matcher) fn infer_local_receiver_type(
     };
 
     for index in (start_index.min(call_index)..=call_index).rev() {
-        if let Some(inferred) = lines.get(index).and_then(&match_line) {
+        if let Some(inferred) = lines.get(index).and_then(match_line) {
             return Some(inferred);
         }
     }
