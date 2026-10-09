@@ -302,6 +302,18 @@ cargo test --workspace
   `instantiates`; MCP rows say `dispatch: "eloquent"`). PHP instance calls
   with an unknown receiver no longer take the sole same-named project
   method (~36% right on monica/foundations2).
+- **PHP `f()` resolves by PHP's function-name rules, never by name guess**
+  (`resolution/php_functions.rs`, run first in `resolver/engine.rs` for refs
+  extraction marks `phpFunction` — `$this->m()` is also named bare `m`, so
+  only the marker says "function call"). `use function A\f [as g]` binds the
+  name alone; else `N\f` in namespace `N`, then global `f`; `\A\f()` is
+  absolute, `A\f()` namespace/import-relative; names compare
+  case-insensitively. Only a PHP `function` node is a target (methods of
+  anonymous classes are methods: `methods_are_top_level`); a built-in or
+  vendor helper (`empty`, `count`, `now`, `request`, `config`) stays
+  unresolved as written, for external resolution. Old-vs-new: bare calls →
+  methods 0 (were 4 monica, 1,053 foundations2, 4,947 laravel/framework, all
+  wrong); project-function edges kept (222 monica), +2,096 laravel/framework.
 - **Rust `recv.m()` resolves on the receiver's inferred type, `Type::m()` only
   on a project type named `Type`** (`name_matcher/rust_method.rs`, inference
   in `name_matcher/receiver/rust/`). A type the project doesn't define runs no

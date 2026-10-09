@@ -666,6 +666,24 @@ pub fn dropped_receiver_text(metadata: Option<&Metadata>) -> Option<&str> {
         .and_then(serde_json::Value::as_str)
 }
 
+/// Reference metadata key set on a PHP bare function call (`f()`, `\A\f()`).
+/// `$this->m()` is also named by its bare method, so only this marker tells
+/// resolution that PHP's function-name rules apply.
+pub const PHP_FUNCTION_CALL: &str = "phpFunction";
+
+/// Metadata marking a PHP bare function call.
+pub fn php_function_call_metadata() -> Metadata {
+    Metadata::from_iter([(PHP_FUNCTION_CALL.to_string(), serde_json::Value::Bool(true))])
+}
+
+/// Whether `metadata` marks a PHP bare function call.
+pub fn is_php_function_call(metadata: Option<&Metadata>) -> bool {
+    metadata
+        .and_then(|metadata| metadata.get(PHP_FUNCTION_CALL))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+}
+
 /// An edge representing a relationship between two nodes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
