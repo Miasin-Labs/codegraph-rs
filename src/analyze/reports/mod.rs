@@ -51,8 +51,7 @@
 //! `{"schemaVersion": N, "kind": "<report-kind>", "data": …}` — mirroring the
 //! engine's `codegraph_analysis::schema::Envelope` wire shape (camelCase per
 //! the CLI convention). The engine's own `Envelope` cannot be reused directly
-//! because its `kind` is the closed four-variant `PayloadKind` enum; see
-//! `notes/close-tier1-needs.md`.
+//! because its `kind` is the closed four-variant `PayloadKind` enum.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
