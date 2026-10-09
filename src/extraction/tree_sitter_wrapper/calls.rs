@@ -774,7 +774,7 @@ mod tests {
             (
                 Language::Python,
                 "a.py",
-                "def f(self):\n    self.items.append(1)\n    super().run()\n    self.go()\n    x.y()\n",
+                "def f(self):\n    self.items.append(1)\n    g().run()\n    super().go()\n    x.y()\n",
                 vec!["append", "run"],
             ),
             (
