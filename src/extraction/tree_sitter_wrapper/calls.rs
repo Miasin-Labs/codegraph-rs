@@ -48,6 +48,21 @@ impl<'a> TreeSitterExtractor<'a> {
         });
     }
 
+    fn is_js_new_expression(&self, receiver: SyntaxNode<'_>) -> bool {
+        let receiver = if receiver.kind() == "parenthesized_expression" {
+            match receiver.named_child(0) {
+                Some(inner) => inner,
+                None => return false,
+            }
+        } else {
+            receiver
+        };
+        matches!(
+            self.language,
+            Language::Typescript | Language::Tsx | Language::Javascript | Language::Jsx
+        ) && receiver.kind() == "new_expression"
+    }
+
     /// A method call on anything but a plain identifier or `self`/`this`
     /// (`v.iter().next()`, `self.map.get(k)`, `[a, b].map(f)`) is named by
     /// its bare method, and resolution must know the receiver was dropped:
@@ -572,6 +587,15 @@ impl<'a> TreeSitterExtractor<'a> {
                                     metadata = Some(dropped_receiver_metadata(None));
                                 }
                             }
+                            // JS/TS `new X(…).m()`, `(new X()).m()`: written out,
+                            // as Java's are, so resolution runs `X::m`.
+                            Some(receiver) if self.is_js_new_expression(receiver) => {
+                                let receiver = get_node_text(receiver, self.source)
+                                    .split_whitespace()
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+                                callee_name = format!("{receiver}.{method_name}");
+                            }
                             Some(receiver)
                                 if matches!(
                                     receiver.kind(),
@@ -702,6 +726,27 @@ mod tests {
                 .collect();
             assert_eq!(calls, ["helper"], "{language}: {result:#?}");
         }
+    }
+
+    /// `new X(…).m()` is written out, receiver included, for `constructed`.
+    #[test]
+    fn js_calls_on_a_constructed_object_keep_the_new_expression() {
+        let source = "function f() { new Codec(a,\n  b).encode(x); (new Codec()).decode(y); }";
+        let result = TreeSitterExtractor::new(
+            "a.ts",
+            source,
+            Some(Language::Typescript),
+            extractor_for(Language::Typescript),
+        )
+        .extract();
+        let calls: Vec<&str> = result
+            .unresolved_references
+            .iter()
+            .filter(|reference| reference.reference_kind == EdgeKind::Calls)
+            .map(|reference| reference.reference_name.as_str())
+            .collect();
+        assert!(calls.contains(&"new Codec(a, b).encode"), "{calls:?}");
+        assert!(calls.contains(&"(new Codec()).decode"), "{calls:?}");
     }
 
     /// A method call on anything but a plain identifier or `this`/`self`
