@@ -175,6 +175,31 @@ fn analyze_rules_reports_findings_through_the_index() {
     let out = run_cli(&root, &["analyze", "rules", "rules.yaml"]);
     assert!(out.status.success(), "{}", stderr_str(&out));
     assert!(stdout_str(&out).contains("src/lib.rs:19"), "{}", stdout_str(&out));
+
+    // A finding judged fp is hidden from later sweeps unless --all.
+    let id = finding["id"].as_str().unwrap();
+    let out = run_cli(&root, &["findings", "judge", id, "fp", "--note", "test"]);
+    assert!(out.status.success(), "{}", stderr_str(&out));
+    let out = run_cli(&root, &["analyze", "rules", "rules.yaml"]);
+    assert!(
+        stdout_str(&out).contains("1 judged fp or wontfix not shown"),
+        "{}",
+        stdout_str(&out)
+    );
+    let out = run_cli(&root, &["analyze", "rules", "rules.yaml", "--all"]);
+    assert!(stdout_str(&out).contains("judged fp"), "{}", stdout_str(&out));
+    let out = run_cli(
+        &root,
+        &["findings", "list", "--rule", "client-send-unvalidated", "--json"],
+    );
+    let rows: serde_json::Value = serde_json::from_str(stdout_str(&out).trim()).unwrap();
+    assert!(
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == id && row["verdict"] == "fp" && row["note"] == "test"),
+        "{rows}"
+    );
 }
 
 #[test]

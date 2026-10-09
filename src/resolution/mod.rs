@@ -11,8 +11,6 @@ pub mod external;
 pub mod foreign;
 pub mod frameworks;
 pub mod go_module;
-#[cfg(feature = "gpu")]
-pub mod gpu;
 pub mod import_resolver;
 mod jvm_scope;
 pub(crate) mod line_index;

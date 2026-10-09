@@ -58,6 +58,7 @@ pub use sources::jfc::JfcLogs;
 pub use sources::opencode::OpencodeDb;
 pub use sources::{EventSource, SourceStats, ToolCallSource};
 pub use store::{HistoryDb, HistoryError, IngestOptions, IngestReport, ensure_store_dir};
+pub(crate) use time::format_rfc3339_ms;
 
 /// The history store: `CODEGRAPH_HISTORY_DB`, else `history.db` in the
 /// machine-wide CodeGraph directory ([`crate::directory::codegraph_home`]).

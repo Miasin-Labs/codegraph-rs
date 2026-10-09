@@ -102,6 +102,7 @@ mod compiler;
 mod context;
 mod deps;
 mod files;
+mod findings;
 mod graph;
 mod history;
 mod index;
@@ -119,6 +120,7 @@ use cli::{
     Cli,
     Commands,
     DepsCommands,
+    FindingsCommands,
     HistoryCommands,
     ModelsCommands,
     ProjectsCommands,
@@ -212,6 +214,7 @@ fn record_command_telemetry(command: &Commands) {
         Commands::Analyze { .. } => "analyze",
         Commands::History { .. } => "history",
         Commands::Projects { .. } => "projects",
+        Commands::Findings { .. } => "findings",
         Commands::Deps { .. } => "deps",
         Commands::Models { .. } => "models",
         Commands::Upgrade { .. } => "upgrade",
@@ -437,6 +440,7 @@ pub(crate) async fn main() {
         Commands::Analyze { command } => cmd_analyze(command),
         Commands::History { command } => cmd_history(command),
         Commands::Projects { command, json } => projects::cmd_projects(command, json),
+        Commands::Findings { command, json } => findings::cmd_findings(command, json),
         Commands::Deps { command } => cmd_deps(command).await,
         Commands::Models { command } => models::cmd_models(command),
         Commands::Telemetry { action } => cmd_telemetry(action.as_deref()),

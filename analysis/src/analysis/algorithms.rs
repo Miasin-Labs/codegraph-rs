@@ -215,14 +215,6 @@ impl DominatorTree {
 pub fn dominator_tree(graph: &CodeGraph, root: &NodeId) -> Option<DominatorTree> {
     let root_idx = graph.resolve(root)?;
 
-    // GPU path (feature `gpu`): the immediate-dominator map is unique, so the
-    // GPU result is identical to petgraph's; only the contiguous-index layout
-    // differs, which is irrelevant — we translate back to NodeIds either way.
-    #[cfg(feature = "gpu")]
-    if let Some(tree) = gpu_dominator_tree(graph, root, root_idx) {
-        return Some(tree);
-    }
-
     let doms = dominators_simple_fast(graph.inner(), root_idx);
 
     let mut idom = HashMap::new();
@@ -238,84 +230,6 @@ pub fn dominator_tree(graph: &CodeGraph, root: &NodeId) -> Option<DominatorTree>
         }
     }
 
-    Some(DominatorTree {
-        root: root.clone(),
-        idom,
-    })
-}
-
-/// GPU immediate-dominator computation. Builds a compact 0..k index over the
-/// graph's node indices, the predecessor CSR, and a reverse-postorder
-/// numbering (host DFS), runs the parallel CHK kernel, and translates back to
-/// the stable `NodeId` idom map. Returns `None` on any GPU failure so the
-/// caller falls back to petgraph.
-#[cfg(feature = "gpu")]
-fn gpu_dominator_tree(
-    graph: &CodeGraph,
-    root: &NodeId,
-    root_idx: petgraph::graph::NodeIndex,
-) -> Option<DominatorTree> {
-    use petgraph::Direction;
-    let inner = graph.inner();
-    // Compact node index in petgraph node order.
-    let order: Vec<petgraph::graph::NodeIndex> = inner.node_indices().collect();
-    let n = order.len();
-    let mut pos: HashMap<petgraph::graph::NodeIndex, u32> = HashMap::with_capacity(n);
-    for (i, &ix) in order.iter().enumerate() {
-        pos.insert(ix, i as u32);
-    }
-    let root_c = *pos.get(&root_idx)?;
-
-    // Iterative DFS postorder from root → reverse-postorder numbers.
-    let mut visited = vec![false; n];
-    let mut post: Vec<u32> = Vec::new();
-    let mut stack = vec![(root_c, false)];
-    while let Some((u, processed)) = stack.pop() {
-        if processed {
-            post.push(u);
-            continue;
-        }
-        if visited[u as usize] {
-            continue;
-        }
-        visited[u as usize] = true;
-        stack.push((u, true));
-        for w in inner.neighbors_directed(order[u as usize], Direction::Outgoing) {
-            let wc = pos[&w];
-            if !visited[wc as usize] {
-                stack.push((wc, false));
-            }
-        }
-    }
-    let mut rpo = vec![u32::MAX; n];
-    for (i, &node) in post.iter().rev().enumerate() {
-        rpo[node as usize] = i as u32;
-    }
-
-    // Predecessor CSR over all nodes.
-    let mut pred_off = vec![0u32];
-    let mut pred = Vec::new();
-    for &ix in &order {
-        for w in inner.neighbors_directed(ix, Direction::Incoming) {
-            pred.push(pos[&w]);
-        }
-        pred_off.push(pred.len() as u32);
-    }
-
-    let idom_vec = crate::gpu_dominators::dominators_gpu(n, root_c, &pred_off, &pred, &rpo)?;
-
-    let mut idom = HashMap::new();
-    for (i, &dom) in idom_vec.iter().enumerate() {
-        if dom == u32::MAX {
-            continue; // root or unreachable
-        }
-        if let (Some(node), Some(dom_node)) = (
-            graph.node_id_for(order[i]),
-            graph.node_id_for(order[dom as usize]),
-        ) {
-            idom.insert(node.clone(), dom_node.clone());
-        }
-    }
     Some(DominatorTree {
         root: root.clone(),
         idom,
@@ -1851,7 +1765,7 @@ impl CodeGraph {
         }
 
         if inner.node_count() > 0 {
-            let ranks = self.pagerank_scores(inner);
+            let ranks = page_rank(inner, 0.85_f32, 50);
             for (idx, score) in inner.node_indices().zip(ranks.iter()) {
                 if let Some(id) = self.node_id_for(idx) {
                     pagerank.insert(id.clone(), *score as f64);
@@ -1864,54 +1778,6 @@ impl CodeGraph {
             out_degree,
             pagerank,
         }
-    }
-
-    /// PageRank scores in node-index order (damping 0.85, 50 iters).
-    ///
-    /// With feature `gpu` and a CUDA device present, runs on the GPU via a
-    /// petgraph-equivalent reverse-CSR kernel; otherwise (or on any GPU
-    /// failure) falls back to petgraph's `page_rank`. The GPU path produces
-    /// identical top-N rankings and scores within ~1e-3 (both are the same
-    /// "approximate" algorithm; f32 summation order differs).
-    fn pagerank_scores(
-        &self,
-        inner: &petgraph::stable_graph::StableDiGraph<
-            crate::nodes::NodeData,
-            crate::edges::EdgeData,
-        >,
-    ) -> Vec<f32> {
-        #[cfg(feature = "gpu")]
-        {
-            use petgraph::Direction;
-            let n = inner.node_count();
-            // Reverse-CSR (incoming) adjacency with DEDUPED predecessors —
-            // petgraph's update treats a multi-edge w⇉v as a single
-            // predecessor while counting every out-edge in outdeg[w].
-            let mut in_off: Vec<u32> = Vec::with_capacity(n + 1);
-            let mut in_pred: Vec<u32> = Vec::new();
-            let mut out_deg: Vec<f32> = vec![0.0; n];
-            in_off.push(0);
-            for v in inner.node_indices() {
-                let mut preds: Vec<u32> = inner
-                    .neighbors_directed(v, Direction::Incoming)
-                    .map(|w| w.index() as u32)
-                    .collect();
-                preds.sort_unstable();
-                preds.dedup();
-                in_pred.extend_from_slice(&preds);
-                in_off.push(in_pred.len() as u32);
-            }
-            for w in inner.node_indices() {
-                out_deg[w.index()] =
-                    inner.neighbors_directed(w, Direction::Outgoing).count() as f32;
-            }
-            if let Some(ranks) =
-                crate::gpu_pagerank::pagerank_gpu(n, &in_off, &in_pred, &out_deg, 0.85, 50)
-            {
-                return ranks;
-            }
-        }
-        page_rank(inner, 0.85_f32, 50)
     }
 
     /// Top-N functions by PageRank.
