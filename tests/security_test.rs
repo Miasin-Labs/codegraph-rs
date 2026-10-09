@@ -1,16 +1,11 @@
 //! Security Tests
 //!
-//! Port of the utils/directory-targeting cases of `__tests__/security.test.ts`:
+//! Security tests for the utils/directory layer:
 //! - FileLock (cross-process locking)
 //! - Path traversal prevention
 //! - validateProjectPath — sensitive directory blocking
-//! - Symlink resistance (unix-gated, like the TS `it.runIf` platform gates)
+//! - Symlink resistance (unix-gated)
 //! - Atomic writes
-//!
-//! The CodeGraph/MCP/extraction/db-targeting cases (Path Traversal Prevention
-//! via `getCode`, MCP Input Validation, `isSourceFile`, JSON.parse error
-//! boundaries, Symlink Cycle Detection in `scanDirectory`) are deferred to
-//! their module waves — see `rust/notes/ui.md`.
 
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -138,11 +133,6 @@ fn file_lock_release_is_idempotent() {
     // Second release should not throw
     lock.release();
 }
-
-// NOTE: "should execute async function with withLockAsync" and
-// "should release lock even if async function throws" are dropped —
-// there is no async runtime in the Rust port (PORTING.md rule 5);
-// the sync with_lock covers the same contract.
 
 // ============================================================
 // describe('Path Traversal Prevention') — ported at the utils level.

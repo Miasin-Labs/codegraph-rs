@@ -35,7 +35,9 @@
 //! must not); `--check` runs them without an index, so a rule can be tried
 //! in many permutations in seconds. Findings are
 //! [`Finding`]s of [`Detector::Rule`], ranked and reviewed
-//! (`analyze review --rules`) like the built-in detectors'.
+//! (`analyze review --rules`) like the built-in detectors', each with a
+//! stable id a person or model judges by ([`verdicts`]): judged false
+//! positives stay hidden, and the verdicts give each rule's precision.
 
 mod builtin;
 mod check;
@@ -56,6 +58,7 @@ mod tests_reached;
 #[cfg(test)]
 mod tests_rust_taint;
 mod variant;
+pub mod verdicts;
 pub mod weggli;
 
 use std::path::{Path, PathBuf};
@@ -283,7 +286,9 @@ pub fn rules_report(
         findings,
         "Rule findings are matches of YAML rules (syntax patterns with semantic predicates \
          read from the index). Confirm each by reading the code (`codegraph analyze review \
-         --rules …`); a rule that misfires is fixed by editing its patterns and examples and \
+         --rules …`) and record the verdict (`codegraph findings judge <id> tp|fp|wontfix`): \
+         later sweeps hide false positives and `codegraph findings stats` gives each rule's \
+         precision. A rule that misfires is fixed by editing its patterns and examples and \
          re-running `codegraph analyze rules --check`.",
     ))
 }
@@ -331,6 +336,7 @@ fn run(
         project.skip(&reason);
     }
     let mut findings = scan.findings;
+    verdicts::number_repeats(&mut findings);
     bugs::retain_selected(project, &mut findings, options);
     Ok((findings, scan.scanned))
 }
@@ -467,6 +473,12 @@ fn finding(
     let pattern = &rule.checks[hit.pattern];
     let (line, col) = position(file.tree, hit.at.start);
     let function = semantics.function_at(file.path, line);
+    let id = verdicts::finding_id(
+        &rule.id,
+        file.path,
+        function.map(|f| f.qualified_name.as_str()),
+        &file.source[hit.at.clone()],
+    );
     let template = pattern
         .message
         .as_deref()
@@ -551,6 +563,8 @@ fn finding(
                 confidence
             },
             evidence,
+            id: Some(id),
+            verdict: None,
         };
     }
     for (name, range) in &hit.captures {
@@ -579,5 +593,7 @@ fn finding(
         message,
         confidence,
         evidence,
+        id: Some(id),
+        verdict: None,
     }
 }

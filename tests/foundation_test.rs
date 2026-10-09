@@ -1,14 +1,5 @@
-//! Foundation Tests
-//!
-//! Port of `__tests__/foundation.test.ts` — the directory-management layer.
-//!
-//! The TS suite drives most cases through `CodeGraph.initSync` /
-//! `DatabaseConnection` / `QueryBuilder`. Those types are still being ported
-//! by the db / public-API waves, so this file covers every case that targets
-//! the already-ported `crate::directory` layer directly, simulating
-//! "initialized" the way the directory layer defines it (`.codegraph/`
-//! dir + `codegraph.db` present). The deferred cases are listed in
-//! `rust/notes/ui.md` for the db / public-API waves.
+//! Foundation Tests: the `.codegraph/` directory layer (`crate::directory`);
+//! "initialized" means `.codegraph/` + `codegraph.db` present.
 
 use std::fs;
 

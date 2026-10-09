@@ -162,6 +162,8 @@ async fn rules_tool_drives_the_rule_writing_loop() {
     let _env = env_write().await;
     let _bg = EnvVarGuard::set("CODEGRAPH_NO_BACKGROUND_SYNC", "1");
     let (dir, cg) = rules_fixture().await;
+    let verdicts = dir.path().join("findings.db");
+    let _verdicts = EnvVarGuard::set("CODEGRAPH_FINDINGS_DB", &verdicts.to_string_lossy());
     {
         let _tools = EnvVarGuard::unset("CODEGRAPH_MCP_TOOLS");
         let listed: Vec<String> = ToolHandler::new(None).get_tools().into_iter().map(|t| t.name).collect();
@@ -265,6 +267,22 @@ async fn rules_tool_drives_the_rule_writing_loop() {
     let res = handler.execute("codegraph_rules", &json!({ "action": "run" }));
     let run = res.structured_content.clone().unwrap();
     assert_eq!(run["total"], 1, "the saved rule runs: {run}");
+
+    // judge: by a prefix of the finding's id; later runs hide an fp unless `all`.
+    let id = run["findings"][0]["id"].as_str().unwrap().to_string();
+    let res = handler.execute("codegraph_rules", &json!({ "action": "judge", "id": &id[..8], "verdict": "fp" }));
+    let judged = res.structured_content.clone().unwrap();
+    rules_conforms(&judged, &rules_branch(&schema, "ruleJudge"), "judge");
+    assert_eq!((judged["id"].as_str(), judged["line"].as_u64()), (Some(id.as_str()), Some(17)));
+    let res = handler.execute("codegraph_rules", &json!({ "action": "run" }));
+    let run = res.structured_content.clone().unwrap();
+    assert_eq!((run["total"].as_u64(), run["hidden"].as_u64()), (Some(0), Some(1)), "{run}");
+    let res = handler.execute("codegraph_rules", &json!({ "action": "run", "all": true }));
+    let run = res.structured_content.clone().unwrap();
+    rules_conforms(&run, &rules_branch(&schema, "ruleRun"), "run --all");
+    assert_eq!(run["findings"][0]["verdict"], "fp", "{run}");
+    let res = handler.execute("codegraph_rules", &json!({ "action": "judge", "id": "ffffff", "verdict": "tp" }));
+    assert_eq!(res.is_error, Some(true));
     let res = handler.execute("codegraph_rules", &json!({ "action": "run", "saved": false }));
     assert_eq!(res.is_error, Some(true), "nothing to run without the saved rules");
     let res = handler.execute("codegraph_rules", &json!({ "action": "check" }));

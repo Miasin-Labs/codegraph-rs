@@ -65,6 +65,7 @@ pub use kinds::{LinkKind, ProjectStatus};
 pub use model::{Evidence, LanguageCount, Project, ProjectLink};
 pub use register::{RegisterOutcome, register_project, register_project_at};
 pub use scan::{ScanOptions, ScanReport};
+pub(crate) use store::create_private;
 pub use store::{Atlas, AtlasError, PruneReport};
 pub use write::Registered;
 

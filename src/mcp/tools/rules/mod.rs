@@ -2,11 +2,13 @@
 //! `CODEGRAPH_MCP_TOOLS`): `check` a rule's examples (no index), `run` rules
 //! over the project, `variant` a found bug into the material for a rule
 //! that sweeps for its variants, `save` a passing rule to
-//! `.codegraph/rules/` (every later sweep runs it), and `score` rules on a
-//! labeled corpus to keep them only when they beat the base rate.
+//! `.codegraph/rules/` (every later sweep runs it), `score` rules on a
+//! labeled corpus to keep them only when they beat the base rate, and
+//! `judge` a finding ([`crate::analyze::rules::verdicts`]).
 //!
-//! Not read-only: `save` writes the project's rules directory and `score`
-//! stages and indexes corpus units in a work directory. `score` is bounded
+//! Not read-only: `save` writes the project's rules directory, `score`
+//! stages and indexes corpus units in a work directory, and `run` and
+//! `judge` write the machine-wide verdict store. `score` is bounded
 //! by `wait` and resumes from its `nextCursor`; the rest are bounded by the
 //! project (rules run in-process over the index, like `analyze rules`).
 
@@ -23,6 +25,7 @@ use output::{
     EvidenceRow,
     FindingRow,
     FunctionOut,
+    JudgeOutput,
     RunOutput,
     SaveOutput,
     ScoreOutput,
@@ -36,6 +39,7 @@ use super::format::{mcp_output_budget, num_or};
 use super::output::{Trim, fitted};
 use super::schema::ToolResult;
 use crate::analyze::bugs::{BugsOptions, Detector};
+use crate::analyze::rules::verdicts::Verdict;
 use crate::analyze::rules::{
     self,
     RuleSet,
@@ -47,6 +51,7 @@ use crate::analyze::rules::{
     save_rule,
     saved_rule_texts,
     score_rules,
+    verdicts,
 };
 use crate::error::Result;
 use crate::mcp::explore_session::{ProjectState, SESSION_ARG, range_already_sent};
@@ -70,13 +75,14 @@ impl ToolHandler {
             Some("variant") => self.rules_variant(args),
             Some("save") => self.rules_save(args),
             Some("score") => self.rules_score(args),
+            Some("judge") => self.rules_judge(args),
             other => Ok(self.validation_error_result(
                 "action",
                 &format!(
                     "unknown action {}",
                     other.map_or("(none)".to_string(), |a| format!("`{a}`"))
                 ),
-                "one of check, run, variant, save, score",
+                "one of check, run, variant, save, score, judge",
                 Some("string"),
             )),
         }
@@ -206,8 +212,10 @@ impl ToolHandler {
                 .then_some(crate::deps::summaries::compose::Access::ReadOnly),
             codeql: None,
         };
-        let report = rules_report(&cg, &root, &rules, &options)
+        let mut report = rules_report(&cg, &root, &rules, &options)
             .map_err(crate::error::CodeGraphError::other)?;
+        let all = args.get("all").and_then(Value::as_bool) == Some(true);
+        let problem = verdicts::apply(&mut report, &rules, &root, all);
         let limit = clamp(num_or(args, "limit", 50.0), 1.0, 500.0) as usize;
         let total = report.findings.len();
         let findings: Vec<FindingRow> = report
@@ -221,6 +229,8 @@ impl ToolHandler {
                 function: finding.function.clone(),
                 message: finding.message.clone(),
                 evidence: evidence_rows(&finding.file, &finding.evidence),
+                id: finding.id.clone(),
+                verdict: finding.verdict.map(Verdict::as_str),
             })
             .collect();
         let payload = RunOutput {
@@ -230,14 +240,24 @@ impl ToolHandler {
             files_scanned: report.files_scanned,
             total,
             by_rule: report.by_rule.clone(),
+            hidden: report.hidden,
             omitted: total - findings.len(),
             findings,
             truncated: false,
         };
         let text = format!(
-            "{total} findings of {} rules over {} files",
+            "{total} findings of {} rules over {} files{}{}",
             rules.rules.len(),
-            report.files_scanned
+            report.files_scanned,
+            if report.hidden > 0 {
+                format!(
+                    " ({} judged fp/wontfix not shown; `all` shows them)",
+                    report.hidden
+                )
+            } else {
+                String::new()
+            },
+            problem.map(|p| format!("\n{p}")).unwrap_or_default()
         );
         let value = fitted(
             &payload,
@@ -481,6 +501,47 @@ impl ToolHandler {
         let payload = ScoreOutput::from_report(&report);
         let value = fitted(&payload, mcp_output_budget(), &[Trim::plain("rules")]);
         self.structured_result(&text, &value)
+    }
+
+    fn rules_judge(&self, args: &Map<String, Value>) -> Result<ToolResult> {
+        let id = args.get("id").and_then(Value::as_str).unwrap_or("");
+        let Some(verdict) = args
+            .get("verdict")
+            .and_then(Value::as_str)
+            .and_then(Verdict::parse)
+        else {
+            return Ok(self.validation_error_result(
+                "verdict",
+                "judge needs `id` (a `run` finding's) and `verdict`",
+                "tp, fp or wontfix",
+                Some("string"),
+            ));
+        };
+        let root = self.rules_root(args)?;
+        let note = args.get("note").and_then(Value::as_str);
+        let by = args.get("by").and_then(Value::as_str).unwrap_or("mcp");
+        match verdicts::judge(&root, id, verdict, note, by) {
+            Ok(row) => self.structured_result(
+                &format!(
+                    "{} {} {} {}:{}",
+                    row.verdict.as_str(),
+                    row.id,
+                    row.rule,
+                    row.file,
+                    row.line
+                ),
+                &JudgeOutput {
+                    schema_version: 1,
+                    kind: "ruleJudge",
+                    id: row.id,
+                    rule: row.rule,
+                    file: row.file,
+                    line: row.line,
+                    verdict: row.verdict.as_str(),
+                },
+            ),
+            Err(message) => Ok(self.error_result(&message)),
+        }
     }
 }
 

@@ -28,16 +28,11 @@ mod support;
 #[cfg(test)]
 mod tests;
 
-use exact::match_by_exact_name_ranked as exact_ranked;
-pub use exact::{match_by_exact_name, match_by_exact_name_ranked};
+pub use exact::match_by_exact_name;
 pub use file::match_by_file_path;
 use file::match_by_file_path as file_path;
-use fuzzy::match_fuzzy_hinted as fuzzy_hinted;
-pub use fuzzy::{match_fuzzy, match_fuzzy_hinted};
-use method::match_method_call_hinted as method_hinted;
-#[cfg(feature = "gpu")]
-pub(crate) use method::{capitalize_first_shared, split_method_call};
-pub use method::{match_method_call, match_method_call_hinted};
+pub use fuzzy::match_fuzzy;
+pub use method::match_method_call;
 pub use qualified::match_by_qualified_name;
 use qualified::match_by_qualified_name as qualified_name;
 pub(crate) use receiver::{infer_receiver_type_from_declaration, resolve_method_on_type};
@@ -57,44 +52,11 @@ pub use rust_path::{
 use crate::resolution::call_target;
 use crate::resolution::php_classes::{self, StaticCall};
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
-use crate::types::Node;
 
 /// Match all strategies in order of confidence
 pub fn match_reference(
     reference: &UnresolvedRef,
     context: &dyn ResolutionContext,
-) -> Option<ResolvedRef> {
-    match_reference_ranked(reference, context, None)
-}
-
-/// `match_reference` with an optional GPU-precomputed exact-name ranking
-/// (consulted only by strategy 3 — earlier strategies are unaffected).
-pub fn match_reference_ranked(
-    reference: &UnresolvedRef,
-    context: &dyn ResolutionContext,
-    ranked: Option<Option<&Node>>,
-) -> Option<ResolvedRef> {
-    match_reference_hinted(reference, context, ranked, None)
-}
-
-/// Full hint surface: `ranked` feeds strategy 3 (exact-name), `s12` feeds
-/// the method-call strategies 1+2.
-pub fn match_reference_hinted(
-    reference: &UnresolvedRef,
-    context: &dyn ResolutionContext,
-    ranked: Option<Option<&Node>>,
-    s12: Option<Option<(&Node, bool)>>,
-) -> Option<ResolvedRef> {
-    match_reference_full_hints(reference, context, ranked, s12, None)
-}
-
-/// Full hint surface incl. the strategy-4 fuzzy verdict.
-pub fn match_reference_full_hints(
-    reference: &UnresolvedRef,
-    context: &dyn ResolutionContext,
-    ranked: Option<Option<&Node>>,
-    s12: Option<Option<(&Node, bool)>>,
-    fuzzy: Option<Option<(&Node, bool)>>,
 ) -> Option<ResolvedRef> {
     // Try strategies in order of confidence
 
@@ -180,19 +142,19 @@ pub fn match_reference_full_hints(
     }
 
     // 2. Method call pattern
-    if let Some(result) = admitted(method_hinted(reference, context, s12)) {
+    if let Some(result) = admitted(match_method_call(reference, context)) {
         if !rust_call::guessed_self_recursion(reference, &result) {
             return Some(result);
         }
     }
 
     // 3. Exact name match
-    if let Some(result) = exact_ranked(reference, context, ranked) {
+    if let Some(result) = match_by_exact_name(reference, context) {
         return Some(result);
     }
 
     // 4. Fuzzy match (lowest confidence)
-    if let Some(result) = fuzzy_hinted(reference, context, fuzzy) {
+    if let Some(result) = match_fuzzy(reference, context) {
         return Some(result);
     }
 

@@ -1,29 +1,10 @@
-//! MCP daemon + proxy tests — issue #411 / #277 / #662.
+//! MCP daemon + proxy tests: lockfile arbitration, versioned hello,
+//! refcounting, idle timeout, SIGTERM with clients, stale-lock clearing,
+//! version-mismatch fallback, and parent-death detection — at the module
+//! boundary with real sockets, lockfiles and processes.
 //!
-//! Ports the daemon-side cases of:
-//! - `__tests__/mcp-daemon.test.ts` — lockfile arbitration (must-fix 1),
-//!   versioned hello, refcounting, idle timeout, SIGTERM-with-clients (#662),
-//!   stale-lock clearing, version-mismatch fallback.
-//! - `__tests__/mcp-ppid-watchdog.test.ts` — #277 parent-death detection,
-//!   exercised here against a real child process through the watchdog's
-//!   host-pid channel (the TS four-tier process tree needs the full
-//!   `serve --mcp` binary; see the note below).
-//!
-//! Test-split notes (for the orchestrator):
-//! - `__tests__/mcp-debounce-env.test.ts` targets `parseDebounceEnv` in
-//!   `src/mcp/engine.ts` → belongs to the MCP *server* agent (engine.rs).
-//! - `__tests__/mcp-catchup-gate.test.ts` targets `ToolHandler.setCatchUpGate`
-//!   in `src/mcp/tools.ts` → MCP server agent (tools.rs).
-//! - The TS daemon suite spawns the real `codegraph serve --mcp` binary
-//!   end-to-end (proxy ↔ detached daemon over a real socket). Those E2E specs
-//!   need the CLI + MCPServer wiring; this file covers the same mechanics at
-//!   the module boundary (real sockets, real lockfiles, real processes — no
-//!   mocks). The remaining E2E re-validation belongs to the wiring task (see
-//!   rust/notes/mcp-daemon.md).
-//!
-//! Everything socket-shaped is unix-gated: the Rust port has no named-pipe
-//! listener on Windows (daemon mode is unix-only for now; Windows runs the
-//! direct in-process path).
+//! Everything socket-shaped is unix-gated: there is no named-pipe listener on
+//! Windows (daemon mode is unix-only; Windows runs the direct in-process path).
 
 use std::path::Path;
 use std::time::{Duration, Instant};

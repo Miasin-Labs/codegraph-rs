@@ -73,6 +73,11 @@ pub(super) struct FindingRow {
     pub message: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<EvidenceRow>,
+    /// What `judge` takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -86,6 +91,8 @@ pub(super) struct RunOutput {
     /// Findings in all.
     pub total: usize,
     pub by_rule: BTreeMap<String, usize>,
+    /// Findings judged fp or wontfix, left out unless `all`.
+    pub hidden: usize,
     pub findings: Vec<FindingRow>,
     /// Findings not listed (past `limit` or the output budget).
     pub omitted: usize,
@@ -150,6 +157,18 @@ pub(super) struct SaveOutput {
     pub replaced: bool,
     /// Saved rules the project now has.
     pub saved: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct JudgeOutput {
+    pub schema_version: u32,
+    pub kind: &'static str,
+    pub id: String,
+    pub rule: String,
+    pub file: String,
+    pub line: u32,
+    pub verdict: &'static str,
 }
 
 #[derive(Debug, Serialize)]
@@ -272,6 +291,7 @@ pub(in crate::mcp::tools) fn rules_output_schema() -> Value {
             "filesScanned": { "type": "integer" },
             "total": { "type": "integer" },
             "byRule": { "type": "object", "additionalProperties": { "type": "integer" } },
+            "hidden": { "type": "integer" },
             "findings": {
                 "type": "array",
                 "items": {
@@ -283,7 +303,9 @@ pub(in crate::mcp::tools) fn rules_output_schema() -> Value {
                         "line": { "type": "integer" },
                         "function": { "type": "string" },
                         "message": { "type": "string" },
-                        "evidence": evidence.clone()
+                        "evidence": evidence.clone(),
+                        "id": { "type": "string" },
+                        "verdict": { "enum": ["tp", "fp", "wontfix"] }
                     },
                     "required": ["rule", "file", "line", "message"]
                 }
@@ -296,6 +318,7 @@ pub(in crate::mcp::tools) fn rules_output_schema() -> Value {
             "filesScanned",
             "total",
             "byRule",
+            "hidden",
             "findings",
             "omitted",
         ],
@@ -389,6 +412,17 @@ pub(in crate::mcp::tools) fn rules_output_schema() -> Value {
         }),
         &["id", "path", "replaced", "saved"],
     );
+    let judge = branch(
+        "ruleJudge",
+        json!({
+            "id": { "type": "string" },
+            "rule": { "type": "string" },
+            "file": { "type": "string" },
+            "line": { "type": "integer" },
+            "verdict": { "enum": ["tp", "fp", "wontfix"] }
+        }),
+        &["id", "rule", "file", "line", "verdict"],
+    );
     let count = json!({ "type": "integer" });
     let score = branch(
         "ruleScore",
@@ -447,5 +481,5 @@ pub(in crate::mcp::tools) fn rules_output_schema() -> Value {
             "elapsedMs",
         ],
     );
-    successes_or_error(vec![check, run, variant, save, score])
+    successes_or_error(vec![check, run, variant, save, score, judge])
 }

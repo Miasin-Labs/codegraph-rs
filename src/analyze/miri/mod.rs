@@ -854,6 +854,8 @@ fn finding_of(run: &RunReport, diagnostic: &MiriDiagnostic, site: &Site) -> Find
         message: format!("Miri: {} (in {source})", diagnostic.message),
         confidence: 1.0,
         evidence,
+        id: None,
+        verdict: None,
     }
 }
 

@@ -338,10 +338,6 @@ ida_mcp::mcp::Response *__fastcall ida_mcp::tools::debugger::make_response(
     );
 }
 
-// 'should resolve IDA sub callers and callees after indexAll' requires the
-// CodeGraph public API + reference resolution — deferred to the wiring wave
-// (see notes/extraction-orchestrator.md).
-
 #[tokio::test(flavor = "current_thread")]
 async fn ida_c_does_not_classify_ordinary_c_files_as_ida_dumps() {
     let code = r#"

@@ -4,10 +4,8 @@ use super::{Capability, CapabilityTree, Serialize};
 // analyze capabilities
 // =============================================================================
 
-/// Every engine capability, in display order. The engine's own
-/// `ALL_CAPABILITIES` array is private (see `notes/close-tier1-needs.md`),
-/// so the list is mirrored here — `Capability` is `#[non_exhaustive]`-free
-/// and six-variant today.
+/// Every engine capability with its display label, in display order. The
+/// engine's `ALL_CAPABILITIES` is private, so the list is mirrored here.
 const ALL_CAPABILITIES: [(Capability, &str); 6] = [
     (Capability::CallGraph, "callGraph"),
     (Capability::TypeUsage, "typeUsage"),

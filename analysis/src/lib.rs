@@ -44,18 +44,6 @@ pub mod formatting;
 pub mod framework_routes;
 pub mod frontier;
 pub mod git_env;
-#[cfg(feature = "gpu")]
-pub mod gpu_bfs;
-#[cfg(feature = "gpu")]
-pub mod gpu_cochange;
-#[cfg(feature = "gpu")]
-pub mod gpu_dominators;
-#[cfg(feature = "gpu")]
-pub mod gpu_modularity;
-#[cfg(feature = "gpu")]
-pub mod gpu_pagerank;
-#[cfg(feature = "gpu")]
-pub mod gpu_scc;
 pub mod graph;
 pub mod history;
 pub mod hll;
@@ -112,79 +100,4 @@ pub fn ensure_sufficient_stack<R>(f: impl FnOnce() -> R) -> R {
     /// switches stay rare even on deeply nested inputs.
     const STACK_GROW: usize = 8 * 1024 * 1024;
     stacker::maybe_grow(RED_ZONE, STACK_GROW, f)
-}
-
-/// Whether the CUDA runtime (driver + NVRTC) is actually loadable in this
-/// process. cudarc's NVRTC loader does not just return an error when the
-/// library is missing — it panics, and a destructor in that stack panics
-/// again during the unwind, so the process ABORTS (uncatchable by
-/// `catch_unwind`). We therefore probe both libraries with `libloading`
-/// FIRST — a plain `dlopen` that returns a `Result` — and only let the GPU
-/// path call cudarc when both are present. Cached: the answer is fixed for
-/// the process lifetime.
-#[cfg(feature = "gpu")]
-const CUDA_LIBRARY_NAMES: &[&str] = &[
-    "libcuda.so",
-    "libcuda.so.1",
-    "nvcuda.dll",
-    "cuda.dll",
-    "libcuda.dylib",
-];
-
-#[cfg(feature = "gpu")]
-const NVRTC_LIBRARY_NAMES: &[&str] = &[
-    "libnvrtc.so",
-    "libnvrtc.so.13",
-    "libnvrtc.so.12",
-    "libnvrtc.so.11",
-    "nvrtc.dll",
-    "nvrtc64.dll",
-    "nvrtc64_12.dll",
-    "nvrtc64_129.dll",
-    "nvrtc64_129_0.dll",
-    "nvrtc64_120_9.dll",
-    "nvrtc64_120_0.dll",
-    "libnvrtc.dylib",
-];
-
-#[cfg(feature = "gpu")]
-pub fn cuda_runtime_available() -> bool {
-    use std::sync::OnceLock;
-    static AVAIL: OnceLock<bool> = OnceLock::new();
-    *AVAIL.get_or_init(|| {
-        let loadable = |names: &[&str]| {
-            names
-                .iter()
-                .any(|n| unsafe { libloading::Library::new(n) }.is_ok())
-        };
-        loadable(CUDA_LIBRARY_NAMES) && loadable(NVRTC_LIBRARY_NAMES)
-    })
-}
-
-#[cfg(all(test, feature = "gpu"))]
-mod gpu_loader_tests {
-    use super::{CUDA_LIBRARY_NAMES, NVRTC_LIBRARY_NAMES};
-
-    #[test]
-    fn probes_native_cuda_names_on_linux_windows_and_macos() {
-        assert!(CUDA_LIBRARY_NAMES.contains(&"libcuda.so.1"));
-        assert!(CUDA_LIBRARY_NAMES.contains(&"nvcuda.dll"));
-        assert!(CUDA_LIBRARY_NAMES.contains(&"libcuda.dylib"));
-        assert!(NVRTC_LIBRARY_NAMES.contains(&"libnvrtc.so.12"));
-        assert!(NVRTC_LIBRARY_NAMES.contains(&"nvrtc64_129_0.dll"));
-        assert!(NVRTC_LIBRARY_NAMES.contains(&"libnvrtc.dylib"));
-    }
-}
-
-/// Run a GPU probe, returning `None` when the CUDA runtime is unavailable
-/// (checked up-front, never triggering cudarc's aborting loader) or when the
-/// inner closure itself fails. Used by every `*_gpu` entry point in this crate.
-#[cfg(feature = "gpu")]
-pub(crate) fn gpu_probe<R>(f: impl FnOnce() -> Option<R>) -> Option<R> {
-    if !cuda_runtime_available() {
-        return None;
-    }
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
-        .ok()
-        .flatten()
 }
