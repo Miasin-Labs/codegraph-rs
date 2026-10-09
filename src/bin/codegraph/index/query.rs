@@ -39,9 +39,7 @@ pub(crate) fn cmd_query(
             CodeGraph::open(&project_path, &OpenOptions::default()).map_err(|e| e.to_string())?;
 
         let limit = parse_int_js(limit_arg).unwrap_or(10).max(0) as usize;
-        // TS passes an unvalidated kind string straight to the SQL filter; an
-        // unknown kind matches no rows. NodeKind is an enum here, so an
-        // unparseable kind short-circuits to the same empty result set.
+        // An unknown kind matches no rows: short-circuit to an empty result set.
         let (kinds, kind_invalid) = match kind {
             Some(k) => match k.parse::<NodeKind>() {
                 Ok(nk) => (Some(vec![nk]), false),
@@ -89,7 +87,7 @@ pub(crate) fn cmd_query(
             // Human display only: relevance relative to the best hit (top = 100%).
             // Raw scores stack FTS bm25 + name/kind/path bonuses and routinely
             // exceed 1.0, so an absolute percent reads as nonsense like "(11012%)".
-            // JSON output keeps the raw parity-faithful score.
+            // JSON output keeps the raw score.
             let max_score = results.iter().map(|r| r.score).fold(f64::EPSILON, f64::max);
 
             for result in &results {

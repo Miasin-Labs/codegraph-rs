@@ -67,8 +67,8 @@ pub(crate) fn create_verbose_progress() -> impl Fn(&IndexProgress) {
     }
 }
 
-/// Run `indexAll` with either the verbose line logger or the shimmer renderer
-/// (TS init/index command bodies share this exact branch).
+/// Run `index_all` with either the verbose line logger or the shimmer renderer
+/// (shared by `init` and `index`).
 pub(crate) async fn run_index_all(cg: &CodeGraph, verbose: bool) -> codegraph::Result<IndexResult> {
     if verbose {
         let cb = create_verbose_progress();
@@ -210,7 +210,7 @@ pub(crate) fn print_index_result(
     }
 
     if has_errors {
-        // Insertion-ordered code → count map (TS `Map`).
+        // Error code → count, in first-seen order.
         let mut errors_by_code: Vec<(String, u64)> = Vec::new();
         for err in &result.errors {
             if err.severity == Severity::Error {

@@ -63,8 +63,8 @@ fn impact_of(
             }
         }
     }
-    // The TS Map preserved BFS insertion order; the subgraph's HashMap loses
-    // it, so emit a deterministic (filePath, startLine, name) order.
+    // The subgraph's HashMap has no stable order, so emit a deterministic
+    // (file_path, start_line, name) order.
     let mut affected: Vec<ImpactNode> = merged_nodes.into_values().collect();
     affected.sort_by(|a, b| a.2.cmp(&b.2).then(a.3.cmp(&b.3)).then(a.0.cmp(&b.0)));
     Ok((affected, edge_count, changed.into_values().collect()))

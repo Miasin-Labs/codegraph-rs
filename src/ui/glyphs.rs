@@ -114,20 +114,19 @@ mod tests {
     //! UTF-8 glyphs are written raw to stdout (see #168). The detection
     //! + ASCII fallback is the contract that prevents this.
     //!
-    //! Note: the TS suite fakes `process.platform`; Rust cannot, so the
-    //! platform-specific cases are gated with #[cfg(windows)] /
-    //! #[cfg(not(windows))] instead and only run on their real platform.
+    //! The platform cannot be faked, so platform-specific cases are gated
+    //! with #[cfg(windows)] / #[cfg(not(windows))] and only run on their
+    //! real platform.
 
     use std::sync::Mutex as StdMutex;
 
     use super::*;
 
-    /// Serializes env-mutating tests (Rust runs tests on parallel threads;
-    /// the vitest suite mutates `process.env` serially within one process).
+    /// Serializes env-mutating tests (tests run on parallel threads).
     static TEST_ENV_LOCK: StdMutex<()> = StdMutex::new(());
 
-    /// Mirrors the TS `withEnv` helper: patch env vars, reset the glyph
-    /// cache, run, then restore on drop (even on panic).
+    /// Patch env vars and reset the glyph cache; restore both on drop
+    /// (even on panic).
     struct EnvGuard {
         saved: Vec<(&'static str, Option<String>)>,
     }
@@ -167,7 +166,6 @@ mod tests {
         ("TERM", None),
     ];
 
-    // "returns false on Windows by default (mojibake-prone consoles)"
     #[cfg(windows)]
     #[test]
     fn supports_unicode_returns_false_on_windows_by_default() {
@@ -176,9 +174,8 @@ mod tests {
         assert!(!supports_unicode());
     }
 
-    // "returns true on macOS by default" + "returns true on Linux by default"
-    // (one not-windows test; the implementation has no darwin/linux split
-    // beyond TERM, which is cleared here).
+    // The implementation has no macOS/Linux split beyond TERM, which is
+    // cleared here.
     #[cfg(not(windows))]
     #[test]
     fn supports_unicode_returns_true_on_unix_by_default() {
@@ -187,7 +184,6 @@ mod tests {
         assert!(supports_unicode());
     }
 
-    // "returns false on Linux kernel console (TERM=linux)"
     #[cfg(not(windows))]
     #[test]
     fn supports_unicode_returns_false_on_linux_kernel_console() {
@@ -200,8 +196,7 @@ mod tests {
         assert!(!supports_unicode());
     }
 
-    // "respects CODEGRAPH_UNICODE=1 on Windows (opt-in escape hatch)" —
-    // the env check precedes the platform check, so this holds everywhere.
+    // The env check precedes the platform check, so this holds everywhere.
     #[test]
     fn supports_unicode_respects_codegraph_unicode_opt_in() {
         let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -209,7 +204,6 @@ mod tests {
         assert!(supports_unicode());
     }
 
-    // "respects CODEGRAPH_ASCII=1 on macOS (opt-out escape hatch)"
     #[test]
     fn supports_unicode_respects_codegraph_ascii_opt_out() {
         let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -217,7 +211,6 @@ mod tests {
         assert!(!supports_unicode());
     }
 
-    // "CODEGRAPH_ASCII takes precedence over CODEGRAPH_UNICODE"
     #[test]
     fn codegraph_ascii_takes_precedence_over_codegraph_unicode() {
         let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -228,7 +221,6 @@ mod tests {
         assert!(!supports_unicode());
     }
 
-    // "returns ASCII glyphs on Windows"
     #[cfg(windows)]
     #[test]
     fn get_glyphs_returns_ascii_glyphs_on_windows() {
@@ -242,7 +234,7 @@ mod tests {
         assert_eq!(g.dash, "-");
     }
 
-    // "returns Unicode glyphs on macOS" (any unix with TERM cleared)
+    // Any unix with TERM cleared.
     #[cfg(not(windows))]
     #[test]
     fn get_glyphs_returns_unicode_glyphs_on_unix() {
@@ -256,7 +248,6 @@ mod tests {
         assert_eq!(g.dash, "—");
     }
 
-    // "caches the result so repeated calls return the same object"
     #[test]
     fn get_glyphs_caches_the_result() {
         let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -264,9 +255,7 @@ mod tests {
         assert!(std::ptr::eq(get_glyphs(), get_glyphs()));
     }
 
-    /// Field-by-field view of a glyph set, for the parity tests below.
-    /// (The TS suite compares `Object.keys`; in Rust the struct type
-    /// already guarantees identical keys, so we assert on values.)
+    /// Field-by-field view of a glyph set, for the tests below.
     fn glyph_entries(g: &Glyphs) -> Vec<(&'static str, String)> {
         vec![
             ("ok", g.ok.to_string()),
@@ -274,22 +263,20 @@ mod tests {
             ("info", g.info.to_string()),
             ("warn", g.warn.to_string()),
             ("spinner", g.spinner.join("")),
-            ("barFilled", g.bar_filled.to_string()),
-            ("barEmpty", g.bar_empty.to_string()),
+            ("bar_filled", g.bar_filled.to_string()),
+            ("bar_empty", g.bar_empty.to_string()),
             ("rail", g.rail.to_string()),
-            ("phaseDone", g.phase_done.to_string()),
+            ("phase_done", g.phase_done.to_string()),
             ("dash", g.dash.to_string()),
-            ("hLine", g.h_line.to_string()),
-            ("treeBranch", g.tree_branch.to_string()),
-            ("treeLast", g.tree_last.to_string()),
-            ("treePipe", g.tree_pipe.to_string()),
+            ("h_line", g.h_line.to_string()),
+            ("tree_branch", g.tree_branch.to_string()),
+            ("tree_last", g.tree_last.to_string()),
+            ("tree_pipe", g.tree_pipe.to_string()),
         ]
     }
 
-    // "ASCII and Unicode sets cover the same keys" — enforced by the type
-    // system; assert both sets fill every field.
     #[test]
-    fn ascii_and_unicode_sets_cover_the_same_keys() {
+    fn ascii_and_unicode_sets_fill_every_field() {
         let ascii = glyph_entries(&ASCII_GLYPHS);
         let unicode = glyph_entries(&UNICODE_GLYPHS);
         assert_eq!(ascii.len(), unicode.len());
@@ -300,7 +287,6 @@ mod tests {
         }
     }
 
-    // "ASCII glyphs are all 7-bit ASCII"
     #[test]
     fn ascii_glyphs_are_all_7_bit_ascii() {
         for (key, value) in glyph_entries(&ASCII_GLYPHS) {
@@ -314,7 +300,6 @@ mod tests {
         }
     }
 
-    // "ASCII spinner has the same frame count as the Unicode spinner"
     #[test]
     fn ascii_spinner_has_same_frame_count_as_unicode_spinner() {
         assert_eq!(ASCII_GLYPHS.spinner.len(), UNICODE_GLYPHS.spinner.len());

@@ -535,8 +535,8 @@ pub fn write_permissions_entry(loc: Location) -> FileWrite {
             permissions.insert("allow".to_string(), Value::Array(Vec::new()));
         }
         if let Some(Value::Array(allow)) = permissions.get_mut("allow") {
-            // TS computes `jsonDeepEqual(before, allow)`; since the loop
-            // only ever appends, a length compare is equivalent.
+            // The loop only ever appends, so a length change means the list
+            // changed.
             let before_len = allow.len();
             for perm in get_codegraph_permissions() {
                 if !allow.iter().any(|p| p.as_str() == Some(perm)) {

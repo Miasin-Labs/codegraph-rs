@@ -104,8 +104,7 @@ fn read_config_text(file: &PathBuf) -> String {
     std::fs::read_to_string(file).unwrap_or_default()
 }
 
-/// Lenient JSONC parse → serde map; `{}` on anything unusable. Mirrors
-/// the TS `parse(text, errors, { allowTrailingComma: true })` reader.
+/// Lenient JSONC parse → serde map; `{}` on anything unusable.
 fn parse_config(text: &str) -> Map<String, Value> {
     if text.trim().is_empty() {
         return Map::new();
@@ -336,8 +335,7 @@ fn write_mcp_entry(loc: Location) -> FileWrite {
         Ok(r) => r,
         Err(_) => {
             // Unparseable JSONC — rebuild from the minimal seed rather
-            // than corrupting the file further (the TS jsonc-parser
-            // `modify` path is similarly defensive).
+            // than corrupting the file further.
             let seed = "{\n  \"$schema\": \"https://opencode.ai/config.json\"\n}\n";
             CstRootNode::parse(seed, &ParseOptions::default()).expect("seed config is valid JSONC")
         }

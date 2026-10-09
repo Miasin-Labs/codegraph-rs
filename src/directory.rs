@@ -1,7 +1,6 @@
 //! Directory Management
 //!
 //! Manages the `.codegraph/` directory structure for CodeGraph data.
-//! Ported from `src/directory.ts`.
 
 use std::fs;
 use std::path::{Path, PathBuf};

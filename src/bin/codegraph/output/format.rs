@@ -12,7 +12,7 @@ pub(crate) fn format_number(n: u64) -> String {
     out
 }
 
-/// JS `Number.prototype.toFixed` approximation (round half away from zero).
+/// Format with `digits` decimals, rounding half away from zero.
 pub(crate) fn js_to_fixed(value: f64, digits: u32) -> String {
     let factor = 10f64.powi(digits as i32);
     let rounded = (value * factor).round() / factor;
@@ -33,7 +33,8 @@ pub(crate) fn format_duration(ms: i64) -> String {
     format!("{minutes}m {}s", js_to_fixed(remaining_seconds, 0))
 }
 
-/// `parseInt(s, 10)` parity: optional sign + leading digit run; None == NaN.
+/// Parse the leading, optionally signed run of decimal digits, ignoring any
+/// trailing text (`"12px"` → 12); `None` when there are no digits.
 pub(crate) fn parse_int_js(s: &str) -> Option<i64> {
     let t = s.trim_start();
     let (negative, rest) = match t.as_bytes().first() {
@@ -51,7 +52,7 @@ pub(crate) fn parse_int_js(s: &str) -> Option<i64> {
         .map(|v| if negative { -v } else { v })
 }
 
-/// Epoch milliseconds (`Date.now()` parity).
+/// Epoch milliseconds.
 pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -73,7 +74,7 @@ pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-/// `new Date(ms).toISOString()` parity: `YYYY-MM-DDTHH:MM:SS.mmmZ` (UTC).
+/// UTC timestamp as `YYYY-MM-DDTHH:MM:SS.mmmZ`.
 pub(crate) fn iso_from_epoch_ms(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
     let millis = ms.rem_euclid(1000);

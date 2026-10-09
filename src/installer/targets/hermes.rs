@@ -164,8 +164,8 @@ impl AgentTarget for HermesTarget {
 fn hermes_home() -> PathBuf {
     match env::var("HERMES_HOME") {
         Ok(v) if !v.is_empty() => {
-            // `path.resolve` parity: absolutize a relative HERMES_HOME
-            // against the current working directory.
+            // Absolutize a relative HERMES_HOME against the current working
+            // directory.
             let p = PathBuf::from(&v);
             if p.is_absolute() { p } else { cwd().join(p) }
         }
@@ -246,8 +246,8 @@ fn top_level_range(lines: &[String], key: &str) -> Option<LineRange> {
     Some(LineRange { start, end })
 }
 
-// Index loops mirror the TS line-scanner's bounded `for (let i = ...)` scans;
-// the iterator+skip/take rewrite obscures the parent.start/parent.end window.
+// Index loops keep the parent.start/parent.end window explicit; an
+// iterator+skip/take rewrite obscures it.
 #[allow(clippy::needless_range_loop)]
 fn child_range(lines: &[String], parent: LineRange, child: &str) -> Option<LineRange> {
     let start_pattern = Regex::new(&format!(r"^  {}:\s*(?:#.*)?$", regex::escape(child))).unwrap();
@@ -294,7 +294,7 @@ fn child_range(lines: &[String], parent: LineRange, child: &str) -> Option<LineR
 /// before the existing items at a different indent (issue #456). This helper
 /// recognizes a `  - ` line as part of the block instead, and reports back
 /// the actual indent used by existing items so the inserter matches it.
-// Index loops mirror the TS line-scanner (see `child_range` above).
+// Index loops keep the scan window explicit (see `child_range` above).
 #[allow(clippy::needless_range_loop)]
 fn list_child_block(lines: &[String], parent: LineRange, child: &str) -> Option<ListChildBlock> {
     let start_pattern = Regex::new(&format!(r"^  {}:\s*(?:#.*)?$", regex::escape(child))).unwrap();

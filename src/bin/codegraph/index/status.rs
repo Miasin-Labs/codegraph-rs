@@ -94,8 +94,7 @@ pub(crate) fn cmd_status(path_arg: Option<&str>, json: bool) {
             let last_indexed_ms = cg.get_last_indexed_at().map_err(|e| e.to_string())?;
 
             // nodesByKind / languages: HashMap iteration order is
-            // nondeterministic, so keys are emitted alphabetically (the TS
-            // object insertion order is itself data-dependent).
+            // nondeterministic, so keys are emitted alphabetically.
             let mut kind_entries: Vec<(&String, &u64)> = stats.nodes_by_kind.iter().collect();
             kind_entries.sort_by(|a, b| a.0.cmp(b.0));
             let mut nodes_by_kind = serde_json::Map::new();
@@ -168,8 +167,7 @@ pub(crate) fn cmd_status(path_arg: Option<&str>, json: bool) {
             "  DB Size:   {} MB",
             js_to_fixed(stats.db_size_bytes as f64 / 1024.0 / 1024.0, 2)
         );
-        // Surface the active SQLite backend. (TS labels its node:sqlite
-        // backend; the Rust port reports "native" per the porting contract.)
+        // Surface the active SQLite backend.
         let backend_label = green(&format!(
             "{} {} built-in (full WAL)",
             backend.as_str(),

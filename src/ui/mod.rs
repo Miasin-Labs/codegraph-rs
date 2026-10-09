@@ -1,8 +1,4 @@
 //! Terminal UI — glyph selection and the shimmer progress display.
-//!
-//! Ported from `src/ui/` (`glyphs.ts`, `types.ts`, `shimmer-progress.ts`,
-//! `shimmer-worker.ts` — the worker is folded into `shimmer_progress.rs`
-//! as a `std::thread`).
 
 pub mod glyphs;
 pub mod shimmer_progress;

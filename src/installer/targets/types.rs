@@ -178,7 +178,7 @@ pub struct InstallOptions {
     pub prompt_hook: Option<bool>,
 }
 
-/// Contract every agent target implements (TS `AgentTarget` interface).
+/// Contract every agent target implements.
 pub trait AgentTarget: Send + Sync {
     /// Stable id; matches the `TargetId` enum.
     fn id(&self) -> TargetId;

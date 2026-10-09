@@ -1,8 +1,7 @@
-//! CodeGraph installer (port of `src/installer/`).
+//! CodeGraph installer.
 //!
 //! Multi-target: writes MCP server config + permissions for the agents
-//! the user picks. The public surface mirrors the TS `index.ts`
-//! re-exports.
+//! the user picks.
 
 pub mod config_writer;
 pub mod install;

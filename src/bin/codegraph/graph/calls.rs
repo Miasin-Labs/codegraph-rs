@@ -65,8 +65,7 @@ pub(crate) struct DefinitionGroup {
 }
 
 /// Group matched nodes into DISTINCT DEFINITIONS — one group per
-/// `(filePath, qualifiedName)` — mirroring the MCP `groupDefinitions` helper so
-/// the two surfaces answer the same question the same way. Optionally narrow to
+/// `(file_path, qualified_name)`. Optionally narrow to
 /// a `file` path/suffix first; if the filter matches nothing, keep all groups
 /// and report it via the returned `filtered_out` flag.
 pub(crate) fn group_definitions(
@@ -93,7 +92,7 @@ pub(crate) fn group_definitions(
         }
     }
 
-    // Preserve first-seen order (TS keyed a `Map`, which is insertion-ordered).
+    // Preserve first-seen order.
     let mut order: Vec<String> = Vec::new();
     let mut groups: std::collections::HashMap<String, DefinitionGroup> =
         std::collections::HashMap::new();
