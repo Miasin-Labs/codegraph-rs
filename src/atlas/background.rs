@@ -44,7 +44,7 @@ pub fn register_in_background(root: &Path) -> BackgroundRegister {
         .flatten()
         .and_then(|atlas| atlas.project_by_root(root).ok().flatten())
         .map(|project| project.last_seen_ms);
-    if !is_stale(last_seen, super::now_ms()) {
+    if !is_stale(last_seen, crate::utils::now_ms()) {
         return BackgroundRegister::Fresh;
     }
     let Some(exe) = cli_binary() else {

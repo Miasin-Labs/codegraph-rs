@@ -86,8 +86,7 @@ drupal `hook_*`/FQCN/`Class::?method`, rails `controller#action`, spring
   `docstring` truncation is 200 **chars** (TS: 200 UTF-16 units).
 - Spring resolve's TS dead code (an empty `if` block at java.ts:82–86, comment
   only) was dropped — it had no effect.
-- `Date.now()` → private `now_millis()` per file (epoch ms as `i64`).
-  PORTING.md forbids touching `utils.rs`, hence the 3-line duplication.
+- `Date.now()` → `crate::utils::now_ms()` (epoch ms as `i64`).
 - Play's `extract` consumes `crate::extraction::grammars::is_play_routes_file`
   (already ported); language of Play route nodes stays `scala`.
 

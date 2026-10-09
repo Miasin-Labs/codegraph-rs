@@ -19,7 +19,7 @@ use super::shared::{
     atomic_write_file_sync,
     get_mcp_server_config,
     home_dir,
-    remove_marked_section,
+    remove_instructions_entry,
 };
 use super::toml::{
     TomlRemoveAction,
@@ -39,7 +39,6 @@ use super::types::{
     TargetId,
     WriteResult,
 };
-use crate::installer::instructions_template::{CODEGRAPH_SECTION_END, CODEGRAPH_SECTION_START};
 
 const TOML_HEADER: &str = "mcp_servers.codegraph";
 
@@ -76,11 +75,7 @@ impl AgentTarget for CodexTarget {
 
     fn detect(&self, loc: Location) -> DetectionResult {
         if loc != Location::Global {
-            return DetectionResult {
-                installed: false,
-                already_configured: false,
-                config_path: None,
-            };
+            return DetectionResult::default();
         }
         let toml_path = toml_config_path();
         let mut already_configured = false;
@@ -114,7 +109,7 @@ impl AgentTarget for CodexTarget {
         // AGENTS.md is no longer written — the codegraph usage guidance
         // ships in the MCP server's `initialize` response (issue #529).
         // Strip a block a previous install left so an upgrade self-heals.
-        let instr_cleanup = remove_instructions_entry();
+        let instr_cleanup = remove_instructions_entry(&instructions_path());
         if instr_cleanup.action == FileAction::Removed {
             files.push(instr_cleanup);
         }
@@ -161,7 +156,7 @@ impl AgentTarget for CodexTarget {
             });
         }
 
-        files.push(remove_instructions_entry());
+        files.push(remove_instructions_entry(&instructions_path()));
 
         WriteResult {
             files,
@@ -241,15 +236,6 @@ fn write_mcp_entry() -> FileWrite {
             FileAction::Updated
         },
     }
-}
-
-/// Strip the marker-delimited CodeGraph block from `~/.codex/AGENTS.md`
-/// if a prior install wrote one. Used by both install (self-heal on
-/// upgrade) and uninstall — see issue #529.
-fn remove_instructions_entry() -> FileWrite {
-    let file = instructions_path();
-    let action = remove_marked_section(&file, CODEGRAPH_SECTION_START, CODEGRAPH_SECTION_END);
-    FileWrite { path: file, action }
 }
 
 pub static CODEX_TARGET: CodexTarget = CodexTarget;

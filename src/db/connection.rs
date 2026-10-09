@@ -9,7 +9,6 @@ use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -22,17 +21,10 @@ use crate::db::migrations::{
 };
 use crate::error::{CodeGraphError, Result};
 use crate::types::SchemaVersion;
+use crate::utils::now_ms;
 
 /// The embedded schema (copied verbatim from `src/db/schema.sql`).
 pub const SCHEMA_SQL: &str = include_str!("schema.sql");
-
-/// Epoch milliseconds (`Date.now()` parity).
-pub(crate) fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
 
 /// The active SQLite backend. Only one in the Rust port (rusqlite, bundled
 /// SQLite compiled in). Kept as a named type so `codegraph status` can still

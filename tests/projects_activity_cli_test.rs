@@ -16,8 +16,8 @@ use codegraph::history::{
     HistoryError,
     IncrementalOptions,
     RawToolCall,
-    now_ms,
 };
+use codegraph::utils::now_ms;
 use serde_json::Value;
 
 fn run(cwd: &Path, home: &Path, args: &[&str]) -> Output {

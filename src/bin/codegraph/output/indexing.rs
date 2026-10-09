@@ -1,3 +1,5 @@
+use codegraph::utils::now_ms;
+
 use super::{
     Cell,
     CodeGraph,
@@ -22,7 +24,6 @@ use super::{
     get_glyphs,
     io,
     js_to_fixed,
-    now_ms,
     write_error_log,
 };
 

@@ -14,7 +14,7 @@ use crate::atlas::{Atlas, Project};
 use crate::history::deadline::Deadline;
 use crate::history::memory::{EpisodeRow, FailureRow, IndexProbe, Queries};
 use crate::history::store::HistoryError;
-use crate::history::time::now_ms;
+use crate::utils::now_ms;
 
 /// Sessions are counted over this window.
 pub(super) const SESSIONS_WINDOW_MS: i64 = 30 * DAY_MS;

@@ -1,12 +1,11 @@
 use std::path::PathBuf;
 
-use jsonc_parser::cst::CstInputValue;
 use serde_json::json;
 
 use super::shared::{
     get_mcp_server_config,
+    has_codegraph_entry,
     home_dir,
-    is_truthy,
     nonblank_env_path,
     parse_jsonc_object,
     read_jsonc_file,
@@ -53,26 +52,6 @@ fn jetbrains_config_dir_exists() -> bool {
         .exists()
 }
 
-fn server_entry_input() -> CstInputValue {
-    CstInputValue::Object(vec![
-        (
-            "type".to_string(),
-            CstInputValue::String("stdio".to_string()),
-        ),
-        (
-            "command".to_string(),
-            CstInputValue::String("codegraph".to_string()),
-        ),
-        (
-            "args".to_string(),
-            CstInputValue::Array(vec![
-                CstInputValue::String("serve".to_string()),
-                CstInputValue::String("--mcp".to_string()),
-            ]),
-        ),
-    ])
-}
-
 pub struct CopilotJetbrainsTarget;
 
 impl AgentTarget for CopilotJetbrainsTarget {
@@ -96,21 +75,15 @@ impl AgentTarget for CopilotJetbrainsTarget {
 
     fn detect(&self, loc: Location) -> DetectionResult {
         if loc == Location::Local {
-            return DetectionResult {
-                installed: false,
-                already_configured: false,
-                config_path: None,
-            };
+            return DetectionResult::default();
         }
         let file = mcp_json_path();
-        let config = parse_jsonc_object(&read_jsonc_file(&file));
         DetectionResult {
             installed: intellij_dir().exists() || jetbrains_config_dir_exists(),
-            already_configured: config
-                .get("servers")
-                .and_then(|servers| servers.get("codegraph"))
-                .map(is_truthy)
-                .unwrap_or(false),
+            already_configured: has_codegraph_entry(
+                &parse_jsonc_object(&read_jsonc_file(&file)),
+                "servers",
+            ),
             config_path: Some(file),
         }
     }
@@ -122,15 +95,11 @@ impl AgentTarget for CopilotJetbrainsTarget {
                 notes: vec!["The JetBrains Copilot plugin has no project-local MCP config — re-run with --location=global to install.".to_string()],
             };
         }
-        let file = mcp_json_path();
-        let entry = get_mcp_server_config();
         WriteResult {
             files: vec![upsert_jsonc_entry(
-                &file,
+                &mcp_json_path(),
                 "servers",
-                "codegraph",
-                &entry,
-                server_entry_input(),
+                &get_mcp_server_config(),
             )],
             notes: vec![
                 "Restart your JetBrains IDE — the Copilot plugin only reads mcp.json on startup."
@@ -144,7 +113,7 @@ impl AgentTarget for CopilotJetbrainsTarget {
             return WriteResult::default();
         }
         WriteResult {
-            files: vec![remove_jsonc_entry(&mcp_json_path(), "servers", "codegraph")],
+            files: vec![remove_jsonc_entry(&mcp_json_path(), "servers")],
             notes: Vec::new(),
         }
     }

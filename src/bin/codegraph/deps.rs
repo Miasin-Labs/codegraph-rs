@@ -23,6 +23,7 @@ use codegraph::deps::{
     lockfile,
 };
 use codegraph::directory::is_git_checkout_root;
+use codegraph::utils::now_ms;
 use serde::Serialize;
 
 use super::{
@@ -34,7 +35,6 @@ use super::{
     format_number,
     green,
     is_initialized,
-    now_ms,
     process,
     red,
     resolve_absolute,

@@ -15,22 +15,25 @@
 //! now write `./.mcp.json` and migrate any stale `./.claude.json` entry
 //! out of the way on install and uninstall.
 
-use std::fs;
 use std::path::PathBuf;
 
 use serde_json::{Map, Value};
 
 use super::shared::{
+    MCP_SERVERS,
+    WhenEmptied,
     cwd,
     get_codegraph_permissions,
     get_mcp_server_config,
     home_dir,
-    is_truthy,
-    json_deep_equal,
+    json_config_snippet,
+    mcp_servers_configured,
     read_json_file,
-    remove_marked_section,
+    remove_instructions_entry,
+    remove_mcp_servers_entry,
     upsert_instructions_entry,
     write_json_file,
+    write_mcp_servers_entry,
 };
 use super::types::{
     AgentTarget,
@@ -42,7 +45,6 @@ use super::types::{
     TargetId,
     WriteResult,
 };
-use crate::installer::instructions_template::{CODEGRAPH_SECTION_END, CODEGRAPH_SECTION_START};
 
 fn config_dir(loc: Location) -> PathBuf {
     match loc {
@@ -99,31 +101,21 @@ impl AgentTarget for ClaudeCodeTarget {
 
     fn detect(&self, loc: Location) -> DetectionResult {
         let mcp_path = mcp_json_path(loc);
-        let config = read_json_file(&mcp_path);
-        let already_configured = config
-            .get("mcpServers")
-            .and_then(|m| m.get("codegraph"))
-            .map(is_truthy)
-            .unwrap_or(false);
-        // For "installed" we infer from the existence of either the dir
-        // (global) or the project marker file (local). Cheap and avoids
-        // shelling out to `claude --version`.
-        let installed = match loc {
-            Location::Global => config_dir(loc).exists() || mcp_path.exists(),
-            Location::Local => mcp_path.exists() || config_dir(loc).exists(),
-        };
+        // "Installed" is inferred from the config dir or the MCP file —
+        // cheap, and avoids shelling out to `claude --version`.
         DetectionResult {
-            installed,
-            already_configured,
+            installed: config_dir(loc).exists() || mcp_path.exists(),
+            already_configured: mcp_servers_configured(&mcp_path),
             config_path: Some(mcp_path),
         }
     }
 
     fn install(&self, loc: Location, opts: &InstallOptions) -> WriteResult {
-        let mut files: Vec<FileWrite> = Vec::new();
-
         // 1. MCP server entry
-        files.push(write_mcp_entry(loc));
+        let mut files = vec![write_mcp_servers_entry(
+            &mcp_json_path(loc),
+            get_mcp_server_config(),
+        )];
 
         // 1b. Migrate away any stale ./.claude.json left by a pre-#207
         // local install, so the project isn't left with two competing
@@ -176,34 +168,11 @@ impl AgentTarget for ClaudeCodeTarget {
     }
 
     fn uninstall(&self, loc: Location) -> WriteResult {
-        let mut files: Vec<FileWrite> = Vec::new();
-
         // 1. MCP server entry
-        let mcp_path = mcp_json_path(loc);
-        let mut config = read_json_file(&mcp_path);
-        let has_codegraph = config
-            .get("mcpServers")
-            .and_then(|m| m.get("codegraph"))
-            .map(is_truthy)
-            .unwrap_or(false);
-        if has_codegraph {
-            if let Some(Value::Object(servers)) = config.get_mut("mcpServers") {
-                servers.remove("codegraph");
-                if servers.is_empty() {
-                    config.remove("mcpServers");
-                }
-            }
-            write_json_file(&mcp_path, &config);
-            files.push(FileWrite {
-                path: mcp_path,
-                action: FileAction::Removed,
-            });
-        } else {
-            files.push(FileWrite {
-                path: mcp_path,
-                action: FileAction::NotFound,
-            });
-        }
+        let mut files = vec![remove_mcp_servers_entry(
+            &mcp_json_path(loc),
+            WhenEmptied::Keep,
+        )];
 
         // 1b. Also strip the codegraph entry from a legacy ./.claude.json
         // so uninstall fully reverses a pre-#207 local install.
@@ -283,7 +252,7 @@ impl AgentTarget for ClaudeCodeTarget {
         }
 
         // 3. Instructions — strip only the marker-fenced CodeGraph block.
-        files.push(remove_instructions_entry(loc));
+        files.push(remove_instructions_entry(&instructions_path(loc)));
 
         WriteResult {
             files,
@@ -292,12 +261,7 @@ impl AgentTarget for ClaudeCodeTarget {
     }
 
     fn print_config(&self, loc: Location) -> String {
-        let target = mcp_json_path(loc);
-        let snippet = serde_json::to_string_pretty(&serde_json::json!({
-            "mcpServers": { "codegraph": get_mcp_server_config() }
-        }))
-        .unwrap_or_default();
-        format!("# Add to {}\n\n{}\n", target.display(), snippet)
+        json_config_snippet(&mcp_json_path(loc), MCP_SERVERS, get_mcp_server_config())
     }
 
     fn describe_paths(&self, loc: Location) -> Vec<PathBuf> {
@@ -309,91 +273,18 @@ impl AgentTarget for ClaudeCodeTarget {
     }
 }
 
-/// Per-file write helpers, exported so the legacy `config_writer.rs`
-/// shim can call only the named operation (write_mcp_config writes ONLY
-/// the MCP entry, etc.) instead of `ClaudeCodeTarget::install()` which
-/// writes all three files. Without this split the shims silently
-/// cause side effects callers don't expect.
-pub fn write_mcp_entry(loc: Location) -> FileWrite {
-    let file = mcp_json_path(loc);
-    let mut existing = read_json_file(&file);
-    let before = existing
-        .get("mcpServers")
-        .and_then(|m| m.get("codegraph"))
-        .cloned();
-    let after = get_mcp_server_config();
-
-    if let Some(before_val) = &before {
-        if json_deep_equal(before_val, &after) {
-            // Already exactly what we'd write — preserve byte-identical file.
-            return FileWrite {
-                path: file,
-                action: FileAction::Unchanged,
-            };
-        }
-    }
-    // 'created' here means: the file itself did not exist before this
-    // write. A pre-existing MCP JSON file (`~/.claude.json` globally,
-    // `./.mcp.json` locally) containing other MCP servers (no
-    // `codegraph` key) is 'updated', not 'created' — we're adding an
-    // entry to a file that was already there. Codex uses a different
-    // idiom (empty-content => 'created') because its config.toml is
-    // ours alone to manage.
-    // Mirrors the TS chained ternary `before ? 'updated' : (exists ? 'updated'
-    // : 'created')` — the two 'updated' arms are deliberately distinct cases.
-    #[allow(clippy::if_same_then_else)]
-    let action = if before.map(|b| is_truthy(&b)).unwrap_or(false) {
-        FileAction::Updated
-    } else if file.exists() {
-        FileAction::Updated
-    } else {
-        FileAction::Created
-    };
-    if !matches!(existing.get("mcpServers"), Some(Value::Object(_))) {
-        existing.insert("mcpServers".to_string(), Value::Object(Map::new()));
-    }
-    if let Some(Value::Object(servers)) = existing.get_mut("mcpServers") {
-        servers.insert("codegraph".to_string(), after);
-    }
-    write_json_file(&file, &existing);
-    FileWrite { path: file, action }
-}
-
 /// Strip the codegraph entry from a legacy project-local
 /// `./.claude.json` (written by pre-#207 installers, which Claude Code
 /// never read). Surgical: only our `codegraph` key is removed; sibling
 /// MCP servers and any unrelated keys are preserved, and the file is
-/// deleted only when removal leaves it completely empty. Returns the
-/// file action for reporting, or `None` when there's nothing to migrate.
+/// deleted only when removal leaves it completely empty. `None` when
+/// there's nothing to migrate.
 fn cleanup_legacy_local_mcp() -> Option<FileWrite> {
-    let file = legacy_local_mcp_path();
-    if !file.exists() {
-        return None;
-    }
-    let mut config = read_json_file(&file);
-    let has_codegraph = config
-        .get("mcpServers")
-        .and_then(|m| m.get("codegraph"))
-        .map(is_truthy)
-        .unwrap_or(false);
-    if !has_codegraph {
-        return None;
-    }
-    if let Some(Value::Object(servers)) = config.get_mut("mcpServers") {
-        servers.remove("codegraph");
-        if servers.is_empty() {
-            config.remove("mcpServers");
-        }
-    }
-    if config.is_empty() {
-        let _ = fs::remove_file(&file); // ignore
-    } else {
-        write_json_file(&file, &config);
-    }
-    Some(FileWrite {
-        path: file,
-        action: FileAction::Removed,
-    })
+    Some(remove_mcp_servers_entry(
+        &legacy_local_mcp_path(),
+        WhenEmptied::Delete,
+    ))
+    .filter(|cleanup| cleanup.action == FileAction::Removed)
 }
 
 /// True when a Claude Code hook `command` is one of the auto-sync hooks
@@ -521,7 +412,7 @@ pub fn remove_prompt_hook_entry(loc: Location) -> FileWrite {
     remove_hook_commands_matching(loc, is_prompt_hook_command)
 }
 
-pub fn write_permissions_entry(loc: Location) -> FileWrite {
+fn write_permissions_entry(loc: Location) -> FileWrite {
     let file = settings_json_path(loc);
     let mut settings = read_json_file(&file);
     let created = !file.exists();
@@ -615,14 +506,6 @@ pub fn write_prompt_hook_entry(loc: Location) -> FileWrite {
             FileAction::Updated
         },
     }
-}
-
-/// Strip only the marker-delimited CodeGraph block from CLAUDE.md, preserving
-/// all user-owned content around it. Used by uninstall.
-pub fn remove_instructions_entry(loc: Location) -> FileWrite {
-    let file = instructions_path(loc);
-    let action = remove_marked_section(&file, CODEGRAPH_SECTION_START, CODEGRAPH_SECTION_END);
-    FileWrite { path: file, action }
 }
 
 pub static CLAUDE_TARGET: ClaudeCodeTarget = ClaudeCodeTarget;

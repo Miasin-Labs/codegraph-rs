@@ -23,7 +23,6 @@
 //! Ported from `src/resolution/frameworks/nestjs.ts`.
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -38,6 +37,7 @@ use crate::resolution::types::{
     UnresolvedRef,
 };
 use crate::types::{EdgeKind, Language, Node, NodeKind};
+use crate::utils::now_ms;
 
 // ---------------------------------------------------------------------------
 // Public surface — see comment at top of file. This file owns four NestJS
@@ -49,13 +49,6 @@ const HTTP_METHODS: [&str; 8] = [
     "Get", "Post", "Put", "Patch", "Delete", "Head", "Options", "All",
 ];
 const GQL_OPS: [&str; 3] = ["Query", "Mutation", "Subscription"];
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64
-}
 
 /// `nestjsResolver` — unit struct implementing [`FrameworkResolver`].
 pub struct NestjsResolver;

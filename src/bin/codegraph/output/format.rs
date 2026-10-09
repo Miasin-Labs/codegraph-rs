@@ -1,5 +1,3 @@
-use super::{SystemTime, UNIX_EPOCH};
-
 pub(crate) fn format_number(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
@@ -49,14 +47,6 @@ pub(crate) fn parse_int_js(s: &str) -> Option<i64> {
         .parse::<i64>()
         .ok()
         .map(|v| if negative { -v } else { v })
-}
-
-/// Epoch milliseconds (`Date.now()` parity).
-pub(crate) fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 /// Howard Hinnant's `civil_from_days` — days since 1970-01-01 → (y, m, d).

@@ -2,9 +2,9 @@ use std::collections::HashMap;
 
 use super::QueryBuilder;
 use super::models::NodeEdgeCount;
-use crate::db::connection::now_ms;
 use crate::error::Result;
 use crate::types::GraphStats;
+use crate::utils::now_ms;
 
 impl QueryBuilder {
     // =========================================================================

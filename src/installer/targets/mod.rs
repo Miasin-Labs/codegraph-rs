@@ -15,7 +15,6 @@ pub mod gemini;
 pub mod hermes;
 pub mod kiro;
 pub mod opencode;
-pub mod pi;
 pub mod prime;
 pub mod registry;
 pub mod shared;
