@@ -40,7 +40,11 @@ pub(crate) use method::{capitalize_first_shared, split_method_call};
 pub use method::{match_method_call, match_method_call_hinted};
 pub use qualified::match_by_qualified_name;
 use qualified::match_by_qualified_name as qualified_name;
-pub(crate) use receiver::{infer_receiver_type_from_declaration, resolve_method_on_type};
+pub(crate) use receiver::{
+    infer_receiver_type_from_declaration,
+    match_php_access,
+    resolve_method_on_type,
+};
 pub(crate) use rust_call::{rust_call_admits, rust_reference_admits};
 pub use rust_path::{
     LocalUse,

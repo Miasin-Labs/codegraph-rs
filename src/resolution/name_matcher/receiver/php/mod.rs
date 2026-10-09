@@ -13,9 +13,11 @@
 //! Eloquent call it forwards; nothing else is guessed. An untyped one is
 //! left to the name rules.
 
+mod access;
 mod chain;
 mod facts;
 
+pub(crate) use access::match_access;
 use chain::{Chain, Head, Link};
 use facts::{Binding, FileTypes, Member, ScopeKind, Written, file_types};
 
