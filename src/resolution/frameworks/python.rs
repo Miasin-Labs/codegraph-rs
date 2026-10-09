@@ -4,7 +4,6 @@
 //! Ported from `src/resolution/frameworks/python.ts`.
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -19,13 +18,7 @@ use crate::resolution::types::{
     UnresolvedRef,
 };
 use crate::types::{EdgeKind, Language, Node, NodeKind};
-
-fn now_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64
-}
+use crate::utils::now_ms;
 
 // =============================================================================
 // django
@@ -147,7 +140,7 @@ impl FrameworkResolver for DjangoResolver {
 
         let mut nodes: Vec<Node> = Vec::new();
         let mut references: Vec<UnresolvedRef> = Vec::new();
-        let now = now_millis();
+        let now = now_ms();
         let safe = strip_comments_for_regex(content, CommentLang::Python);
         // Once per file: a newline count per match was quadratic on big files.
         let line_starts = LineStarts::new(&safe);
@@ -521,7 +514,7 @@ fn extract_decorator_routes(
 ) -> FrameworkExtractionResult {
     let mut nodes: Vec<Node> = Vec::new();
     let mut references: Vec<UnresolvedRef> = Vec::new();
-    let now = now_millis();
+    let now = now_ms();
     let line_starts = LineStarts::new(content);
     for m in opts.decorator_regex.captures_iter(content) {
         let route_path = m.get(opts.path_group).map(|g| g.as_str()).unwrap_or("");
@@ -613,7 +606,7 @@ static QUOTED_PATH_RE: LazyLock<Regex> =
 fn extract_flask_restful(file_path: &str, safe: &str) -> FrameworkExtractionResult {
     let mut nodes: Vec<Node> = Vec::new();
     let mut references: Vec<UnresolvedRef> = Vec::new();
-    let now = now_millis();
+    let now = now_ms();
     let line_starts = LineStarts::new(safe);
     for m in FLASK_RESTFUL_RE.captures_iter(safe) {
         let class_name = m.get(1).unwrap().as_str();

@@ -4,7 +4,6 @@
 //! Ported from `src/resolution/frameworks/java.ts`.
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -19,13 +18,7 @@ use crate::resolution::types::{
     UnresolvedRef,
 };
 use crate::types::{EdgeKind, Language, Node, NodeKind};
-
-fn now_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64
-}
+use crate::utils::now_ms;
 
 /// TS `safe.slice(i, i + 600)` — bounded lookahead window. Byte-based here
 /// (TS sliced UTF-16 units); clamped back to a char boundary.
@@ -340,7 +333,7 @@ impl FrameworkResolver for SpringResolver {
         }
         let mut nodes: Vec<Node> = Vec::new();
         let mut references: Vec<UnresolvedRef> = Vec::new();
-        let now = now_millis();
+        let now = now_ms();
         let lang = if file_path.ends_with(".kt") {
             Language::Kotlin
         } else {
@@ -499,7 +492,7 @@ fn extract_spring_config(file_path: &str, content: &str) -> FrameworkExtractionR
     } else {
         Language::Yaml
     };
-    let now = now_millis();
+    let now = now_ms();
 
     let mut emit_leaf = |dotted_key: &str, line: u32, value_text: &str| {
         if dotted_key.is_empty() {

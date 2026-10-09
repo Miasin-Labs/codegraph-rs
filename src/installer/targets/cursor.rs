@@ -32,17 +32,19 @@
 use std::fs;
 use std::path::PathBuf;
 
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
 use super::shared::{
+    MCP_SERVERS,
+    WhenEmptied,
     atomic_write_file_sync,
     cwd,
     get_mcp_server_config,
     home_dir,
-    is_truthy,
-    json_deep_equal,
-    read_json_file,
-    write_json_file,
+    json_config_snippet,
+    mcp_servers_configured,
+    remove_mcp_servers_entry,
+    write_mcp_servers_entry,
 };
 use super::types::{
     AgentTarget,
@@ -56,11 +58,15 @@ use super::types::{
 };
 use crate::installer::instructions_template::{CODEGRAPH_SECTION_END, CODEGRAPH_SECTION_START};
 
-fn mcp_json_path(loc: Location) -> PathBuf {
+fn config_dir(loc: Location) -> PathBuf {
     match loc {
-        Location::Global => home_dir().join(".cursor").join("mcp.json"),
-        Location::Local => cwd().join(".cursor").join("mcp.json"),
+        Location::Global => home_dir().join(".cursor"),
+        Location::Local => cwd().join(".cursor"),
     }
+}
+
+fn mcp_json_path(loc: Location) -> PathBuf {
+    config_dir(loc).join("mcp.json")
 }
 
 /// Cursor "rules" file. Only meaningful for the project-local
@@ -100,29 +106,20 @@ impl AgentTarget for CursorTarget {
 
     fn detect(&self, loc: Location) -> DetectionResult {
         let mcp_path = mcp_json_path(loc);
-        let config = read_json_file(&mcp_path);
-        let already_configured = config
-            .get("mcpServers")
-            .and_then(|m| m.get("codegraph"))
-            .map(is_truthy)
-            .unwrap_or(false);
         // "Installed" heuristic: does ~/.cursor exist (global) or has the
         // user opted into a project-local cursor config dir?
-        let installed = match loc {
-            Location::Global => home_dir().join(".cursor").exists(),
-            Location::Local => cwd().join(".cursor").exists(),
-        };
         DetectionResult {
-            installed,
-            already_configured,
+            installed: config_dir(loc).exists(),
+            already_configured: mcp_servers_configured(&mcp_path),
             config_path: Some(mcp_path),
         }
     }
 
     fn install(&self, loc: Location, _opts: &InstallOptions) -> WriteResult {
-        let mut files: Vec<FileWrite> = Vec::new();
-
-        files.push(write_mcp_entry(loc));
+        let mut files = vec![write_mcp_servers_entry(
+            &mcp_json_path(loc),
+            build_cursor_mcp_config(loc),
+        )];
 
         // We no longer write `.cursor/rules/codegraph.mdc` — the codegraph
         // usage guidance ships in the MCP server's `initialize` response,
@@ -142,33 +139,10 @@ impl AgentTarget for CursorTarget {
     }
 
     fn uninstall(&self, loc: Location) -> WriteResult {
-        let mut files: Vec<FileWrite> = Vec::new();
-
-        let mcp_path = mcp_json_path(loc);
-        let mut config = read_json_file(&mcp_path);
-        let has_codegraph = config
-            .get("mcpServers")
-            .and_then(|m| m.get("codegraph"))
-            .map(is_truthy)
-            .unwrap_or(false);
-        if has_codegraph {
-            if let Some(Value::Object(servers)) = config.get_mut("mcpServers") {
-                servers.remove("codegraph");
-                if servers.is_empty() {
-                    config.remove("mcpServers");
-                }
-            }
-            write_json_file(&mcp_path, &config);
-            files.push(FileWrite {
-                path: mcp_path,
-                action: FileAction::Removed,
-            });
-        } else {
-            files.push(FileWrite {
-                path: mcp_path,
-                action: FileAction::NotFound,
-            });
-        }
+        let mut files = vec![remove_mcp_servers_entry(
+            &mcp_json_path(loc),
+            WhenEmptied::Keep,
+        )];
 
         if loc == Location::Local {
             files.push(remove_rules_entry());
@@ -181,12 +155,11 @@ impl AgentTarget for CursorTarget {
     }
 
     fn print_config(&self, loc: Location) -> String {
-        let target = mcp_json_path(loc);
-        let snippet = serde_json::to_string_pretty(&json!({
-            "mcpServers": { "codegraph": build_cursor_mcp_config(loc) }
-        }))
-        .unwrap_or_default();
-        format!("# Add to {}\n\n{}\n", target.display(), snippet)
+        json_config_snippet(
+            &mcp_json_path(loc),
+            MCP_SERVERS,
+            build_cursor_mcp_config(loc),
+        )
     }
 
     fn describe_paths(&self, loc: Location) -> Vec<PathBuf> {
@@ -213,43 +186,6 @@ fn build_cursor_mcp_config(loc: Location) -> Value {
         args.push(Value::String(path_arg));
     }
     base
-}
-
-fn write_mcp_entry(loc: Location) -> FileWrite {
-    let file = mcp_json_path(loc);
-    let mut existing = read_json_file(&file);
-    let before = existing
-        .get("mcpServers")
-        .and_then(|m| m.get("codegraph"))
-        .cloned();
-    let after = build_cursor_mcp_config(loc);
-
-    if let Some(before_val) = &before {
-        if json_deep_equal(before_val, &after) {
-            return FileWrite {
-                path: file,
-                action: FileAction::Unchanged,
-            };
-        }
-    }
-    // Mirrors the TS chained ternary `before ? 'updated' : (exists ? 'updated'
-    // : 'created')` — the two 'updated' arms are deliberately distinct cases.
-    #[allow(clippy::if_same_then_else)]
-    let action = if before.map(|b| is_truthy(&b)).unwrap_or(false) {
-        FileAction::Updated
-    } else if file.exists() {
-        FileAction::Updated
-    } else {
-        FileAction::Created
-    };
-    if !matches!(existing.get("mcpServers"), Some(Value::Object(_))) {
-        existing.insert("mcpServers".to_string(), Value::Object(Map::new()));
-    }
-    if let Some(Value::Object(servers)) = existing.get_mut("mcpServers") {
-        servers.insert("codegraph".to_string(), after);
-    }
-    write_json_file(&file, &existing);
-    FileWrite { path: file, action }
 }
 
 /// Remove the Cursor rules file on uninstall (and as a self-heal on

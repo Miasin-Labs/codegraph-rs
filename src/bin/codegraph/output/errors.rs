@@ -1,4 +1,6 @@
-use super::{ExtractionError, Path, Severity, iso_from_epoch_ms, now_ms};
+use codegraph::utils::now_ms;
+
+use super::{ExtractionError, Path, Severity, iso_from_epoch_ms};
 
 pub(crate) fn write_error_log(project_path: &Path, errors: &[ExtractionError]) {
     let cg_dir = codegraph::directory::get_codegraph_dir(project_path);

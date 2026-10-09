@@ -51,13 +51,20 @@
 //! `supports_location(Local)` returns false — Antigravity has no
 //! project-scoped config concept as of 2026-05.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use super::shared::{home_dir, is_truthy, json_deep_equal, read_json_file, write_json_file};
+use super::shared::{
+    MCP_SERVERS,
+    WhenEmptied,
+    home_dir,
+    json_config_snippet,
+    mcp_servers_configured,
+    remove_mcp_servers_entry,
+    write_mcp_servers_entry,
+};
 use super::types::{
     AgentTarget,
     DetectionResult,
@@ -172,27 +179,14 @@ impl AgentTarget for AntigravityTarget {
 
     fn detect(&self, loc: Location) -> DetectionResult {
         if loc != Location::Global {
-            return DetectionResult {
-                installed: false,
-                already_configured: false,
-                config_path: None,
-            };
+            return DetectionResult::default();
         }
         let file = preferred_mcp_config_path();
-        let config = read_json_file(&file);
-        let already_configured = config
-            .get("mcpServers")
-            .and_then(|m| m.get("codegraph"))
-            .map(is_truthy)
-            .unwrap_or(false);
-        // "Installed" heuristic: either the unified config dir, the legacy
-        // config dir, or one of the config files exists. Antigravity creates
-        // ~/.gemini/ on first launch even before MCP configs.
-        let installed =
-            unified_config_dir().exists() || legacy_config_dir().exists() || file.exists();
+        // "Installed" heuristic: the unified or the legacy config dir
+        // exists (the preferred config file lives in one of them).
         DetectionResult {
-            installed,
-            already_configured,
+            installed: unified_config_dir().exists() || legacy_config_dir().exists(),
+            already_configured: mcp_servers_configured(&file),
             config_path: Some(file),
         }
     }
@@ -207,8 +201,10 @@ impl AgentTarget for AntigravityTarget {
                 ],
             };
         }
-        let mut files: Vec<FileWrite> = Vec::new();
-        files.push(write_mcp_entry());
+        let mut files = vec![write_mcp_servers_entry(
+            &preferred_mcp_config_path(),
+            build_antigravity_entry(),
+        )];
         // If the user originally installed on the legacy path and Antigravity
         // has since migrated, strip the stale legacy entry so they don't
         // wind up with two competing codegraph configs.
@@ -225,11 +221,11 @@ impl AgentTarget for AntigravityTarget {
         if loc != Location::Global {
             return WriteResult::default();
         }
-        let mut files: Vec<FileWrite> = Vec::new();
-
-        // Remove from the preferred path.
+        // Remove from the preferred path. An emptied `{}` stays —
+        // Antigravity manages these files and a stray empty file is less
+        // surprising than a deletion.
         let preferred = preferred_mcp_config_path();
-        files.push(remove_codegraph_from_file(&preferred));
+        let mut files = vec![remove_mcp_servers_entry(&preferred, WhenEmptied::Keep)];
 
         // Also sweep the OTHER path (legacy when preferred is unified, and
         // vice versa) — handles the migration-half-state case where codegraph
@@ -239,13 +235,11 @@ impl AgentTarget for AntigravityTarget {
         } else {
             unified_mcp_config_path()
         };
-        if preferred != other {
-            let other_result = remove_codegraph_from_file(&other);
-            // Only surface the secondary file if we actually touched it —
-            // a `not-found` on a file the user never had is noise.
-            if other_result.action == FileAction::Removed {
-                files.push(other_result);
-            }
+        let other_result = remove_mcp_servers_entry(&other, WhenEmptied::Keep);
+        // Only surface the secondary file if we actually touched it —
+        // a `not-found` on a file the user never had is noise.
+        if other_result.action == FileAction::Removed {
+            files.push(other_result);
         }
 
         WriteResult {
@@ -259,12 +253,11 @@ impl AgentTarget for AntigravityTarget {
             return "# Antigravity IDE has no project-local config — use --location=global.\n"
                 .to_string();
         }
-        let file = preferred_mcp_config_path();
-        let snippet = serde_json::to_string_pretty(&json!({
-            "mcpServers": { "codegraph": build_antigravity_entry() }
-        }))
-        .unwrap_or_default();
-        format!("# Add to {}\n\n{}\n", file.display(), snippet)
+        json_config_snippet(
+            &preferred_mcp_config_path(),
+            MCP_SERVERS,
+            build_antigravity_entry(),
+        )
     }
 
     fn describe_paths(&self, loc: Location) -> Vec<PathBuf> {
@@ -273,49 +266,6 @@ impl AgentTarget for AntigravityTarget {
         }
         vec![preferred_mcp_config_path()]
     }
-}
-
-fn write_mcp_entry() -> FileWrite {
-    let file = preferred_mcp_config_path();
-    if let Some(dir) = file.parent() {
-        if !dir.exists() {
-            let _ = fs::create_dir_all(dir);
-        }
-    }
-
-    let mut existing = read_json_file(&file);
-    let before = existing
-        .get("mcpServers")
-        .and_then(|m| m.get("codegraph"))
-        .cloned();
-    let after = build_antigravity_entry();
-
-    if let Some(before_val) = &before {
-        if json_deep_equal(before_val, &after) {
-            return FileWrite {
-                path: file,
-                action: FileAction::Unchanged,
-            };
-        }
-    }
-    // Mirrors the TS chained ternary `before ? 'updated' : (exists ? 'updated'
-    // : 'created')` — the two 'updated' arms are deliberately distinct cases.
-    #[allow(clippy::if_same_then_else)]
-    let action = if before.map(|b| is_truthy(&b)).unwrap_or(false) {
-        FileAction::Updated
-    } else if file.exists() {
-        FileAction::Updated
-    } else {
-        FileAction::Created
-    };
-    if !matches!(existing.get("mcpServers"), Some(Value::Object(_))) {
-        existing.insert("mcpServers".to_string(), Value::Object(Map::new()));
-    }
-    if let Some(Value::Object(servers)) = existing.get_mut("mcpServers") {
-        servers.insert("codegraph".to_string(), after);
-    }
-    write_json_file(&file, &existing);
-    FileWrite { path: file, action }
 }
 
 /// Strip the codegraph entry from the legacy `~/.gemini/antigravity/mcp_config.json`
@@ -327,64 +277,11 @@ fn cleanup_legacy_entry() -> Option<FileWrite> {
     if preferred_mcp_config_path() != unified_mcp_config_path() {
         return None;
     }
-    let legacy = legacy_mcp_config_path();
-    if !legacy.exists() {
-        return None;
-    }
-    let mut config = read_json_file(&legacy);
-    let has_codegraph = config
-        .get("mcpServers")
-        .and_then(|m| m.get("codegraph"))
-        .map(is_truthy)
-        .unwrap_or(false);
-    if !has_codegraph {
-        return None;
-    }
-    if let Some(Value::Object(servers)) = config.get_mut("mcpServers") {
-        servers.remove("codegraph");
-        if servers.is_empty() {
-            config.remove("mcpServers");
-        }
-    }
-    write_json_file(&legacy, &config);
-    Some(FileWrite {
-        path: legacy,
-        action: FileAction::Removed,
-    })
-}
-
-fn remove_codegraph_from_file(file: &Path) -> FileWrite {
-    if !file.exists() {
-        return FileWrite {
-            path: file.to_path_buf(),
-            action: FileAction::NotFound,
-        };
-    }
-    let mut config = read_json_file(file);
-    let has_codegraph = config
-        .get("mcpServers")
-        .and_then(|m| m.get("codegraph"))
-        .map(is_truthy)
-        .unwrap_or(false);
-    if !has_codegraph {
-        return FileWrite {
-            path: file.to_path_buf(),
-            action: FileAction::NotFound,
-        };
-    }
-    if let Some(Value::Object(servers)) = config.get_mut("mcpServers") {
-        servers.remove("codegraph");
-        if servers.is_empty() {
-            config.remove("mcpServers");
-        }
-    }
-    // Leave a now-empty `{}` in place — Antigravity manages this file and
-    // a stray empty file is less surprising than a deletion.
-    write_json_file(file, &config);
-    FileWrite {
-        path: file.to_path_buf(),
-        action: FileAction::Removed,
-    }
+    Some(remove_mcp_servers_entry(
+        &legacy_mcp_config_path(),
+        WhenEmptied::Keep,
+    ))
+    .filter(|cleanup| cleanup.action == FileAction::Removed)
 }
 
 pub static ANTIGRAVITY_TARGET: AntigravityTarget = AntigravityTarget;

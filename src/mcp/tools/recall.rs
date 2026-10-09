@@ -20,8 +20,8 @@ use super::schema::ToolResult;
 use crate::error::{CodeGraphError, Result};
 use crate::history::background::{history_enabled, is_stale, spawn_background_ingest};
 use crate::history::memory::{About, RecallRequest, last_ingest_ms, recall_at};
-use crate::history::{default_history_path, now_ms, parse_duration_ms, repo_root_of};
-use crate::utils::clamp;
+use crate::history::{default_history_path, parse_duration_ms, repo_root_of};
+use crate::utils::{clamp, now_ms};
 
 /// Hard deadline of one recall (its queries are interrupted past it).
 const RECALL_DEADLINE: Duration = Duration::from_millis(250);

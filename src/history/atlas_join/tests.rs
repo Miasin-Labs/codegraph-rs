@@ -19,7 +19,7 @@ use crate::history::memory::{
 };
 use crate::history::session_start::session_start_digest_at;
 use crate::history::store::HistoryDb;
-use crate::history::time::now_ms;
+use crate::utils::now_ms;
 
 const HOUR: i64 = 3_600_000;
 

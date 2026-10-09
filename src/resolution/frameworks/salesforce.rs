@@ -31,7 +31,6 @@
 //! [`extract`]: FrameworkResolver::extract
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -45,6 +44,7 @@ use crate::resolution::types::{
     UnresolvedRef,
 };
 use crate::types::{EdgeKind, Language, Node, NodeKind};
+use crate::utils::now_ms;
 
 const APEX_MODULE_PREFIX: &str = "@salesforce/apex/";
 
@@ -57,13 +57,6 @@ static AURA_FN_RE: LazyLock<Regex> = LazyLock::new(|| {
 /// `component.get("c.serverMethod")` — Aura server-action lookups.
 static AURA_SERVER_CALL_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"\.get\(\s*["']c\.(\w+)["']\s*\)"#).expect("valid regex"));
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system time before epoch")
-        .as_millis() as i64
-}
 
 /// Member-shaped node kinds a template/markup binding may target.
 fn is_member_kind(kind: NodeKind) -> bool {

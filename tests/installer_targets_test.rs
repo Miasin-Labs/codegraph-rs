@@ -26,8 +26,6 @@ mod antigravity;
 mod claude;
 #[path = "installer_targets_test/codex.rs"]
 mod codex;
-#[path = "installer_targets_test/config_writer.rs"]
-mod config_writer;
 #[path = "installer_targets_test/contract.rs"]
 mod contract;
 #[path = "installer_targets_test/copilot_cli.rs"]
@@ -40,6 +38,8 @@ mod copilot_vscode;
 mod cursor;
 #[path = "installer_targets_test/gemini.rs"]
 mod gemini;
+#[path = "installer_targets_test/golden.rs"]
+mod golden;
 #[path = "installer_targets_test/hermes.rs"]
 mod hermes;
 #[path = "installer_targets_test/kiro.rs"]

@@ -1,7 +1,6 @@
 //! GoFrame route metadata resolver.
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -15,6 +14,7 @@ use crate::resolution::types::{
     UnresolvedRef,
 };
 use crate::types::{Language, Node, NodeKind};
+use crate::utils::now_ms;
 
 static GOFRAME_META_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"\btype\s+([A-Z]\w*)\s+struct\s*\{\s*g\.Meta\s+`([^`]*)`"#)
@@ -28,13 +28,6 @@ static GO_PACKAGE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^\s*package\s+(\w+)").expect("valid Go package regex"));
 
 pub const GOFRAME_ROUTE_MARKER: &str = "::goframe-route:";
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as i64)
-        .unwrap_or(0)
-}
 
 #[derive(Debug, Default)]
 pub struct GoFrameResolver;

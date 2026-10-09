@@ -12,14 +12,14 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use super::context::ToolHandler;
-use super::format::{is_callable_kind, mcp_output_budget, now_ms, num_or};
+use super::format::{is_callable_kind, mcp_output_budget, num_or};
 use super::output::{DiagnosticFile, DiagnosticRow, DiagnosticsOutput, Trim, fitted};
 use super::schema::ToolResult;
 use crate::codegraph::CodeGraph;
 use crate::diagnostics::{Checker, Diagnostic, DiagnosticsRun, RunStatus, Severity, check_or_poll};
 use crate::error::Result;
 use crate::types::{Node, NodeKind};
-use crate::utils::clamp;
+use crate::utils::{clamp, now_ms};
 
 impl ToolHandler {
     pub(in crate::mcp::tools) fn handle_diagnostics(

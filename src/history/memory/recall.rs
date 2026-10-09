@@ -20,7 +20,7 @@ use crate::history::atlas_join;
 use crate::history::deadline::{Deadline, is_interrupt};
 use crate::history::repo::RepoLocator;
 use crate::history::store::HistoryError;
-use crate::history::time::now_ms;
+use crate::utils::now_ms;
 
 /// What to recall.
 #[derive(Debug, Clone, PartialEq, Eq)]

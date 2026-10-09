@@ -1,7 +1,6 @@
 //! VueExtractor — port of `src/extraction/vue-extractor.ts`.
 
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
@@ -20,6 +19,7 @@ use crate::types::{
     Severity,
     UnresolvedReference,
 };
+use crate::utils::now_ms;
 
 /// Vue built-in components — skipped so a `<Transition>` / `<KeepAlive>` in the
 /// template doesn't become a phantom reference to a user component. Checked
@@ -45,13 +45,6 @@ fn kebab_to_pascal(name: &str) -> String {
             }
         })
         .collect()
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
 }
 
 fn count_newlines(s: &str) -> usize {

@@ -292,7 +292,7 @@ pub(crate) fn ensure_index(
         version: COMPILER_STATE_VERSION,
         fingerprint,
         tool_version: tool_version.to_string(),
-        created_at_ms: crate::db::connection::now_ms(),
+        created_at_ms: crate::utils::now_ms(),
         duration_ms: started.elapsed().as_millis() as u64,
         files,
     };
