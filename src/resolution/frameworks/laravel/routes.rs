@@ -304,27 +304,12 @@ fn route_nodes(file: &str, routes: &[Route]) -> Vec<Node> {
             node.end_column = route.end.column as u32;
             node.start_byte = Some(route.start_byte as u32);
             node.end_byte = Some(route.end_byte as u32);
-            node.signature = signature(route);
+            node.signature = route.name.as_ref().map(|name| format!("route('{name}')"));
             node.decorators = (!route.middleware.is_empty()).then(|| route.middleware.clone());
             node.updated_at = now;
             node
         })
         .collect()
-}
-
-/// `route('vault.show'); middleware: auth, verified` — what a reader of the
-/// route wants next to its path.
-fn signature(route: &Route) -> Option<String> {
-    let parts: Vec<String> = route
-        .name
-        .iter()
-        .map(|name| format!("route('{name}')"))
-        .chain(
-            (!route.middleware.is_empty())
-                .then(|| format!("middleware: {}", route.middleware.join(", "))),
-        )
-        .collect();
-    (!parts.is_empty()).then(|| parts.join("; "))
 }
 
 impl<'s> Scanner<'s> {
