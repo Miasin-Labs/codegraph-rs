@@ -115,7 +115,10 @@ pairs).
   is reached, within 8 resolved calls, from such an entry point (evidence:
   the path); `via-type: true` also counts a method whose type's other
   methods are (a constructor), `entry-not: '^can:'` leaves out routes with
-  a matching middleware, `unreached-confidence: 0.3` keeps unreached
+  a matching middleware, `entry-binds: param` counts only routes of the
+  function itself that load the record the `@param` capture names by the
+  key in their path (a `bind:$param` route decorator: Laravel's implicit
+  route-model binding), `unreached-confidence: 0.3` keeps unreached
   matches ranked lower instead of dropping them. Unresolved means not
   reached. In examples, calls resolve as written unless the example's
   `resolves: {self.send: Client::send}` maps them (`edge-metadata:

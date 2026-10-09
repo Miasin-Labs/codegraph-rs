@@ -92,7 +92,8 @@ pub(super) trait Semantics {
     /// says (unknown counts as not reached).
     /// With `via_type`, a method also counts when another method of its
     /// type is reached; entries with middleware `entry_not`
-    /// matches do not count.
+    /// matches do not count; with `binds`, only routes of the function
+    /// itself that bind that parameter count.
     fn reached_from(
         &self,
         file: &FileInput,
@@ -100,6 +101,7 @@ pub(super) trait Semantics {
         kinds: &[EntryKind],
         via_type: bool,
         entry_not: Option<&regex::Regex>,
+        binds: Option<&str>,
     ) -> Option<ReachProof>;
     /// Names the call node `call` resolves to (empty when unresolved).
     fn call_targets(&self, file: &FileInput, rules: &LangRules, call: Node) -> Vec<String>;
@@ -183,7 +185,8 @@ impl SyntaxSemantics<'_> {
 }
 
 impl Semantics for SyntaxSemantics<'_> {
-    /// The example's `reached` stands for entries `entry_not` leaves in.
+    /// The example's `reached` stands for entries `entry_not` leaves in
+    /// (and that bind the parameter `binds` names).
     fn reached_from(
         &self,
         _: &FileInput,
@@ -191,6 +194,7 @@ impl Semantics for SyntaxSemantics<'_> {
         kinds: &[EntryKind],
         _: bool,
         _: Option<&regex::Regex>,
+        _: Option<&str>,
     ) -> Option<ReachProof> {
         let kind = kinds.iter().find(|kind| self.reached.contains(kind))?;
         Some(ReachProof {
@@ -477,9 +481,24 @@ impl Semantics for IndexSemantics<'_> {
         kinds: &[EntryKind],
         via_type: bool,
         entry_not: Option<&regex::Regex>,
+        binds: Option<&str>,
     ) -> Option<ReachProof> {
         let span = self.function_at(file.path, line)?;
         let reach = self.project.reach();
+        if let Some(param) = binds {
+            let entry = reach.binding_route(&span.id, kinds, param, entry_not)?;
+            return Some(ReachProof {
+                note: format!(
+                    "{} binds `{param}` to a record it loads by the path's key",
+                    entry.text()
+                ),
+                path: vec![Evidence {
+                    file: entry.file.clone(),
+                    line: entry.line,
+                    note: format!("entry point: {}", entry.text()),
+                }],
+            });
+        }
         let direct = match entry_not {
             Some(regex) => reach.reached_from_excluding(self.project, &span.id, kinds, regex),
             None => reach.reached_from(&span.id, kinds),

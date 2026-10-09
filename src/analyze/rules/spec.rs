@@ -246,7 +246,7 @@ impl TaintPatternSpec {
 /// (`capture` + one of `regex`, `not-regex`, `resolves-to`,
 /// `not-resolves-to`, `edge-metadata`), `enclosing-function`, `inside`/`not-inside`
 /// (optionally with `capture`), or `reached-from` (optionally with
-/// `unreached-confidence`).
+/// `via-type`, `entry-not`, `entry-binds`, `unreached-confidence`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct PredicateSpec {
@@ -269,6 +269,12 @@ pub struct PredicateSpec {
     /// regex matches (`^can:` for `can:view,post`) do not count.
     #[serde(default)]
     pub entry_not: Option<String>,
+    /// With `reached-from`: only routes that dispatch to the function
+    /// itself and bind the parameter this capture names to a record they
+    /// load by the path's key from the whole table (a route decorator
+    /// `bind:<parameter>`, which framework route extractors write).
+    #[serde(default)]
+    pub entry_binds: Option<String>,
     #[serde(default)]
     pub capture: Option<String>,
     #[serde(default)]

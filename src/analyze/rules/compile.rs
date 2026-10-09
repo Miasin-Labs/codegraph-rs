@@ -249,6 +249,9 @@ pub enum PredicateKind {
         via_type: bool,
         /// Entries with middleware it matches do not count.
         entry_not: Option<Regex>,
+        /// Only routes of the function itself that bind the parameter this
+        /// capture names.
+        binds: Option<String>,
         unreached_confidence: Option<f64>,
     },
 }
@@ -1439,8 +1442,8 @@ fn compile_predicate(
                  not-resolves-to: RE}`, `{capture: X, edge-metadata: {KEY: RE, …}}`, \
                  `{enclosing-function: {calls|calls-not|name-regex: RE, contains|contains-not: \
                  QUERY, is-test: BOOL}}`, `{inside|not-inside: QUERY, capture: X (optional)}`, \
-                 `{reached-from: [KIND…], via-type: BOOL, entry-not: RE, unreached-confidence: \
-                 0..1 (all optional)}`";
+                 `{reached-from: [KIND…], via-type: BOOL, entry-not: RE, entry-binds: CAPTURE, \
+                 unreached-confidence: 0..1 (all optional)}`";
     if spec.unreached_confidence.is_some() && spec.reached_from.is_none() {
         return Err(format!(
             "{prefix}: `unreached-confidence` goes with `reached-from` (the confidence of a \
@@ -1450,6 +1453,12 @@ fn compile_predicate(
     if spec.entry_not.is_some() && spec.reached_from.is_none() {
         return Err(format!(
             "{prefix}: `entry-not` goes with `reached-from` (the entry points that do not count)"
+        ));
+    }
+    if spec.entry_binds.is_some() && spec.reached_from.is_none() {
+        return Err(format!(
+            "{prefix}: `entry-binds` goes with `reached-from` (the routes that bind the \
+             parameter)"
         ));
     }
     if spec.via_type.is_some() && spec.reached_from.is_none() {
@@ -1493,6 +1502,10 @@ fn compile_predicate(
         if let Some(entry_not) = &spec.entry_not {
             label.push_str(&format!(", entry-not: {entry_not}"));
         }
+        if let Some(binds) = &spec.entry_binds {
+            check_capture(binds)?;
+            label.push_str(&format!(", entry-binds: {binds}"));
+        }
         if let Some(confidence) = spec.unreached_confidence {
             label.push_str(&format!(", unreached-confidence: {confidence}"));
         }
@@ -1507,6 +1520,7 @@ fn compile_predicate(
                     .as_deref()
                     .map(|r| regex("entry-not", r))
                     .transpose()?,
+                binds: spec.entry_binds,
                 unreached_confidence: spec.unreached_confidence,
             },
         });
