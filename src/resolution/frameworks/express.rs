@@ -1,7 +1,6 @@
 //! Express/Node.js Framework Resolver
 //!
 //! Handles Express and general Node.js patterns.
-//! Ported from `src/resolution/frameworks/express.ts`.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -53,7 +52,7 @@ fn match_delim(s: &str, open: usize, oc: u8, cc: u8) -> Option<usize> {
                 }
                 i += 1;
             }
-            i += 1; // step past the closing quote (mirrors the TS for-loop i++)
+            i += 1; // step past the closing quote
             continue;
         }
         if ch == oc {
@@ -141,7 +140,7 @@ static RESERVED_CALLS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     .collect()
 });
 
-/// `expressResolver` — unit struct implementing [`FrameworkResolver`].
+/// Express / Node.js framework resolver.
 pub struct ExpressResolver;
 
 const EXPRESS_LANGUAGES: [Language; 2] = [Language::Javascript, Language::Typescript];
@@ -162,7 +161,7 @@ impl FrameworkResolver for ExpressResolver {
                 let deps = merged_deps(&pkg);
                 if ["express", "fastify", "koa", "hapi"]
                     .iter()
-                    .any(|k| dep_truthy(&deps, k))
+                    .any(|k| deps.contains_key(*k))
                 {
                     return true;
                 }
@@ -358,14 +357,14 @@ impl FrameworkResolver for ExpressResolver {
     }
 }
 
-/// TS `/\.(m?js|tsx?|cjs)$/` — the file extensions the extractor runs on.
+/// The file extensions the extractor runs on.
 fn has_js_extension(file_path: &str) -> bool {
     [".js", ".mjs", ".cjs", ".ts", ".tsx"]
         .iter()
         .any(|ext| file_path.ends_with(ext))
 }
 
-/// `{ ...pkg.dependencies, ...pkg.devDependencies }`
+/// `dependencies` and `devDependencies` merged into one map.
 fn merged_deps(pkg: &serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
     let mut deps = serde_json::Map::new();
     for key in ["dependencies", "devDependencies"] {
@@ -376,17 +375,6 @@ fn merged_deps(pkg: &serde_json::Value) -> serde_json::Map<String, serde_json::V
         }
     }
     deps
-}
-
-/// JS truthiness check on a dependency entry (`if (deps.express)`).
-fn dep_truthy(deps: &serde_json::Map<String, serde_json::Value>, key: &str) -> bool {
-    match deps.get(key) {
-        None | Some(serde_json::Value::Null) => false,
-        Some(serde_json::Value::Bool(b)) => *b,
-        Some(serde_json::Value::Number(n)) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
-        Some(serde_json::Value::String(s)) => !s.is_empty(),
-        Some(_) => true,
-    }
 }
 
 /// Check if a name looks like middleware
@@ -413,7 +401,7 @@ fn is_middleware_name(name: &str) -> bool {
     MIDDLEWARE_PATTERNS.iter().any(|p| p.is_match(name))
 }
 
-/// TS `name.replace(/Middleware$/i, '')`
+/// Strip a case-insensitive trailing `Middleware`.
 fn strip_middleware_suffix(name: &str) -> String {
     static SUFFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)Middleware$").unwrap());
     SUFFIX.replace(name, "").into_owned()
@@ -522,5 +510,52 @@ fn comment_lang(lang: Language) -> CommentLang {
     match lang {
         Language::Typescript => CommentLang::Typescript,
         _ => CommentLang::Javascript,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resolution::types::ImportMapping;
+
+    struct PackageOnly(&'static str);
+
+    impl ResolutionContext for PackageOnly {
+        fn get_nodes_in_file(&self, _: &str) -> Vec<Node> {
+            Vec::new()
+        }
+        fn get_nodes_by_name(&self, _: &str) -> Vec<Node> {
+            Vec::new()
+        }
+        fn get_nodes_by_qualified_name(&self, _: &str) -> Vec<Node> {
+            Vec::new()
+        }
+        fn get_nodes_by_kind(&self, _: NodeKind) -> Vec<Node> {
+            Vec::new()
+        }
+        fn get_nodes_by_lower_name(&self, _: &str) -> Vec<Node> {
+            Vec::new()
+        }
+        fn file_exists(&self, path: &str) -> bool {
+            path == "package.json"
+        }
+        fn read_file(&self, path: &str) -> Option<String> {
+            (path == "package.json").then(|| self.0.to_string())
+        }
+        fn get_project_root(&self) -> &str {
+            "/test"
+        }
+        fn get_all_files(&self) -> Vec<String> {
+            vec!["package.json".to_string()]
+        }
+        fn get_import_mappings(&self, _: &str, _: Language) -> Vec<ImportMapping> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn detects_dependency_with_empty_version_range() {
+        let ctx = PackageOnly(r#"{ "dependencies": { "express": "" } }"#);
+        assert!(ExpressResolver.detect(&ctx));
     }
 }

@@ -2,8 +2,6 @@
 //!
 //! Handles Svelte component references, Svelte 5 runes,
 //! store auto-subscriptions, and SvelteKit route/module patterns.
-//!
-//! Ported from `src/resolution/frameworks/svelte.ts`.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -62,7 +60,7 @@ const SVELTEKIT_MODULE_PREFIXES: [&str; 9] = [
     "$env/dynamic/public",
 ];
 
-/// `svelteResolver` — unit struct implementing [`FrameworkResolver`].
+/// Svelte / SvelteKit framework resolver.
 pub struct SvelteResolver;
 
 const SVELTE_LANGUAGES: [Language; 1] = [Language::Svelte];
@@ -83,7 +81,7 @@ impl FrameworkResolver for SvelteResolver {
                 let deps = merged_deps(&pkg);
                 if ["svelte", "@sveltejs/kit"]
                     .iter()
-                    .any(|k| dep_truthy(&deps, k))
+                    .any(|k| deps.contains_key(*k))
                 {
                     return true;
                 }
@@ -229,7 +227,7 @@ impl FrameworkResolver for SvelteResolver {
     }
 }
 
-/// `{ ...pkg.dependencies, ...pkg.devDependencies }`
+/// `dependencies` and `devDependencies` merged into one map.
 fn merged_deps(pkg: &serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
     let mut deps = serde_json::Map::new();
     for key in ["dependencies", "devDependencies"] {
@@ -240,17 +238,6 @@ fn merged_deps(pkg: &serde_json::Value) -> serde_json::Map<String, serde_json::V
         }
     }
     deps
-}
-
-/// JS truthiness check on a dependency entry.
-fn dep_truthy(deps: &serde_json::Map<String, serde_json::Value>, key: &str) -> bool {
-    match deps.get(key) {
-        None | Some(serde_json::Value::Null) => false,
-        Some(serde_json::Value::Bool(b)) => *b,
-        Some(serde_json::Value::Number(n)) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
-        Some(serde_json::Value::String(s)) => !s.is_empty(),
-        Some(_) => true,
-    }
 }
 
 /// Check if a reference name is a Svelte rune

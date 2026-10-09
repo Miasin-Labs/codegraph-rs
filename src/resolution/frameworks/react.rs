@@ -1,7 +1,6 @@
 //! React Framework Resolver
 //!
 //! Handles React and Next.js patterns.
-//! Ported from `src/resolution/frameworks/react.ts`.
 
 use std::cell::OnceCell;
 use std::collections::HashSet;
@@ -28,8 +27,7 @@ fn now_ms() -> i64 {
         .as_millis() as i64
 }
 
-/// `content[start..start+window]` clamped to length and char boundaries
-/// (TS `String.slice` windows; byte-based here, see notes/frameworks-js.md).
+/// `content[start..start+window]` clamped to length and char boundaries.
 fn window_after(content: &str, start: usize, window: usize) -> &str {
     let mut end = (start + window).min(content.len());
     while end > start && !content.is_char_boundary(end) {
@@ -38,7 +36,7 @@ fn window_after(content: &str, start: usize, window: usize) -> &str {
     &content[start..end]
 }
 
-/// `reactResolver` — unit struct implementing [`FrameworkResolver`].
+/// React / Next.js framework resolver.
 pub struct ReactResolver;
 
 const REACT_LANGUAGES: [Language; 2] = [Language::Javascript, Language::Typescript];
@@ -59,7 +57,7 @@ impl FrameworkResolver for ReactResolver {
                 let deps = merged_deps(&pkg);
                 if ["react", "next", "react-native"]
                     .iter()
-                    .any(|k| dep_truthy(&deps, k))
+                    .any(|k| deps.contains_key(*k))
                 {
                     return true;
                 }
@@ -360,7 +358,7 @@ impl FrameworkResolver for ReactResolver {
     }
 }
 
-/// `{ ...pkg.dependencies, ...pkg.devDependencies }`
+/// `dependencies` and `devDependencies` merged into one map.
 fn merged_deps(pkg: &serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
     let mut deps = serde_json::Map::new();
     for key in ["dependencies", "devDependencies"] {
@@ -371,17 +369,6 @@ fn merged_deps(pkg: &serde_json::Value) -> serde_json::Map<String, serde_json::V
         }
     }
     deps
-}
-
-/// JS truthiness check on a dependency entry.
-fn dep_truthy(deps: &serde_json::Map<String, serde_json::Value>, key: &str) -> bool {
-    match deps.get(key) {
-        None | Some(serde_json::Value::Null) => false,
-        Some(serde_json::Value::Bool(b)) => *b,
-        Some(serde_json::Value::Number(n)) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
-        Some(serde_json::Value::String(s)) => !s.is_empty(),
-        Some(_) => true,
-    }
 }
 
 /// Check if string is PascalCase
