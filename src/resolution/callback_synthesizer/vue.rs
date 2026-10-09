@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::edges::{edge_meta, synthesized_edge};
 use super::source::kebab_to_pascal;
+use crate::resolution::call_target;
 use crate::resolution::types::ResolutionContext;
 use crate::types::{Edge, Metadata, Node, NodeKind};
 
@@ -140,7 +141,9 @@ pub(super) fn vue_template_edges(ctx: &dyn ResolutionContext) -> Vec<Edge> {
             let matches: Vec<Node> = ctx
                 .get_nodes_by_name(name)
                 .into_iter()
-                .filter(|n| kinds.contains(&n.kind))
+                .filter(|n| {
+                    kinds.contains(&n.kind) && call_target::share_runtime(comp.language, n.language)
+                })
                 .collect();
             matches
                 .iter()

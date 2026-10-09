@@ -637,6 +637,71 @@ fn jsx_child_links_parent_to_capitalized_resolved_children() {
     assert_eq!(meta.get("via").unwrap(), "StaticCanvas");
 }
 
+/// A Vue template renders and handles only what its script can reach: a
+/// same-named PHP class or controller method is never a target, the JS
+/// function is.
+#[test]
+fn vue_template_targets_stay_in_the_web_runtime() {
+    let page_vue = "<template>\n  <save-button @click=\"save\"/>\n</template>\n";
+    let fx = setup(&[
+        ("Page.vue", page_vue),
+        ("SaveButton.php", "<?php class SaveButton {}\n"),
+        ("Controller.php", "<?php class C { function save() {} }\n"),
+        ("save.js", "export function save() {}\n"),
+    ]);
+    fx.ctx
+        .q
+        .insert_nodes(&[
+            node(
+                "comp",
+                NodeKind::Component,
+                "Page",
+                "Page.vue",
+                Language::Vue,
+                1,
+                3,
+            ),
+            node(
+                "php-class",
+                NodeKind::Class,
+                "SaveButton",
+                "SaveButton.php",
+                Language::Php,
+                1,
+                1,
+            ),
+            node(
+                "php-save",
+                NodeKind::Method,
+                "save",
+                "Controller.php",
+                Language::Php,
+                1,
+                1,
+            ),
+            node(
+                "js-save",
+                NodeKind::Function,
+                "save",
+                "save.js",
+                Language::Javascript,
+                1,
+                1,
+            ),
+        ])
+        .expect("insert nodes");
+
+    synthesize_callback_edges(&fx.ctx.q, &fx.ctx).expect("synthesize");
+
+    let edges = fx
+        .ctx
+        .q
+        .get_outgoing_edges("comp", Some(&[EdgeKind::Calls]), Some("heuristic"))
+        .expect("edges");
+    let targets: Vec<&str> = edges.iter().map(|e| e.target.as_str()).collect();
+    assert_eq!(targets, ["js-save"]);
+}
+
 /// Merged-pass dedup: the same source>target pair produced twice is inserted
 /// once, and the returned count reflects the deduped set. The Vue channel is
 /// the one place a single channel can emit the same pair twice (its per-channel
