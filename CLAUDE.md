@@ -302,6 +302,16 @@ cargo test --workspace
   `instantiates`; MCP rows say `dispatch: "eloquent"`). PHP instance calls
   with an unknown receiver no longer take the sole same-named project
   method (~36% right on monica/foundations2).
+- **Laravel routes are read from the syntax tree** (`frameworks/laravel/routes.rs`;
+  framework resolvers get the parsed tree through `FrameworkResolver::extract_parsed`,
+  the others still read text). A route node is `METHOD /full/path` (group
+  `prefix`/`name`/`middleware`/`controller`/`namespace`, chained or array form; resources
+  expand to one node per action, `PUT|PATCH` style), its `decorators` are its middleware
+  as written, outer groups first (`can()` → `can:a,m`); `post_extract` applies the
+  prefix/middleware of files `bootstrap/app.php` (`withRouting`) or a provider
+  (`->group(base_path(..))`) mount, and `require`d route files. Node ids hold the URI as
+  the route call writes it, so mounts never change them. Handlers are `Class@method`,
+  resolved through the route file's imports.
 - **Rust `recv.m()` resolves on the receiver's inferred type, `Type::m()` only
   on a project type named `Type`** (`name_matcher/rust_method.rs`, inference
   in `name_matcher/receiver/rust/`). A type the project doesn't define runs no
