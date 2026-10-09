@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import functools
 import json
 import math
 import os
@@ -129,6 +130,7 @@ class Oracle:
                         a, b = self.key(doc.path, info.symbol), self.key(doc.path, target)
                         self.related[a].add(b)
                         self.related[b].add(a)
+        self.project_packages = {package(sym) for sym in self.defs if "#local " not in sym}
         self.defs_by_file: dict[str, list[tuple[str, int, str]]] = collections.defaultdict(list)
         for sym, sites in self.defs.items():
             for path, line, _, token in sites:
@@ -167,6 +169,11 @@ class Oracle:
         return {sym for sym, line, token in self.defs_by_file.get(path, ()) if start <= line <= end and token == name}
 
 
+def package(symbol: str) -> str:
+    """`<scheme> <manager> <name> <version>` of a global SCIP symbol."""
+    return " ".join(symbol.split(" ", 4)[:4])
+
+
 def _from_utf8(line: str, col: int) -> int:
     return len(line.encode()[:col].decode(errors="ignore"))
 
@@ -186,6 +193,13 @@ def verdict(
     if not defs and "#local " in symbol:
         return "unjudged", "oracle left the name local and undefined"
     where = ", ".join(f"{path}:{line + 1}" for path, line, _, _ in defs[:3]) if defs else symbol
+    if not defs and package(symbol) in oracle.project_packages:
+        # A project item without a definition site: a macro expansion, generated code, an unresolved import.
+        # Only a target the oracle defines as something else is known to be wrong.
+        mine = target and oracle.target_symbols(target["file"], target["start"] - 1, target["end"] - 1, target["name"])
+        if mine and symbol not in mine:
+            return "wrong", where
+        return "unjudged", "project symbol without a definition site"
     if target is None:
         return ("project" if defs else "external"), where
     qualified, name = target["qualified_name"], target["name"]
@@ -253,11 +267,19 @@ def judge(work: Path, tree: Path, lang: str) -> None:
     db = sqlite3.connect(f"file:{tree / '.codegraph' / 'codegraph.db'}?mode=ro", uri=True)
     languages = SOURCE_LANGUAGES[lang]
     counts: dict = collections.defaultdict(collections.Counter)
+    root = tree.resolve()
+
+    @functools.cache
+    def real(path: str) -> str:
+        """The path SCIP knows a file by: codegraph may index it through a symlinked directory."""
+        return os.path.relpath((root / path).resolve(), root)
+
     with open(work / "edges.jsonl", "w") as out:
         for row in db.execute(EDGES_SQL):
             (line, col, by, conf, ref, sfile, slang, sqn, send, tname, tqn, tkind, tfile, tstart, tend) = row
             if slang not in languages:
                 continue
+            sfile, tfile = real(sfile), real(tfile)
             name = tail(ref) if ref else tname
             receiver = name != tname and tname in split(ref or "")
             symbol = None if col is None else oracle.site(sfile, line - 1, col, send - 1, tname if receiver else name)
@@ -286,6 +308,7 @@ def judge(work: Path, tree: Path, lang: str) -> None:
         for line, col, ref, sfile, slang, sqn, send in db.execute(UNRESOLVED_SQL):
             if slang not in languages:
                 continue
+            sfile = real(sfile)
             symbol = oracle.site(sfile, line - 1, col, send - 1, tail(ref))
             v, detail = verdict(oracle, db, symbol, None, sfile in oracle.refs)
             counts[(slang, "(unresolved)", "(unresolved)")][v] += 1

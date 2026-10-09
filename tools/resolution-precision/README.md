@@ -59,15 +59,21 @@ the caller's next lines (24 at most).
 - **dispatch**: SCIP relates the two symbols (implementation/override).
 - **abstract**: the oracle names an interface/trait method and the target is
   a same-named method SCIP does not relate to it.
-- **wrong**: another definition in the project.
+- **wrong**: another definition in the project, or a project item without a
+  definition site (macro-generated, derived) while the target is defined as
+  something else.
 - **external**: the oracle's symbol has no definition in the project
   (standard library, a dependency).
 - **receiver** / **receiver-wrong**: the edge targets the receiver of a
   method call (`Store.get()` -> `Store`); judged on the receiver's token and
   kept out of the precision.
 - **unjudged**: no call-shaped occurrence at the site (macro bodies, untyped
-  receivers, generated code), a local the oracle could not resolve, an edge
-  without a column (synthesized edges), or a file the oracle did not index.
+  receivers, generated code), a local or project item the oracle has no
+  definition for, an edge without a column (synthesized edges), or a file
+  the oracle did not index.
+
+Paths are compared after resolving symlinks: codegraph may index a file
+through a symlinked directory that the oracle indexes at its real path.
 
 Precision is correct / (correct + dispatch + abstract + wrong + external),
 with a Wilson 95% interval; "+dispatch" counts dispatch as correct.
