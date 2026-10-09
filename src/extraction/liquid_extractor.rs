@@ -5,8 +5,6 @@
 //! - Section references (`{% section 'name' %}`)
 //! - Snippet references (`{% render 'name' %}` and `{% include 'name' %}`)
 //! - Schema blocks (`{% schema %}...{% endschema %}`)
-//!
-//! Ported from `src/extraction/liquid-extractor.ts`.
 
 use std::cell::OnceCell;
 use std::sync::LazyLock;
@@ -27,24 +25,21 @@ use crate::types::{
     UnresolvedReference,
 };
 
-/// Match `{% render 'name' %}` or `{% include 'name' %}` with optional parameters
-/// (TS: `/\{%[-]?\s*(render|include)\s+['"]([^'"]+)['"]/g`).
+/// Match `{% render 'name' %}` or `{% include 'name' %}` with optional parameters.
 static RENDER_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"\{%-?\s*(render|include)\s+['"]([^'"]+)['"]"#).expect("valid regex")
 });
 
-/// Match `{% section 'name' %}` (TS: `/\{%[-]?\s*section\s+['"]([^'"]+)['"]/g`).
+/// Match `{% section 'name' %}`.
 static SECTION_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"\{%-?\s*section\s+['"]([^'"]+)['"]"#).expect("valid regex"));
 
-/// Match `{% schema %}...{% endschema %}`
-/// (TS: `/\{%[-]?\s*schema\s*[-]?%\}([\s\S]*?)\{%[-]?\s*endschema\s*[-]?%\}/g`).
+/// Match `{% schema %}...{% endschema %}`.
 static SCHEMA_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\{%-?\s*schema\s*-?%\}([\s\S]*?)\{%-?\s*endschema\s*-?%\}").expect("valid regex")
 });
 
-/// Match `{% assign variable_name = ... %}` (TS: `/\{%[-]?\s*assign\s+(\w+)\s*=/g`;
-/// `\w` written as the explicit ASCII class to match JS semantics).
+/// Match `{% assign variable_name = ... %}` (ASCII word characters only).
 static ASSIGN_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{%-?\s*assign\s+([0-9A-Za-z_]+)\s*=").expect("valid regex"));
 
@@ -53,17 +48,6 @@ fn now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .expect("system time before epoch")
         .as_millis() as i64
-}
-
-/// JS truthiness for a JSON value (used for the schema `name` field checks).
-fn js_truthy(value: &serde_json::Value) -> bool {
-    match value {
-        serde_json::Value::Null => false,
-        serde_json::Value::Bool(b) => *b,
-        serde_json::Value::Number(n) => n.as_f64().map(|f| f != 0.0 && !f.is_nan()).unwrap_or(true),
-        serde_json::Value::String(s) => !s.is_empty(),
-        _ => true,
-    }
 }
 
 /// LiquidExtractor - Extracts relationships from Liquid template files
@@ -94,11 +78,6 @@ impl<'a> LiquidExtractor<'a> {
     /// Extract from Liquid source
     pub fn extract(mut self) -> ExtractionResult {
         let start_time = std::time::Instant::now();
-
-        // The TS body wraps these in try/catch emitting a `Liquid extraction
-        // error:` parse_error; none of the operations below can fail in Rust
-        // (the JSON parse failure is handled inline), so the catch arm has no
-        // equivalent.
 
         // Create file node
         let file_node_id = self.create_file_node();
@@ -321,37 +300,22 @@ impl<'a> LiquidExtractor<'a> {
             let start_line = self.get_line_number(full_match.start());
             let end_line = self.get_line_number(full_match.end());
 
-            // Try to parse the schema JSON to get the name
-            let mut schema_name = String::from("schema");
-            if let Ok(schema_json) = serde_json::from_str::<serde_json::Value>(schema_content) {
-                if let Some(name) = schema_json.get("name") {
-                    if js_truthy(name) {
-                        if let serde_json::Value::String(s) = name {
-                            schema_name = s.clone();
-                        } else {
-                            // Shopify schema names can be translation objects like
-                            // {"en": "...", "fr": "..."} — TS:
-                            // `name.en || Object.values(name)[0] || 'schema'`
-                            let first_value = match name {
-                                serde_json::Value::Object(map) => map.values().next(),
-                                serde_json::Value::Array(arr) => arr.first(),
-                                _ => None,
-                            };
-                            let pick = name
-                                .get("en")
-                                .filter(|v| js_truthy(v))
-                                .or_else(|| first_value.filter(|v| js_truthy(v)));
-                            match pick {
-                                Some(serde_json::Value::String(s)) => schema_name = s.clone(),
-                                Some(serde_json::Value::Number(n)) => schema_name = n.to_string(),
-                                Some(serde_json::Value::Bool(b)) => schema_name = b.to_string(),
-                                _ => {}
-                            }
-                        }
-                    }
-                }
-            }
-            // Schema isn't valid JSON → use default name
+            // Shopify schema names are a string or a translation object like
+            // {"en": "...", "fr": "..."}: prefer `en`, else the first value.
+            let schema_json = serde_json::from_str::<serde_json::Value>(schema_content).ok();
+            let name = match schema_json.as_ref().and_then(|json| json.get("name")) {
+                Some(serde_json::Value::String(s)) => Some(s.as_str()),
+                Some(serde_json::Value::Object(map)) => map
+                    .get("en")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| map.values().next().and_then(serde_json::Value::as_str)),
+                _ => None,
+            };
+            let schema_name = name
+                .filter(|s| !s.is_empty())
+                .unwrap_or("schema")
+                .to_string();
 
             // Create a node for the schema
             let node_id = generate_node_id(
@@ -566,7 +530,7 @@ mod tests {
         assert!(names.contains(&"cart-drawer"));
 
         // Lines are 1-based and computed from match offsets. Section imports
-        // are extracted after render/include imports (TS pass order).
+        // are extracted after render/include imports.
         let section = import_nodes.iter().find(|n| n.name == "header").unwrap();
         let spinner = import_nodes
             .iter()
@@ -619,6 +583,19 @@ mod tests {
     fn schema_with_invalid_json_uses_default_name() {
         let code = "{% schema %}\nnot json at all\n{% endschema %}";
         let result = extract("sections/broken.liquid", code);
+
+        let schema = result
+            .nodes
+            .iter()
+            .find(|n| n.kind == NodeKind::Constant)
+            .expect("schema node");
+        assert_eq!(schema.name, "schema");
+    }
+
+    #[test]
+    fn schema_with_non_string_name_uses_default_name() {
+        let code = "{% schema %}\n{\"name\": 5}\n{% endschema %}";
+        let result = extract("sections/numbered.liquid", code);
 
         let schema = result
             .nodes
