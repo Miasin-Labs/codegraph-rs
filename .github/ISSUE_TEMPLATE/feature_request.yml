@@ -14,8 +14,8 @@ body:
       label: Problem or use case
       description: What problem are you trying to solve? What's the use case?
       placeholder: |
-        When auditing a Laravel codebase, I need to trace from routes to all
-        methods that call Eloquent's find() without an ownership check...
+        When reviewing a change, I need every route that can reach the function
+        I edited...
     validations:
       required: true
 
@@ -25,8 +25,7 @@ body:
       label: Proposed solution
       description: Describe the feature or change you'd like.
       placeholder: |
-        Add a `depth` field to callers/callees output so I can see how far
-        each result is from the starting symbol...
+        A `--routes` flag on `codegraph impact` that lists the entry points...
     validations:
       required: true
 
@@ -36,8 +35,7 @@ body:
       label: Alternatives considered
       description: What alternatives have you considered or tried?
       placeholder: |
-        I tried querying the SQLite database directly, but that loses the
-        deduplication and formatting the API provides...
+        Walking `codegraph callers --depth 5` by hand...
     validations:
       required: false
 

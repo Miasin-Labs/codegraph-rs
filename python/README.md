@@ -29,7 +29,7 @@ structured payload (the tool's declared output schema), and iterating a
 result yields its rows as dicts:
 
 ```python
-for c in g.callers("EngineHandle::spawn"):      # {name, kind, file, line}
+for c in g.callers("EngineHandle::spawn"):      # {name, kind, container?, file, line}
     print(c["file"], c["line"], c["name"])
 hits = [row for row in g.impact("spawn") if row["file"].startswith("src/mcp/")]
 g.callers("x").data["otherProjects"]           # cross-project sections

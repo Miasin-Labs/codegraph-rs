@@ -58,8 +58,9 @@ body:
       description: A minimal code snippet that shows the problem.
       placeholder: |
         ```php
-        // This Eloquent call doesn't create a call edge to the find method
-        $user = User::find($id);
+        // `$repo->load($id)` should resolve to OrderRepository::load,
+        // but `codegraph callees OrderController::show` lists nothing
+        public function show(OrderRepository $repo, int $id) { return $repo->load($id); }
         ```
       render: markdown
     validations:
@@ -71,8 +72,7 @@ body:
       label: What should be extracted?
       description: What nodes, edges, or relationships should codegraph find?
       placeholder: |
-        Should create a call edge from MyController::show to User::find,
-        or at least an unresolved reference to "find" on type "User"...
+        A `calls` edge from OrderController::show to OrderRepository::load...
     validations:
       required: true
 
@@ -92,6 +92,6 @@ body:
     attributes:
       label: Codegraph version
       description: Run `codegraph --version`
-      placeholder: codegraph 0.42.0
+      placeholder: codegraph 1.3.1
     validations:
       required: true
