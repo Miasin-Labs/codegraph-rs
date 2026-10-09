@@ -2,7 +2,7 @@
 //! source, and store the result in the registry under the project's
 //! canonical checkout root.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use super::locate::composer::Autoload;
 use super::lockfile::{self, Lockfile};
 use super::model::{DepSource, Ecosystem, ResolvedDep};
 use super::registry::{LocatedDep, RecordSummary, Registry};
+use crate::resolution::php_classes;
 
 /// A project's key everywhere in the federation (registry, atlas): its
 /// canonical root path. Falls back to the path as given when it can't be
@@ -128,42 +129,66 @@ pub fn record_project(
     Ok(report)
 }
 
-/// A transitive Composer package the project's PHP names directly — a `use`
-/// import or a fully qualified `\A\B` under one of its autoload namespaces
-/// (Filament's `forms` and `tables`, pulled in by `filament/filament`) — is
-/// direct: PHP code may use any installed package's classes. The names come
-/// from the project's index (none before the first index).
+/// A transitive Composer package the project's PHP reaches is direct: PHP
+/// code may use any installed package's classes. It is reached when the
+/// project names one of its classes — a `use` import or a fully qualified
+/// `\A\B` (Filament's `forms` and `tables`, pulled in by `filament/filament`)
+/// — or when one of its classes or traits is an ancestor of a class reached
+/// so (`filament/support`, whose `Component` the `forms` components extend).
+/// The names come from the project's index (none before the first index);
+/// ancestors from the vendor sources' class heads.
 pub fn mark_imported_composer_packages(root: &Path, roots: &SourceRoots, deps: &mut [ResolvedDep]) {
+    let mut packages = Vec::new();
     let mut by_prefix: HashMap<String, Vec<usize>> = HashMap::new();
     for (index, dep) in deps.iter().enumerate() {
-        if dep.key.ecosystem != Ecosystem::Composer || dep.direct != Some(false) {
+        if dep.key.ecosystem != Ecosystem::Composer {
             continue;
         }
         let Some(dir) = roots.locate(dep, root) else {
             continue;
         };
-        for prefix in Autoload::read(&dir).namespaces {
+        let autoload = Autoload::read(&dir);
+        for prefix in &autoload.namespaces {
             if !prefix.is_empty() {
-                by_prefix.entry(prefix).or_default().push(index);
+                by_prefix
+                    .entry(prefix.clone())
+                    .or_default()
+                    .push(packages.len());
             }
         }
+        packages.push((index, dir, autoload));
     }
-    if by_prefix.is_empty() {
+    if !packages
+        .iter()
+        .any(|(index, ..)| deps[*index].direct == Some(false))
+    {
         return;
     }
-    for name in php_names(root) {
-        let mut end = 0;
-        while let Some(at) = name[end..].find('\\').map(|at| end + at) {
-            mark(&by_prefix, &name[..at], deps);
-            end = at + 1;
+    let mut seen = HashSet::new();
+    let mut pending = php_names(root);
+    while let Some(name) = pending.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
         }
-        mark(&by_prefix, &name, deps);
-    }
-}
-
-fn mark(by_prefix: &HashMap<String, Vec<usize>>, prefix: &str, deps: &mut [ResolvedDep]) {
-    for &index in by_prefix.get(prefix).into_iter().flatten() {
-        deps[index].direct = Some(true);
+        let short = name.rsplit('\\').next().unwrap_or(&name);
+        let prefixes = name
+            .match_indices('\\')
+            .map(|(at, _)| &name[..at])
+            .chain([name.as_str()]);
+        for package in prefixes
+            .filter_map(|prefix| by_prefix.get(prefix))
+            .flatten()
+        {
+            let (index, dir, autoload) = &packages[*package];
+            if deps[*index].direct == Some(false) {
+                deps[*index].direct = Some(true);
+            }
+            for file in autoload.class_files(dir, &name) {
+                if let Ok(source) = std::fs::read_to_string(&file) {
+                    pending.extend(php_classes::declared_ancestors(&source, short));
+                }
+            }
+        }
     }
 }
 

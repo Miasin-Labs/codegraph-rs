@@ -104,8 +104,9 @@ const LEGACY: &[(&str, &str)] = &[
     ),
 ];
 
-/// Transitive packages: one the app imports from (built as direct), one it
-/// never names.
+/// Transitive packages: one the app imports from (built as direct), one
+/// holding an ancestor of an imported class (direct too), one it never
+/// reaches.
 const FORMS: &[(&str, &str)] = &[
     (
         "composer.json",
@@ -113,7 +114,22 @@ const FORMS: &[(&str, &str)] = &[
     ),
     (
         "src/TextInput.php",
-        "<?php\nnamespace Acme\\Forms;\n\nclass TextInput\n{\n    public static function make($name) {}\n}\n",
+        "<?php\nnamespace Acme\\Forms;\n\nclass TextInput extends Field\n{\n    public static function make($name) {}\n}\n",
+    ),
+    (
+        "src/Field.php",
+        "<?php\nnamespace Acme\\Forms;\n\nuse Kit\\Support\\Component;\n\nabstract class Field extends Component\n{\n}\n",
+    ),
+];
+
+const KIT: &[(&str, &str)] = &[
+    (
+        "composer.json",
+        r#"{"name": "kit/support", "autoload": {"psr-4": {"Kit\\Support\\": "src"}}}"#,
+    ),
+    (
+        "src/Component.php",
+        "<?php\nnamespace Kit\\Support;\n\nabstract class Component\n{\n    public static function configure() {}\n}\n",
     ),
 ];
 
@@ -132,6 +148,7 @@ const APP: &[(&str, &str)] = &[
         r#"{"packages": [
             {"name": "acme/framework", "version": "v1.0.0", "dist": {"type": "zip", "url": "https://a"}},
             {"name": "acme/forms", "version": "1.0.0", "dist": {"type": "zip", "url": "https://c"}},
+            {"name": "kit/support", "version": "1.0.0", "dist": {"type": "zip", "url": "https://e"}},
             {"name": "acme/unused", "version": "1.0.0", "dist": {"type": "zip", "url": "https://d"}}
         ], "packages-dev": [
             {"name": "acme/legacy", "version": "2.0.0", "dist": {"type": "zip", "url": "https://b"}}
@@ -142,6 +159,7 @@ const APP: &[(&str, &str)] = &[
         r#"{"packages": [
             {"name": "acme/framework", "version": "v1.0.0"},
             {"name": "acme/forms", "version": "1.0.0"},
+            {"name": "kit/support", "version": "1.0.0"},
             {"name": "acme/unused", "version": "1.0.0"},
             {"name": "acme/legacy", "version": "2.1.0"}
         ]}"#,
@@ -156,7 +174,7 @@ const APP: &[(&str, &str)] = &[
     ),
     (
         "app/Http/Controller.php",
-        "<?php\nnamespace App\\Http;\n\nuse Acme\\Support\\Arr;\nuse Acme\\Support\\Facades\\Auth;\nuse Acme\\Support\\Facades\\Mail;\nuse Acme\\Forms\\TextInput;\nuse App\\Jobs\\SendMail;\n\nclass Controller\n{\n    public function go($user)\n    {\n        Auth::login($user);\n        Mail::to($user);\n        Arr::get([], 'a');\n        Arr::missing();\n        TextInput::make('name');\n        SendMail::dispatch();\n        collect([1]);\n        $this->collect();\n    }\n}\n",
+        "<?php\nnamespace App\\Http;\n\nuse Acme\\Support\\Arr;\nuse Acme\\Support\\Facades\\Auth;\nuse Acme\\Support\\Facades\\Mail;\nuse Acme\\Forms\\TextInput;\nuse App\\Jobs\\SendMail;\n\nclass Controller\n{\n    public function go($user)\n    {\n        Auth::login($user);\n        Mail::to($user);\n        Arr::get([], 'a');\n        Arr::missing();\n        TextInput::make('name');\n        TextInput::configure();\n        SendMail::dispatch();\n        collect([1]);\n        $this->collect();\n    }\n}\n",
     ),
     (
         "tests/ExampleTest.php",
@@ -185,6 +203,7 @@ async fn php_references_resolve_into_composer_package_shards() {
         ("acme/framework", FRAMEWORK),
         ("acme/legacy", LEGACY),
         ("acme/forms", FORMS),
+        ("kit/support", KIT),
         ("acme/unused", UNUSED),
     ] {
         for (path, text) in files {
@@ -205,11 +224,13 @@ async fn php_references_resolve_into_composer_package_shards() {
         .map(|dep| (dep.key.to_string(), dep.direct))
         .collect();
     // `vendor/` lags the lock for acme/legacy: the installed code is keyed.
-    // acme/forms is transitive but imported: direct, so built below.
+    // acme/forms is transitive but imported, kit/support holds an ancestor
+    // of an imported class: both direct, so built below.
     for expected in [
         ("composer:acme/framework@v1.0.0", Some(true)),
         ("composer:acme/legacy@2.1.0", Some(true)),
         ("composer:acme/forms@1.0.0", Some(true)),
+        ("composer:kit/support@1.0.0", Some(true)),
         ("composer:acme/unused@1.0.0", Some(false)),
     ] {
         assert!(
@@ -247,7 +268,7 @@ async fn php_references_resolve_into_composer_package_shards() {
         .unwrap();
     cg.close();
     assert!(
-        report.complete && report.dependency_graphs == 3,
+        report.complete && report.dependency_graphs == 4,
         "{report:#?}"
     );
 
@@ -280,6 +301,7 @@ async fn php_references_resolve_into_composer_package_shards() {
         "go Mail::to -> Mailer::to (forwarded, calls)",
         "go Arr::get -> Arr::get (qualified-name, calls)",
         "go TextInput::make -> TextInput::make (qualified-name, calls)",
+        "go TextInput::configure -> Component::configure (qualified-name, calls)",
         // A vendor trait of a project class; a vendor ancestor's trait.
         "go SendMail::dispatch -> Dispatchable::dispatch (inherited, calls)",
         "team belongsTo -> HasRelationships::belongsTo (inherited, calls)",
