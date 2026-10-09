@@ -213,7 +213,7 @@ cargo test --workspace
   `use`) by nearness, never a third namesake. Only a name nothing binds (a
   prelude item, a local, a macro's item) reaches the name rules. A generic
   parameter shadows every item (`rust_generics.rs`: one scan per file,
-  kept by the context's `get_rust_file_derived` — a wrapping context must
+  kept by the context's `get_file_derived` — a wrapping context must
   delegate it), `name!(…)` resolves only to a `Macro`, and a bare name never
   names an impl's associated item. `main.rs` does not see `lib.rs`'s `use`s
   (the layout gives both one module path). The frameworks' PascalCase rule

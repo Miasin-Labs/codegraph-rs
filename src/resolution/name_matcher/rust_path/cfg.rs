@@ -247,7 +247,7 @@ fn both(a: Active, b: Active) -> Active {
 }
 
 fn file_cfgs(context: &dyn ResolutionContext, file: &str) -> Arc<FileCfgs> {
-    let derived = context.get_rust_file_derived(file, "rust-cfg-attributes", &mut || {
+    let derived = context.get_file_derived(file, "rust-cfg-attributes", &mut || {
         let cfgs = context
             .read_file_arc(file)
             .map(|source| scan(&source))
@@ -423,7 +423,7 @@ fn default_features(context: &dyn ResolutionContext, file: &str) -> Arc<HashSet<
     let Some(manifest) = manifest_of(context, file) else {
         return Arc::default();
     };
-    let derived = context.get_rust_file_derived(&manifest, "rust-default-features", &mut || {
+    let derived = context.get_file_derived(&manifest, "rust-default-features", &mut || {
         let features = context
             .read_file(&manifest)
             .map(|text| expand_defaults(&text))
