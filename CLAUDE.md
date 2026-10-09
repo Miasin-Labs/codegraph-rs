@@ -150,14 +150,15 @@ cargo test --workspace
   nowhere, in-project or external — as written (args `(..)`, PHP `->`, a
   dropped receiver `.m`), one entry per name with its lines, `unknown`
   first: `external` when the qualifier is a PHP class or an import the
-  project does not define, or nothing in the project (same runtime; a
-  member call: a method) bears the called name or its Laravel scope
-  `scopeM`; else `unknown`. Callers add `possibleCallers` (unresolved,
-  non-external calls naming the symbol; one table scan). Query time only,
-  no index change. Measured (2026-10, 150 random PHP methods per corpus):
-  monica 651 external / 277 unknown, foundations2 640 / 118; 50/50 sampled
-  externals were vendor/builtin calls (scopes called as `->byReps()` were
-  the one false class, 10/605, fixed by the `scopeM` rule).
+  project does not define, or nothing in the project that such a call can
+  run (same runtime; a member call a method, a bare PHP call a function, a
+  PHP scope `scopeM` for `->m()`) bears the called name; else `unknown`.
+  Callers add `possibleCallers` (unresolved, non-external calls naming the
+  symbol; one table scan, ~10–30 ms on 50–90k refs). Query time only, no
+  index change. Measured (2026-10, 150 random PHP methods per corpus, fresh
+  index): monica 617 external / 583 unknown, foundations2 595 / 106; 90/90
+  sampled externals were vendor/builtin calls (local scopes called as
+  `->byReps()` were the one false class, 10/605, before the `scopeM` rule).
 - **Time-boxed callers must never do unbounded work.** Claude Code kills a
   `UserPromptSubmit` hook at 30s and MCP clients time out requests; a killed
   transaction rolls back, so inline work on a large index fails on every try.

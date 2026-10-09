@@ -4,7 +4,7 @@ async fn callees_list_the_calls_that_resolved_to_nothing_and_whether_they_are_ex
     let dir = TempDir::new().unwrap();
     write(
         &dir.path().join("app/Models/Task.php"),
-        "<?php\nnamespace App\\Models;\n\nclass Task\n{\n    public function close() {}\n\n    \
+        "<?php\nnamespace App\\Models;\n\nclass Task\n{\n    public function close() {}\n\n    public function count() {}\n\n    \
          public function scopeOpen($query) { return $query; }\n}\n",
     );
     write(
@@ -12,7 +12,7 @@ async fn callees_list_the_calls_that_resolved_to_nothing_and_whether_they_are_ex
         "<?php\nnamespace App\\Http;\n\nuse Illuminate\\Support\\Facades\\Auth;\n\n\
          class TaskController\n{\n    public function index($item, $query)\n    {\n        \
          Auth::user();\n        session();\n        $item->close();\n        \
-         $query->open();\n        session();\n    }\n}\n",
+         $query->open();\n        session();\n        count($item);\n    }\n}\n",
     );
     let cg = CodeGraph::init_sync(dir.path()).unwrap();
     cg.index_all(&IndexOptions::default()).await.unwrap();
@@ -35,16 +35,18 @@ async fn callees_list_the_calls_that_resolved_to_nothing_and_whether_they_are_ex
     assert_eq!(entry("Auth::user")["status"], "external", "{payload:#}");
     assert_eq!(entry("session")["status"], "external", "{payload:#}");
     assert_eq!(entry("session")["lines"], json!([11, 14]), "{payload:#}");
+    // A bare PHP call runs a function, never the project's `count` method.
+    assert_eq!(entry("count")["status"], "external", "{payload:#}");
     // The project has a `close`, and `open` may be its local scope.
     assert_eq!(entry("item->close")["status"], "unknown", "{payload:#}");
     assert_eq!(entry("query->open")["status"], "unknown", "{payload:#}");
     assert_eq!(unresolved[0]["status"], "unknown", "unknown first: {payload:#}");
-    assert!(result.content[0].text.contains("Unresolved calls (4)"), "{}", result.content[0].text);
+    assert!(result.content[0].text.contains("Unresolved calls (5)"), "{}", result.content[0].text);
 
     let node = handler.execute("codegraph_node", &json!({ "symbol": "TaskController::index" }));
     let payload = node.structured_content.expect("structured");
     assert!(schema_matches(&tool_output_schema("codegraph_node"), &payload));
-    assert_eq!(payload["matches"][0]["unresolved"].as_array().unwrap().len(), 4, "{payload:#}");
+    assert_eq!(payload["matches"][0]["unresolved"].as_array().unwrap().len(), 5, "{payload:#}");
 
     // The unknown `$item->close()` may be a caller of `Task::close`.
     let callers = handler.execute("codegraph_callers", &json!({ "symbol": "Task::close" }));

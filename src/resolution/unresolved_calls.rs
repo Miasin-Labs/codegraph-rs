@@ -285,25 +285,40 @@ fn is_binding_or_place(kind: NodeKind) -> bool {
     )
 }
 
-/// Whether a definition of `kind` can be what a call in `language` runs.
-/// PHP and Java never call a value by name; a member call (`x.m()`) runs a
-/// method — in Rust only a method, elsewhere also a function or a
-/// function-valued property.
-fn is_callable_in(kind: NodeKind, language: Language, member: bool) -> bool {
+/// How a call names what it runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    /// `x.m()`, `x->m()`, a dropped receiver.
+    Member,
+    /// `T::m()`.
+    Scoped,
+    /// `f()`.
+    Bare,
+    /// `new C()`.
+    Instantiation,
+}
+
+/// Whether a definition of `kind` can be what a call of `shape` in
+/// `language` runs. PHP and Java never call a value by name, and a PHP
+/// call runs a method when it has a receiver or a class, else a function;
+/// a Rust member call runs a method; elsewhere a member call may also run
+/// a function or a function-valued property.
+fn is_callable_in(kind: NodeKind, language: Language, shape: Shape) -> bool {
     let value = matches!(
         kind,
         NodeKind::Field | NodeKind::Property | NodeKind::Constant | NodeKind::Variable
     );
-    if member {
-        return match language {
-            Language::Rust => kind == NodeKind::Method,
-            Language::Php | Language::Java => kind == NodeKind::Method,
-            _ => matches!(kind, NodeKind::Method | NodeKind::Function) || value,
-        };
+    match (shape, language) {
+        (Shape::Member, Language::Rust | Language::Php | Language::Java)
+        | (Shape::Scoped, Language::Php) => kind == NodeKind::Method,
+        (Shape::Bare, Language::Php) => kind == NodeKind::Function,
+        (Shape::Member, _) => matches!(kind, NodeKind::Method | NodeKind::Function) || value,
+        _ => {
+            !is_binding_or_place(kind)
+                && kind != NodeKind::Namespace
+                && !(matches!(language, Language::Php | Language::Java) && value)
+        }
     }
-    !is_binding_or_place(kind)
-        && kind != NodeKind::Namespace
-        && !(matches!(language, Language::Php | Language::Java) && value)
 }
 
 fn is_php_class_like(kind: NodeKind) -> bool {
@@ -353,11 +368,16 @@ impl<'a> Classifier<'a> {
         if called.is_empty() || (language == Language::Php && called.starts_with('$')) {
             return Ok(false);
         }
-        let member = receiver_dropped(reference)
-            || (reference.reference_kind == EdgeKind::Calls
-                && written.last.is_some_and(|separator| separator != "::"));
+        let shape = match written.last {
+            _ if receiver_dropped(reference) => Shape::Member,
+            // `new A\B()` names a class: any definition of the name counts.
+            _ if reference.reference_kind != EdgeKind::Calls => Shape::Instantiation,
+            Some("::") => Shape::Scoped,
+            Some(_) => Shape::Member,
+            None => Shape::Bare,
+        };
         let defined = self.definitions_named(called)?.iter().any(|&(kind, lang)| {
-            is_callable_in(kind, language, member) && share_runtime(language, lang)
+            is_callable_in(kind, language, shape) && share_runtime(language, lang)
         });
         Ok(!defined && !(language == Language::Php && self.is_local_scope(called)?))
     }
