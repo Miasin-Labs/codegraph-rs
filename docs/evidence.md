@@ -140,6 +140,14 @@ Old-vs-new: bare calls → methods 0 (were 4 monica, 1,053 foundations2, 4,947
 laravel/framework, all wrong); project-function edges kept (222 monica),
 +2,096 laravel/framework.
 
+### PHP property access
+
+Old-vs-new against master (2026-10): monica 0 → 12,834 reads / 4,321 writes, foundations2 0 → 4,432 / 1,852;
+PHP `field` nodes 615 → 1,871 and 1,496 → 4,112 (787 / 1,977 migration columns); DB +12.6% / +8.9%; call edges
++18 / +145 (from typing the authenticated user), 0 lost. 206/206 sampled read/write edges and 48/48 new call
+edges right. monica `User::is_account_administrator`: all 9 app-code sites (4 reads, 5 writes); foundations2
+`User::role`: 112 of 126 textual `->role` sites.
+
 ## Analysis crate (CFG, IR, dataflow)
 
 ### CFG validation

@@ -340,6 +340,14 @@ Detail: docs/architecture/resolution.md#php-static-calls and following.
 - **Laravel routes are read from the syntax tree**
   (`frameworks/laravel/routes.rs`, `FrameworkResolver::extract_parsed`); node
   ids hold the URI as written, so mounts never change them.
+- **PHP member access is `reads`/`writes`, resolved only by the receiver's type**
+  (`languages/php/accesses.rs`, `name_matcher/receiver/php/access.rs`): a
+  lineage `field`, then on a model a relation method or the migration column
+  `table::col`; untyped → nothing. Eloquent attributes (`$fillable`/`$guarded`/
+  `$hidden`/`$casts`, `@property`, accessors) and promoted ctor params are
+  `field` nodes; mass assignment writes per array-literal key, else the model
+  with `massAssignment: true`. `Auth::user()`/`auth()->user()`/`$request->user()`
+  are the `config/auth.php` user model. Evidence: docs/evidence.md#php-property-access.
 
 ## Analysis crate (CFG, IR, dataflow)
 
