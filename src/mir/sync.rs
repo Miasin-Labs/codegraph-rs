@@ -77,6 +77,9 @@ pub struct MirOutcome {
     pub files_changed_meanwhile: usize,
     pub bodies_written: usize,
     pub bodies_total: usize,
+    /// Bodies rustc compiled but the driver could not convert, by name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bodies_skipped: Vec<String>,
     pub duration_ms: u64,
 }
 
@@ -91,6 +94,7 @@ impl MirOutcome {
             files_changed_meanwhile: 0,
             bodies_written: 0,
             bodies_total: 0,
+            bodies_skipped: Vec::new(),
             duration_ms: 0,
         }
     }
@@ -350,6 +354,10 @@ fn units_to_read<'a>(
 struct UnitFile {
     test: bool,
     bodies: Vec<Box<RawValue>>,
+    /// Bodies the driver could not convert (`rustc_public` panics on types it
+    /// does not lower yet, such as async closures).
+    #[serde(default)]
+    skipped: Vec<String>,
 }
 
 /// Every stored-to-be body of the run's units, by project-relative file,
@@ -379,6 +387,11 @@ fn collect(
     let mut seen: HashSet<(String, String, [u32; 4])> = HashSet::new();
     let mut changed: HashSet<String> = HashSet::new();
     for unit in parsed {
+        for name in unit.skipped {
+            if !outcome.bodies_skipped.contains(&name) {
+                outcome.bodies_skipped.push(name);
+            }
+        }
         for record in unit.bodies {
             let body = Body::parse(record)?;
             let Ok(relative) = Path::new(&body.header.file).strip_prefix(&root) else {

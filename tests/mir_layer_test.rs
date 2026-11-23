@@ -38,6 +38,12 @@ pub async fn later(n: i32) -> i32 {
     n + 1
 }
 
+pub fn with_async_closure() -> i32 {
+    let add = async |n: i32| n + 1;
+    drop(add);
+    1
+}
+
 pub struct Counter {
     pub count: u32,
 }
@@ -119,8 +125,17 @@ fn a_sync_stores_every_body_and_an_edited_file_is_recompiled_alone() {
 
     let outcome = sync(root, &files(), &options);
     assert_eq!(outcome.status, SyncStatus::Ran, "{outcome:#?}");
+    // An async closure rustc_public cannot convert costs its bodies, never the
+    // crate.
     assert!(outcome.failed_crates.is_empty(), "{outcome:#?}");
     assert_eq!(outcome.files_updated, 2);
+    assert!(
+        outcome
+            .bodies_skipped
+            .iter()
+            .all(|name| name.contains("with_async_closure")),
+        "{outcome:#?}"
+    );
 
     let classify = lookup(
         root,

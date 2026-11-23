@@ -194,6 +194,19 @@ fn print_outcome(outcome: &MirOutcome, project_path: &Path) {
             log.display()
         ));
     }
+    if !outcome.bodies_skipped.is_empty() {
+        clack_log_info(&format!(
+            "  {} bodies rustc_public cannot convert yet (async closures) have no MIR graph: {}",
+            outcome.bodies_skipped.len(),
+            outcome
+                .bodies_skipped
+                .iter()
+                .take(5)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
     if outcome.files_changed_meanwhile > 0 {
         clack_log_info(&format!(
             "  {} files changed while cargo ran: they are recompiled when asked for",

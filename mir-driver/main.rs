@@ -13,6 +13,7 @@
 #![feature(rustc_private)]
 
 extern crate rustc_driver;
+extern crate rustc_hir;
 extern crate rustc_interface;
 extern crate rustc_middle;
 #[macro_use]
@@ -24,6 +25,9 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, exit};
 
+use rustc_hir::def::DefKind;
+use rustc_hir::{CoroutineDesugaring, CoroutineKind, CoroutineSource};
+use rustc_middle::ty::TyCtxt;
 use rustc_public::mir::mono::Instance;
 use rustc_public::mir::visit::{Location, PlaceContext, statement_location};
 use rustc_public::mir::{
@@ -68,14 +72,14 @@ fn main() {
     unsafe { std::env::set_var("RUSTC_LOG", "off") };
     let crate_label = crate_name(&args).unwrap_or("").to_string();
     let test = args.iter().any(|a| a == "--test");
-    let result = run!(&args[1..], || -> ControlFlow<()> {
+    let result = run_with_tcx!(&args[1..], |tcx: TyCtxt<'_>| -> ControlFlow<()> {
         match &mode {
             Mode::File { file, out } => {
-                write_unit(out, &crate_label, test, &bodies(Some(file)));
+                write_unit(out, &crate_label, test, bodies(tcx, Some(file)));
                 ControlFlow::Break(())
             }
             Mode::All { out } => {
-                write_unit(out, &crate_label, test, &bodies(None));
+                write_unit(out, &crate_label, test, bodies(tcx, None));
                 ControlFlow::Continue(())
             }
         }
@@ -106,8 +110,14 @@ fn extra_filename(args: &[String]) -> Option<&str> {
     args.iter().find_map(|a| a.strip_prefix("extra-filename=")).filter(|e| !e.is_empty())
 }
 
-fn write_unit(out: &Path, crate_name: &str, test: bool, bodies: &[Json]) {
-    let unit = obj! {"crate" => crate_name, "test" => test, "bodies" => Json::Arr(bodies.to_vec())};
+fn write_unit(out: &Path, crate_name: &str, test: bool, bodies: Bodies) {
+    let skipped: Vec<Json> = bodies.skipped.into_iter().map(Json::from).collect();
+    let unit = obj! {
+        "crate" => crate_name,
+        "test" => test,
+        "bodies" => Json::Arr(bodies.records),
+        "skipped" => Json::Arr(skipped),
+    };
     let mut text = String::new();
     unit.write(&mut text);
     let temp = out.with_extension("json.tmp");
@@ -130,14 +140,50 @@ fn span_json(span: &Span) -> Json {
     Json::from([l.start_line, l.start_col, l.end_line, l.end_col])
 }
 
-fn is_async_fn(item: &CrateItem) -> bool {
-    item.ty().kind().fn_def().is_some_and(|(def, _)| def.asyncness().is_async())
+/// What kind of body an item is, asked of rustc itself: `rustc_public` cannot represent every
+/// type yet (an async closure's `ty().kind()` panics), and the kind must never cost a crate its
+/// graphs.
+struct ItemKinds<'tcx> {
+    tcx: TyCtxt<'tcx>,
+}
+
+impl<'tcx> ItemKinds<'tcx> {
+    fn def_id(&self, item: &CrateItem) -> rustc_hir::def_id::DefId {
+        rustc_public::rustc_internal::internal(self.tcx, item.def_id())
+    }
+
+    /// `fn`, `closure` (an async closure included) or `coroutine` (an async block or an `async
+    /// fn`'s body).
+    fn kind(&self, item: &CrateItem) -> &'static str {
+        let id = self.def_id(item);
+        match self.tcx.def_kind(id) {
+            DefKind::Closure if self.tcx.coroutine_kind(id).is_some() => "coroutine",
+            DefKind::Closure => "closure",
+            _ => "fn",
+        }
+    }
+
+    fn is_async_fn(&self, item: &CrateItem) -> bool {
+        let id = self.def_id(item);
+        matches!(self.tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn) && self.tcx.asyncness(id).is_async()
+    }
+
+    /// The coroutine that holds an `async fn`'s code (its parent is the fn).
+    fn is_async_fn_body(&self, item: &CrateItem) -> bool {
+        let id = self.def_id(item);
+        matches!(
+            self.tcx.coroutine_kind(id),
+            Some(CoroutineKind::Desugared(CoroutineDesugaring::Async, CoroutineSource::Fn))
+        )
+    }
 }
 
 /// The graph of every local body (only those defined in `only`, when given). An `async fn` only
 /// builds its coroutine: its record carries the coroutine's body, and the coroutine has none of
-/// its own.
-fn bodies(only: Option<&Path>) -> Vec<Json> {
+/// its own. A body `rustc_public` cannot convert (it panics on types it does not lower yet) is
+/// left out and named in the unit's `skipped` list, never the crate's whole output.
+fn bodies(tcx: TyCtxt<'_>, only: Option<&Path>) -> Bodies {
+    let kinds = ItemKinds { tcx };
     let items: Vec<CrateItem> = rustc_public::all_local_items()
         .into_iter()
         .filter(|item| item.kind() == ItemKind::Fn && item.has_body())
@@ -145,14 +191,13 @@ fn bodies(only: Option<&Path>) -> Vec<Json> {
     let mut async_bodies: HashMap<rustc_public::DefId, CrateItem> = HashMap::new();
     for item in &items {
         if let Some(parent) = item.def_id().parent()
-            && item.ty().kind().is_coroutine()
-            && items.iter().any(|fun| fun.def_id() == parent && is_async_fn(fun))
+            && kinds.is_async_fn_body(item)
         {
             async_bodies.entry(parent).or_insert(*item);
         }
     }
     let lifted: HashSet<rustc_public::DefId> = async_bodies.values().map(|item| item.def_id()).collect();
-    let mut out = Vec::new();
+    let mut out = Bodies::default();
     for item in &items {
         if lifted.contains(&item.def_id()) {
             continue;
@@ -162,22 +207,36 @@ fn bodies(only: Option<&Path>) -> Vec<Json> {
             continue;
         }
         let body_item = async_bodies.get(&item.def_id()).copied().unwrap_or(*item);
-        out.push(record(item, body_item, file));
+        match quietly(|| record(&kinds, item, body_item, file.clone())) {
+            Some(record) => out.records.push(record),
+            None => out.skipped.push(item.name()),
+        }
     }
     out
 }
 
+#[derive(Default)]
+struct Bodies {
+    records: Vec<Json>,
+    /// Bodies whose conversion panicked, by name.
+    skipped: Vec<String>,
+}
+
+/// `f()`, or `None` when it panics; the panic prints nothing (rustc's hook would report an
+/// internal compiler error for what is a gap in `rustc_public`).
+fn quietly<T>(f: impl FnOnce() -> T) -> Option<T> {
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    std::panic::set_hook(hook);
+    result.ok()
+}
+
 /// One body's record: its graph, its dataflow and where it is defined. `body_item` is the item
 /// whose MIR holds the code (the coroutine of an `async fn`).
-fn record(item: &CrateItem, body_item: CrateItem, file: PathBuf) -> Json {
+fn record(kinds: &ItemKinds<'_>, item: &CrateItem, body_item: CrateItem, file: PathBuf) -> Json {
     let body = body_item.expect_body();
-    let kind = if item.ty().kind().is_closure() {
-        "closure"
-    } else if item.ty().kind().is_coroutine() {
-        "coroutine"
-    } else {
-        "fn"
-    };
+    let kind = kinds.kind(item);
     let cfg = Cfg { body: &body, file: file.clone(), names: local_names(&body) };
     let cleanup = cleanup_blocks(&body);
     let blocks: Vec<Json> = body
@@ -214,7 +273,7 @@ fn record(item: &CrateItem, body_item: CrateItem, file: PathBuf) -> Json {
     obj! {
         "name" => item.name(),
         "kind" => kind,
-        "async" => is_async_fn(item),
+        "async" => kinds.is_async_fn(item),
         "parent" => item.def_id().parent().map(|p| p.name()),
         "file" => file.to_string_lossy().into_owned(),
         "def" => span_json(&def),
