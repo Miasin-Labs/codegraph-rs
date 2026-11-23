@@ -69,9 +69,9 @@ pub fn refresh_file(
     let hash = hash_file(&absolute).ok_or_else(|| format!("cannot read {relative}"))?;
     let package = absolute
         .parent()
-        .and_then(|parent| cargo::workspace_of(&toolchain, parent).ok())
+        .and_then(|parent| cargo::workspace_of(&toolchain.name, parent).ok())
         .and_then(|workspace| {
-            let targets = cargo::targets_for(&toolchain, &workspace, &absolute).ok()?;
+            let targets = cargo::targets_for(&toolchain.name, &workspace, &absolute).ok()?;
             (!targets.is_empty()).then_some((workspace, targets))
         });
     // A file no cargo target holds (a loose script, a fixture the tests compile by hand) is

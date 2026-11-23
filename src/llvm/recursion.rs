@@ -14,7 +14,6 @@ use std::time::Duration;
 
 use regex::Regex;
 use serde::Serialize;
-use toml::de::{DeTable, DeValue};
 
 use super::{Captured, LlvmError, demangle, run_captured};
 
@@ -22,8 +21,6 @@ use super::{Captured, LlvmError, demangle, run_captured};
 const DEFAULT_TOOLCHAIN: &str = "rustc-master";
 /// How long building the crate may take.
 const BUILD_BUDGET: Duration = Duration::from_secs(1800);
-/// How long locating the workspace may take.
-const LOCATE_BUDGET: Duration = Duration::from_secs(120);
 
 fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("valid regex")
@@ -169,57 +166,6 @@ pub fn recursion(file: &Path, guards: &[String], release: bool) -> Result<Recurs
     })
 }
 
-/// The `[package]` that holds `file`: its directory and name.
-fn package_of(file: &Path) -> Result<(PathBuf, String), LlvmError> {
-    for directory in file.ancestors().skip(1) {
-        let Ok(text) = std::fs::read_to_string(directory.join("Cargo.toml")) else {
-            continue;
-        };
-        let Ok(doc) = DeTable::parse(&text) else {
-            continue;
-        };
-        let name = match doc.get_ref().get("package").map(|value| value.get_ref()) {
-            Some(DeValue::Table(package)) => match package.get("name").map(|v| v.get_ref()) {
-                Some(DeValue::String(name)) => Some(name.to_string()),
-                _ => None,
-            },
-            _ => None,
-        };
-        if let Some(name) = name {
-            return Ok((directory.to_path_buf(), name));
-        }
-    }
-    Err(LlvmError::Tool(format!(
-        "no Cargo.toml with [package] above {}",
-        file.display()
-    )))
-}
-
-/// The `cargo rustc` target selector of `file`: a `src/bin/` binary, the
-/// package's binary for `main.rs` or a package without a library, else the
-/// library.
-fn target_of(file: &Path, package_dir: &Path, package: &str) -> Vec<String> {
-    let rel: Vec<String> = file
-        .strip_prefix(package_dir)
-        .map(|rel| {
-            rel.components()
-                .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                .collect()
-        })
-        .unwrap_or_default();
-    if rel.len() > 2 && rel[0] == "src" && rel[1] == "bin" {
-        let name = rel[2].strip_suffix(".rs").unwrap_or(&rel[2]);
-        return vec!["--bin".to_string(), name.to_string()];
-    }
-    let manifest = std::fs::read_to_string(package_dir.join("Cargo.toml")).unwrap_or_default();
-    let declares_lib = DeTable::parse(&manifest).is_ok_and(|doc| doc.get_ref().contains_key("lib"));
-    let has_lib = declares_lib || package_dir.join("src/lib.rs").exists();
-    if file.file_name().is_some_and(|name| name == "main.rs") || !has_lib {
-        return vec!["--bin".to_string(), package.to_string()];
-    }
-    vec!["--lib".to_string()]
-}
-
 fn cargo(toolchain: &str, args: &[&str], cwd: &Path) -> Command {
     let mut command = Command::new("cargo");
     command
@@ -267,19 +213,15 @@ fn emit(file: &Path, release: bool) -> Result<(PathBuf, String), LlvmError> {
         .ok()
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| DEFAULT_TOOLCHAIN.to_string());
-    let (package_dir, package) = package_of(file)?;
-    let located = run_cargo(
-        &mut cargo(
-            &toolchain,
-            &["locate-project", "--workspace", "--message-format", "plain"],
-            &package_dir,
-        ),
-        LOCATE_BUDGET,
-    )?;
-    let workspace = Path::new(located.trim())
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or(package_dir.clone());
+    let dir = file.parent().unwrap_or(file);
+    let workspace = crate::mir::cargo::workspace_of(&toolchain, dir).map_err(LlvmError::Tool)?;
+    // The target the file belongs to, as cargo describes it: its crate is named by the target
+    // (`[lib] name`), not the package.
+    let target = crate::mir::cargo::targets_for(&toolchain, &workspace, file)
+        .map_err(LlvmError::Tool)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| LlvmError::Tool(format!("no cargo target holds {}", file.display())))?;
     let target_dir = workspace.join("target/codegraph-llvm-ir");
     // A cfg no build has used makes cargo run rustc, so the IR is written
     // even when the crate is fresh.
@@ -287,8 +229,8 @@ fn emit(file: &Path, release: bool) -> Result<(PathBuf, String), LlvmError> {
         "codegraph_probe_{:012x}",
         crate::utils::now_ms().unsigned_abs() ^ u64::from(std::process::id()) << 40
     );
-    let mut build = cargo(&toolchain, &["rustc", "-p", &package], &workspace);
-    build.args(target_of(file, &package_dir, &package));
+    let mut build = cargo(&toolchain, &["rustc", "-p", &target.package], &workspace);
+    build.args(&target.selector);
     if release {
         build.arg("--release");
     }
@@ -309,7 +251,7 @@ fn emit(file: &Path, release: bool) -> Result<(PathBuf, String), LlvmError> {
         .env("CARGO_UNSTABLE_UNIT_CACHE", "false")
         .envs(crate::mir::cargo::rust_checkout_env(&workspace));
     run_cargo(&mut build, BUILD_BUDGET)?;
-    let crate_name = package.replace('-', "_");
+    let crate_name = target.crate_name;
     let prefix = format!("{crate_name}-");
     let newest = walkdir::WalkDir::new(&target_dir)
         .into_iter()

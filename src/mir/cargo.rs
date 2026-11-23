@@ -88,16 +88,17 @@ struct Target {
 }
 
 /// A cargo target that may compile a file: `cargo rustc -p <package>
-/// <selector>` builds it.
+/// <selector>` builds it, as the crate `crate_name`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct FileTarget {
+pub(crate) struct FileTarget {
     pub package: String,
     pub selector: Vec<String>,
+    pub crate_name: String,
 }
 
 /// The root of the cargo workspace that holds `dir` (`cargo metadata
-/// --no-deps` run there).
-pub(super) fn workspace_of(toolchain: &Toolchain, dir: &Path) -> Result<PathBuf, String> {
+/// --no-deps` run there with `+toolchain`).
+pub(crate) fn workspace_of(toolchain: &str, dir: &Path) -> Result<PathBuf, String> {
     Ok(metadata(toolchain, dir)?.workspace_root)
 }
 
@@ -171,9 +172,9 @@ fn nearest_manifest(
     memo.insert(dir, found.clone());
     found
 }
-fn metadata(toolchain: &Toolchain, dir: &Path) -> Result<Metadata, String> {
+fn metadata(toolchain: &str, dir: &Path) -> Result<Metadata, String> {
     let output = Command::new("cargo")
-        .arg(format!("+{}", toolchain.name))
+        .arg(format!("+{toolchain}"))
         .args(["metadata", "--no-deps", "--format-version", "1"])
         .current_dir(dir)
         .stdin(Stdio::null())
@@ -190,8 +191,8 @@ fn metadata(toolchain: &Toolchain, dir: &Path) -> Result<Metadata, String> {
 /// first: a target whose root is the file, then by how deep the target's
 /// directory is, a library before binaries, tests and examples sharing it.
 /// Build scripts are never chosen.
-pub(super) fn targets_for(
-    toolchain: &Toolchain,
+pub(crate) fn targets_for(
+    toolchain: &str,
     workspace: &Path,
     file: &Path,
 ) -> Result<Vec<FileTarget>, String> {
@@ -224,6 +225,7 @@ pub(super) fn targets_for(
                 FileTarget {
                     package: package.name.clone(),
                     selector,
+                    crate_name: target.name.replace('-', "_"),
                 },
             ));
         }
