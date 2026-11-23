@@ -220,27 +220,6 @@ fn target_of(file: &Path, package_dir: &Path, package: &str) -> Vec<String> {
     vec!["--lib".to_string()]
 }
 
-/// The environment bootstrap (`./x`) gives the compiler crates, for a
-/// workspace that is a rust-lang/rust checkout: their sources read these
-/// with `env!`, and their build scripts refuse to run outside bootstrap
-/// unless `RUSTC_BOOTSTRAP` is set. Empty for any other workspace.
-fn rust_checkout_env(workspace: &Path) -> Vec<(&'static str, String)> {
-    if !workspace.join("x.py").is_file() || !workspace.join("src/bootstrap").is_dir() {
-        return Vec::new();
-    }
-    let read = |path: &str| {
-        std::fs::read_to_string(workspace.join(path))
-            .map(|text| text.trim().to_string())
-            .unwrap_or_default()
-    };
-    vec![
-        ("RUSTC_BOOTSTRAP", "1".to_string()),
-        ("CFG_RELEASE", read("src/version")),
-        ("CFG_RELEASE_CHANNEL", read("src/ci/channel")),
-        ("RUSTC_INSTALL_BINDIR", "bin".to_string()),
-    ]
-}
-
 fn cargo(toolchain: &str, args: &[&str], cwd: &Path) -> Command {
     let mut command = Command::new("cargo");
     command
@@ -328,7 +307,7 @@ fn emit(file: &Path, release: bool) -> Result<(PathBuf, String), LlvmError> {
         // Never read or fill a shared unit cache (patched cargo's
         // `-Zunit-cache`) from a one-off build.
         .env("CARGO_UNSTABLE_UNIT_CACHE", "false")
-        .envs(rust_checkout_env(&workspace));
+        .envs(crate::mir::cargo::rust_checkout_env(&workspace));
     run_cargo(&mut build, BUILD_BUDGET)?;
     let crate_name = package.replace('-', "_");
     let prefix = format!("{crate_name}-");

@@ -25,7 +25,7 @@
 //! builds in `.codegraph/mir/target` (and `probe-target`), never in the
 //! project's `target/`.
 
-mod cargo;
+pub(crate) mod cargo;
 pub mod driver;
 pub mod probe;
 pub mod query;

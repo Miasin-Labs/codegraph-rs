@@ -37,7 +37,7 @@ pub(super) fn command(
 /// workspace that is a rust-lang/rust checkout: their sources read these
 /// with `env!`, and their build scripts refuse to run outside bootstrap
 /// unless `RUSTC_BOOTSTRAP` is set. Empty for any other workspace.
-fn rust_checkout_env(workspace: &Path) -> Vec<(&'static str, String)> {
+pub(crate) fn rust_checkout_env(workspace: &Path) -> Vec<(&'static str, String)> {
     if !workspace.join("x.py").is_file() || !workspace.join("src/bootstrap").is_dir() {
         return Vec::new();
     }
