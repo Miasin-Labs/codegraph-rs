@@ -1,7 +1,8 @@
 # `codegraph flow`: one function's control-flow graph
 
 `src/flow/`, CLI `codegraph flow <name|LINE[:COL]> --file F [--level source|async|mir]
-[--cleanup] [--syntax] [--no-refresh] [--json]`. codeflow's Rust, C and C++ graphs are this
+[--cleanup] [--syntax] [--no-refresh] [--json]`, and the SQL function `flow(path,
+function_or_line[, level])` in `codegraph query`. codeflow's Rust, C and C++ graphs are this
 command's JSON; codeflow only renders them and runs its def-use and dominator passes on them.
 
 ## Sources, best first
@@ -11,11 +12,51 @@ command's JSON; codeflow only renders them and runs its def-use and dominator pa
 | `.rs` | rustc MIR | the MIR layer (`mir::query::lookup`; a changed or never-compiled file is compiled then and there, a file in no cargo target on its own) |
 | `.c .h .cc .cpp .cxx .hpp .hh` | LLVM IR `-O0` | `crate::llvm::llvm_cfg`: clang with the file's `compile_commands.json` entry |
 | any of these, when the compiler gives none | syntax | `flow/syntax/` (tree-sitter), with the compiler's reason in `source` |
+| `.py .pyi`, `.js .mjs .cjs .jsx`, `.ts .mts .cts .tsx` | syntax | `flow/syntax/python.rs`, `flow/syntax/js.rs` (TypeScript and TSX share the JavaScript walker); no compiler graph, `source` says so |
 
 `FlowGraph.source` always says which (`rustc MIR (codegraph)`, `LLVM IR -O0`, `tree-sitter,
 syntax only: <why>`). A Rust name the compiler's paths do not match (`Type::method` in a
 generic impl) is retried by its definition line from the index; several definitions are
 `FlowError::Ambiguous` with each candidate, never a pick.
+
+## The syntax graph (`flow/syntax/`)
+
+One statement-level graph per function: block 0 is the exit, a block's `lines` span the
+statements it covers, each branch is labelled with its source (`if c`, `elif c`, `while c`,
+`for x in y`, `for x of y`, `do … while c`, `match x`/`switch x` with a `case` edge per arm and
+`no case` when no arm matches everything), and a jump's edge says what it is (`return`,
+`break`, `continue`, `raise`, `throw`, `never returns`, `fall off`). Nested functions, lambdas,
+arrow functions and classes are not walked: each has a graph of its own.
+
+**Selecting a function.** By name: `f`, `Type::f` (Rust, C++), `Class.method` or
+`Class::method`, `outer.inner`, `obj.method` for an object literal's method (Python, JS/TS; a
+function expression or arrow function is named by what it is bound to, an unnamed one is
+`<anonymous>`, a Python lambda `<lambda>` unless assigned). A name several functions answer
+to is `FlowError::Ambiguous` listing each with its line. By `LINE[:COL]`: the innermost
+function around that position, so a line in a nested function or a one-line arrow picks it.
+
+**Python and JavaScript** (`flow/syntax/jumps.rs` holds what they share): the constructs
+around a statement form a stack (loops with their labels, a JS `switch`, a JS labelled
+statement, a `try` body's handler, a cleanup); a jump goes to the innermost frame that takes
+it. `continue` passes through a `switch`; `break label` leaves a labelled block or loop.
+
+- **Exceptions**: inside a `try` (or a `finally`/`with` body) every statement that may raise
+  (calls, attribute and item access, `await`, imports, ...) gets a block of its own with an
+  `exception` edge to the handler: Python's `except` test (one edge per clause by the type it
+  names, `no match` raising on), JavaScript's `catch` block. Outside, a raising statement has
+  no edge; `raise`/`throw` always does.
+- **`finally`** is walked once per way out that crosses it: the normal end (`finally`), and
+  `finally (return)`, `finally (break)`, `finally (continue outer)`, `finally (exception)`,
+  each then going where its jump goes. A Python `with` does the same with `__exit__ <items>`.
+- **Calls that never return** (`sys.exit`, `os._exit`, `process.exit`, ...) end the path:
+  kind `raise`, edge `never returns`.
+- **Loops**: Python `while`/`for` `else` runs on `done`, never after `break`; `while True`
+  and `for (;;)` have no `done` edge; a JS `for` update block is where `continue` goes; `do …
+  while` runs its body before the test.
+- **Simplification** (`syntax::simplify`): empty blocks the walker leaves where paths join are
+  forwarded to their successor and unreached empty blocks dropped, with a worklist (a
+  function of thousands of statements must not exhaust the stack); then blocks are renumbered
+  in order. The Rust, C and C++ syntax graphs are not simplified.
 
 ## The source view (`flow/tidy.rs`)
 

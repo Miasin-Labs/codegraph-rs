@@ -1,9 +1,13 @@
-//! The syntax graph (tree-sitter): the fallback when the compiler gives none, with the reason in
-//! its `source`. One statement-level graph per function in codeflow's shape: block 0 is the exit,
-//! a block's `lines` span the statements it covers, and each branch names its source (`if c`,
-//! `match x` with a `case` edge per arm, `for x in y`, `switch c`).
+//! The syntax graph (tree-sitter): the fallback when the compiler gives none, and the only graph
+//! for Python and JavaScript/TypeScript, with the reason in its `source`. One statement-level
+//! graph per function in codeflow's shape: block 0 is the exit, a block's `lines` span the
+//! statements it covers, and each branch names its source (`if c`, `match x` with a `case` edge
+//! per arm, `for x in y`, `switch c`).
 
 mod c;
+mod js;
+mod jumps;
+mod python;
 mod rust;
 
 use std::path::Path;
@@ -28,6 +32,10 @@ pub fn flow(
         "rs" => rust::graph,
         "c" | "h" => c::graph_c,
         "cc" | "cpp" | "cxx" | "hpp" | "hh" => c::graph_cpp,
+        "py" | "pyi" => python::graph,
+        "js" | "mjs" | "cjs" | "jsx" => js::graph_js,
+        "ts" | "mts" | "cts" => js::graph_ts,
+        "tsx" => js::graph_tsx,
         _ => {
             return Err(FlowError::NoBackend(format!(
                 "no syntax graph for .{extension} files"
@@ -215,12 +223,235 @@ enum Event {
     Leave,
 }
 
-/// The innermost of `functions` around `line` (the smallest; the first of equals).
-fn innermost<'t>(functions: impl Iterator<Item = Node<'t>>, line: u32) -> Option<Node<'t>> {
+/// The innermost of `functions` around `line` (and 1-based `col`, when given): the smallest; the
+/// first of equals.
+fn innermost<'t>(
+    functions: impl Iterator<Item = Node<'t>>,
+    line: u32,
+    col: Option<u32>,
+) -> Option<Node<'t>> {
+    let row = line.saturating_sub(1) as usize;
     functions
         .filter(|node| {
-            let (first, last) = node_lines(*node);
-            first <= line && line <= last
+            let (start, end) = (node.start_position(), node.end_position());
+            match col {
+                None => start.row <= row && row <= end.row,
+                Some(col) => {
+                    let at = (row, col.saturating_sub(1) as usize);
+                    (start.row, start.column) <= at && at < (end.row, end.column)
+                }
+            }
         })
         .min_by_key(|node| node.end_byte() - node.start_byte())
+}
+
+/// A function a selector can pick: its node and the names it answers to, its full name last.
+type Named<'t> = (Node<'t>, Vec<String>);
+
+/// The function `selector` picks: the innermost around a line, or the one whose names `answers`
+/// the wanted name; several are [`FlowError::Ambiguous`], each with its line.
+fn select<'t>(
+    functions: Vec<Named<'t>>,
+    relative: &str,
+    selector: &Selector,
+    answers: impl Fn(&[String], &str) -> bool,
+) -> Result<Named<'t>, FlowError> {
+    let wanted = match selector {
+        Selector::Line(line, col) => {
+            let node = innermost(functions.iter().map(|f| f.0), *line, *col).ok_or_else(|| {
+                FlowError::NotFound(format!("no function around {relative}:{line}"))
+            })?;
+            return Ok(functions
+                .into_iter()
+                .find(|f| f.0.id() == node.id())
+                .expect("the innermost function is one of them"));
+        }
+        Selector::Name(wanted) => wanted,
+    };
+    let mut found: Vec<Named<'t>> = functions
+        .into_iter()
+        .filter(|(_, forms)| answers(forms, wanted))
+        .collect();
+    match found.len() {
+        0 => Err(FlowError::NotFound(format!(
+            "no function {wanted} in {relative}"
+        ))),
+        1 => Ok(found.remove(0)),
+        _ => Err(FlowError::Ambiguous(
+            found
+                .iter()
+                .map(|(node, forms)| {
+                    format!("{} (line {})", forms[forms.len() - 1], node_lines(*node).0)
+                })
+                .collect(),
+        )),
+    }
+}
+
+/// Drops the empty blocks a walker leaves where paths join (no lines, no label, one way out) by
+/// sending their predecessors on, and the empty blocks no edge enters, then renumbers the rest
+/// in order. A worklist, not recursion: a long function cannot exhaust the stack.
+fn simplify(walked: &mut Walked) {
+    let blocks = &mut walked.blocks;
+    let count = blocks.len();
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for block in blocks.iter() {
+        for edge in &block.succ {
+            preds[edge.to as usize].push(block.id as usize);
+        }
+    }
+    let mut gone = vec![false; count];
+    let mut work: Vec<usize> = (0..count).rev().collect();
+    while let Some(id) = work.pop() {
+        let block = &blocks[id];
+        if gone[id]
+            || id == EXIT
+            || block.kind != "goto"
+            || !block.label.is_empty()
+            || block.lines.is_some()
+        {
+            continue;
+        }
+        let mut incoming = std::mem::take(&mut preds[id]);
+        incoming.sort_unstable();
+        incoming.dedup();
+        incoming.retain(|&p| !gone[p] && blocks[p].succ.iter().any(|e| e.to as usize == id));
+        let only = match blocks[id].succ.as_slice() {
+            [Edge { to, label }] => Some((*to as usize, label.clone())),
+            _ => None,
+        };
+        if id == walked.entry {
+            // An empty entry hands over to the block it leads to (never to the exit).
+            if let Some((to, label)) = only
+                && incoming.is_empty()
+                && label.is_empty()
+                && to != EXIT
+                && to != id
+            {
+                walked.entry = to;
+                gone[id] = true;
+                work.push(to);
+            }
+            preds[id] = incoming;
+            continue;
+        }
+        if incoming.is_empty() {
+            gone[id] = true;
+            work.extend(blocks[id].succ.drain(..).map(|e| e.to as usize));
+            continue;
+        }
+        let Some((to, label)) = only else {
+            preds[id] = incoming;
+            continue;
+        };
+        let labelled_in = incoming.iter().any(|&p| {
+            blocks[p]
+                .succ
+                .iter()
+                .any(|e| e.to as usize == id && !e.label.is_empty())
+        });
+        if to == id || (!label.is_empty() && labelled_in) {
+            preds[id] = incoming;
+            continue;
+        }
+        for &p in &incoming {
+            for edge in blocks[p].succ.iter_mut().filter(|e| e.to as usize == id) {
+                edge.to = to as i64;
+                if edge.label.is_empty() {
+                    edge.label = label.clone();
+                }
+            }
+            preds[to].push(p);
+        }
+        gone[id] = true;
+        work.push(to);
+    }
+    let mut renumbered = vec![0; count];
+    let mut next = 0;
+    for (id, &dropped) in gone.iter().enumerate() {
+        if !dropped {
+            renumbered[id] = next;
+            next += 1;
+        }
+    }
+    let kept: Vec<Block> = std::mem::take(blocks)
+        .into_iter()
+        .filter(|b| !gone[b.id as usize])
+        .map(|mut b| {
+            b.id = renumbered[b.id as usize] as i64;
+            for edge in &mut b.succ {
+                edge.to = renumbered[edge.to as usize] as i64;
+            }
+            b
+        })
+        .collect();
+    *blocks = kept;
+    walked.entry = renumbered[walked.entry];
+}
+
+/// A name as Python and JavaScript write it: `Type::method` means `Type.method`.
+fn dotted(name: &str) -> String {
+    name.replace("::", ".")
+}
+
+/// Whether a function answers to `wanted`: one of its names (`m`, `C.m`, `outer.C.m`).
+fn answers_dotted(forms: &[String], wanted: &str) -> bool {
+    let wanted = dotted(wanted);
+    forms.contains(&wanted)
+}
+
+/// The names of a function at `path` (its owners outward-in, then its own name): every suffix
+/// joined by `.`, the shortest first.
+fn dotted_forms(path: &[String]) -> Vec<String> {
+    (0..path.len())
+        .rev()
+        .map(|start| path[start..].join("."))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn goto(id: usize, succ: Vec<Edge>) -> Block {
+        Block {
+            id: id as i64,
+            kind: "goto".into(),
+            succ,
+            ..Block::default()
+        }
+    }
+
+    #[test]
+    fn simplify_forwards_a_long_chain_of_empty_blocks_without_recursion() {
+        const CHAIN: usize = 300_000;
+        let mut blocks = vec![Block {
+            id: 0,
+            kind: "exit".into(),
+            label: "exit".into(),
+            ..Block::default()
+        }];
+        let mut entry = goto(1, vec![Block::edge(2, "true")]);
+        entry.lines = Some([1, 1]);
+        blocks.push(entry);
+        for id in 2..CHAIN {
+            blocks.push(goto(id, vec![Block::edge(id as i64 + 1, "")]));
+        }
+        let mut last = goto(CHAIN, vec![Block::edge(0, "return")]);
+        last.lines = Some([2, 2]);
+        blocks.push(last);
+        // Never entered and empty: dropped.
+        blocks.push(goto(CHAIN + 1, vec![Block::edge(1, "")]));
+        let mut walked = Walked {
+            function: "f".into(),
+            line: 1,
+            entry: 1,
+            blocks,
+        };
+        simplify(&mut walked);
+        assert_eq!(walked.entry, 1);
+        assert_eq!(walked.blocks.len(), 3);
+        assert_eq!(walked.blocks[1].succ, [Block::edge(2, "true")]);
+        assert_eq!(walked.blocks[2].lines, Some([2, 2]));
+    }
 }

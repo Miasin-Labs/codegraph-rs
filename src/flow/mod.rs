@@ -1,6 +1,7 @@
 //! `codegraph flow`: one function's control-flow graph in source terms, from the best source the
 //! file has: rustc's MIR (the MIR layer) for Rust, LLVM IR (clang with the file's compile command)
-//! for C and C++, else the syntax graph. Detail: docs/architecture/flow.md.
+//! for C and C++, else the syntax graph (the only one for Python and JavaScript/TypeScript).
+//! Detail: docs/architecture/flow.md.
 
 mod c;
 pub mod graph;
@@ -69,6 +70,12 @@ pub fn flow(
         "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" => {
             c::flow(project_root, relative, selector, options)
         }
+        "py" | "pyi" | "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "mts" | "cts" => syntax::flow(
+            project_root,
+            relative,
+            selector,
+            &format!("no compiler graph for .{extension} files"),
+        ),
         _ => Err(FlowError::NoBackend(format!(
             "no control-flow backend for .{extension} files"
         ))),

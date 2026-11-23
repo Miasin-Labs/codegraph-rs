@@ -55,7 +55,7 @@ fn graph(
         }
     });
     let target = match selector {
-        Selector::Line(line, _) => innermost(functions.into_iter(), *line)
+        Selector::Line(line, col) => innermost(functions.into_iter(), *line, *col)
             .ok_or_else(|| FlowError::NotFound(format!("no function around {relative}:{line}")))?,
         Selector::Name(wanted) => functions
             .into_iter()

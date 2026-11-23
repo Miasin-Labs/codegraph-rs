@@ -4,7 +4,7 @@
 
 use tree_sitter::{Node, Parser};
 
-use super::{EXIT, Event, Graph, Walked, innermost, named_children, node_lines, preorder, text};
+use super::{EXIT, Event, Graph, Walked, named_children, node_lines, preorder, select, text};
 use crate::flow::{FlowError, Selector};
 
 /// Macros that never return.
@@ -52,7 +52,12 @@ pub(super) fn graph(
     let tree = parser
         .parse(source, None)
         .ok_or_else(|| FlowError::NotFound(format!("{relative}: does not parse")))?;
-    let (target, forms) = select(functions(tree.root_node(), source), relative, selector)?;
+    let (target, forms) = select(
+        functions(tree.root_node(), source),
+        relative,
+        selector,
+        answers,
+    )?;
     let mut walker = Walker {
         source,
         graph: Graph::new(),
@@ -82,41 +87,6 @@ pub(super) fn graph(
         entry,
         blocks: walker.graph.blocks,
     })
-}
-
-/// The function `selector` picks: the innermost around a line, or the one a name matches.
-fn select<'t>(
-    functions: Vec<(Node<'t>, Vec<String>)>,
-    relative: &str,
-    selector: &Selector,
-) -> Result<(Node<'t>, Vec<String>), FlowError> {
-    let wanted = match selector {
-        Selector::Line(line, _) => {
-            let node = innermost(functions.iter().map(|f| f.0), *line).ok_or_else(|| {
-                FlowError::NotFound(format!("no function around {relative}:{line}"))
-            })?;
-            return Ok(functions
-                .into_iter()
-                .find(|f| f.0.id() == node.id())
-                .expect("the innermost function is one of them"));
-        }
-        Selector::Name(wanted) => wanted,
-    };
-    let mut found = matching(functions, wanted);
-    match found.len() {
-        0 => Err(FlowError::NotFound(format!(
-            "no function {wanted} in {relative}"
-        ))),
-        1 => Ok(found.remove(0)),
-        _ => Err(FlowError::Ambiguous(
-            found
-                .iter()
-                .map(|(node, forms)| {
-                    format!("{} (line {})", forms[forms.len() - 1], node_lines(*node).0)
-                })
-                .collect(),
-        )),
-    }
 }
 
 /// Every function with a body, in source order, with the names it answers to: `name`, then
@@ -177,22 +147,14 @@ fn short_type(source: &[u8], node: Node) -> String {
         .to_string()
 }
 
-/// The functions `query` names: one of their forms exactly, or a form's trailing `Owner::name`
-/// when a longer path is given.
-fn matching<'t>(
-    functions: Vec<(Node<'t>, Vec<String>)>,
-    query: &str,
-) -> Vec<(Node<'t>, Vec<String>)> {
+/// Whether a function named `forms` answers to `query`: one of its forms exactly, or a form's
+/// trailing `Owner::name` when a longer path is given.
+fn answers(forms: &[String], query: &str) -> bool {
     let tail: Vec<&str> = query.split("::").collect();
     let short = (tail.len() > 2).then(|| tail[tail.len() - 2..].join("::"));
-    functions
-        .into_iter()
-        .filter(|(_, forms)| {
-            forms
-                .iter()
-                .any(|form| form == query || short.as_ref() == Some(form))
-        })
-        .collect()
+    forms
+        .iter()
+        .any(|form| form == query || short.as_ref() == Some(form))
 }
 
 /// A loop `break` and `continue` can reach.
