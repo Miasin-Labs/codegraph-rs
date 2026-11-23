@@ -1203,6 +1203,11 @@ impl CodeGraph {
             .unwrap_or(false)
     }
 
+    /// The project's Rust files as the index lists them (project-relative).
+    pub fn rust_files(&self) -> Result<Vec<String>> {
+        crate::compiler::rust_files(&self.queries)
+    }
+
     /// The compiler layer's last pass, when the layer is on.
     pub fn compiler_layer_summary(&self) -> Option<crate::compiler::LayerSummary> {
         self.compiler_layer_enabled()

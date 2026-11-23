@@ -5,6 +5,7 @@
 //! rebuild inline on a large index. They hand the work to a detached
 //! `codegraph sync` and answer immediately.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -67,18 +68,29 @@ pub fn spawn_background_sync(root: &Path) -> BackgroundSync {
     {
         return BackgroundSync::AlreadyRunning;
     }
+    spawn_detached_cli([OsStr::new("sync"), OsStr::new("--quiet"), root.as_os_str()])
+}
+
+/// Start the `codegraph` CLI with `args`, detached from this process: no
+/// stdio, and a process group of its own so it survives the caller's group
+/// being killed. `Disabled` under `CODEGRAPH_NO_BACKGROUND_SYNC`.
+pub(crate) fn spawn_detached_cli<I, S>(args: I) -> BackgroundSync
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    if background_disabled() {
+        return BackgroundSync::Disabled;
+    }
     let Some(exe) = cli_binary() else {
         return BackgroundSync::Unavailable;
     };
     let mut command = Command::new(exe);
     command
-        .arg("sync")
-        .arg("--quiet")
-        .arg(root)
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    // A separate process group survives the caller's group being killed.
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

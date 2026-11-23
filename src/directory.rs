@@ -248,14 +248,20 @@ pub fn create_directory(project_root: &Path) -> Result<()> {
         )));
     }
 
-    fs::create_dir_all(&dir)?;
+    ensure_data_dir(project_root)?;
+    Ok(())
+}
 
-    // Create .gitignore inside .codegraph (if it doesn't exist)
+/// The project's `.codegraph/`, created with its `.gitignore` (which keeps
+/// everything in it out of git) when missing.
+pub fn ensure_data_dir(project_root: &Path) -> Result<PathBuf> {
+    let dir = get_codegraph_dir(project_root);
+    fs::create_dir_all(&dir)?;
     let gitignore = dir.join(".gitignore");
     if !gitignore.exists() {
         fs::write(&gitignore, GITIGNORE_CONTENT)?;
     }
-    Ok(())
+    Ok(dir)
 }
 
 /// Remove the `.codegraph` directory.

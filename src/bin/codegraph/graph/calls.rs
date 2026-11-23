@@ -134,6 +134,7 @@ pub(crate) fn cmd_call_graph(
     path_arg: Option<&str>,
     file_arg: Option<&str>,
     limit: usize,
+    depth: u32,
     json: bool,
 ) {
     let project_path = resolve_project_path(path_arg);
@@ -206,15 +207,13 @@ pub(crate) fn cmd_call_graph(
 
         let fetch = |node_id: &str| -> Result<Vec<codegraph::NodeRef>, String> {
             match direction {
-                CallDirection::Callers => cg.get_callers(node_id, None),
-                CallDirection::Callees => cg.get_callees(node_id, None),
+                CallDirection::Callers => cg.get_callers(node_id, Some(depth)),
+                CallDirection::Callees => cg.get_callees(node_id, Some(depth)),
             }
             .map_err(|e| e.to_string())
         };
 
         // Collect one deduped edge set per distinct definition.
-        // (name, kind, filePath, startLine, how a guessed edge was resolved)
-        type Related = Vec<(String, String, String, u32, Option<(f64, Option<String>)>)>;
         let mut per_def: Vec<(&DefinitionGroup, Related)> = Vec::new();
         for group in &groups {
             let mut seen: HashSet<String> = HashSet::new();
@@ -226,13 +225,22 @@ pub(crate) fn cmd_call_graph(
                             .edge
                             .guess()
                             .map(|(confidence, by)| (confidence, by.map(str::to_string)));
-                        related.push((
-                            c.node.name.clone(),
-                            c.node.kind.as_str().to_string(),
-                            c.node.file_path.clone(),
-                            c.node.start_line,
+                        // The row this one hangs off: the callee a caller
+                        // calls, the caller a callee is called by.
+                        let via = match direction {
+                            CallDirection::Callers => c.edge.target.clone(),
+                            CallDirection::Callees => c.edge.source.clone(),
+                        };
+                        related.push(RelatedCall {
+                            id: c.node.id.clone(),
+                            via,
+                            name: c.node.name.clone(),
+                            kind: c.node.kind.as_str().to_string(),
+                            file_path: c.node.file_path.clone(),
+                            start_line: c.node.start_line,
+                            line: c.edge.line,
                             guess,
-                        ));
+                        });
                     }
                 }
             }
@@ -356,14 +364,21 @@ pub(crate) fn cmd_call_graph(
             let related_json = |related: &Related| -> Vec<serde_json::Value> {
                 related
                     .iter()
-                    .map(|(name, kind, file_path, start_line, guess)| {
+                    .map(|call| {
                         let mut row = serde_json::json!({
-                            "name": name,
-                            "kind": kind,
-                            "filePath": file_path,
-                            "startLine": start_line,
+                            "name": call.name,
+                            "kind": call.kind,
+                            "filePath": call.file_path,
+                            "startLine": call.start_line,
                         });
-                        if let Some((confidence, by)) = guess {
+                        if let Some(line) = call.line {
+                            row["line"] = serde_json::json!(line);
+                        }
+                        if depth > 1 {
+                            row["id"] = serde_json::json!(call.id);
+                            row["via"] = serde_json::json!(call.via);
+                        }
+                        if let Some((confidence, by)) = &call.guess {
                             row["confidence"] = serde_json::json!(confidence);
                             if let Some(by) = by {
                                 row["resolvedBy"] = serde_json::json!(by);
@@ -382,6 +397,11 @@ pub(crate) fn cmd_call_graph(
             if single {
                 // Familiar flat envelope: `{ symbol, callers|callees }`.
                 let related = per_def.first().map(|(_, r)| r.clone()).unwrap_or_default();
+                if depth > 1 {
+                    if let Some((group, _)) = per_def.first() {
+                        obj.insert("ids".to_string(), serde_json::json!(group.node_ids));
+                    }
+                }
                 obj.insert(
                     direction.noun().to_string(),
                     serde_json::Value::Array(related_json(&related)),
@@ -419,6 +439,7 @@ pub(crate) fn cmd_call_graph(
                         )| {
                             let mut def = serde_json::json!({
                                 "definition": {
+                                    "ids": group.node_ids,
                                     "qualifiedName": group.qualified_name,
                                     "kind": group.kind,
                                     "filePath": group.file_path,
@@ -475,16 +496,24 @@ pub(crate) fn cmd_call_graph(
                         related.len()
                     ))
                 );
-                for (name, kind, file_path, start_line, guess) in &related {
-                    let loc = if *start_line != 0 {
-                        format!(":{start_line}")
+                for call in &related {
+                    let loc = if call.start_line != 0 {
+                        format!(":{}", call.start_line)
                     } else {
                         String::new()
                     };
-                    println!("{}{}", cyan(&format!("{kind:<12}")), white(name));
+                    println!(
+                        "{}{}",
+                        cyan(&format!("{:<12}", call.kind)),
+                        white(&call.name)
+                    );
                     println!(
                         "{}",
-                        dim(&format!("  {file_path}{loc}{}", guess_note(guess)))
+                        dim(&format!(
+                            "  {}{loc}{}",
+                            call.file_path,
+                            guess_note(&call.guess)
+                        ))
                     );
                     println!();
                 }
@@ -530,17 +559,21 @@ pub(crate) fn cmd_call_graph(
                 if related.is_empty() {
                     println!("{}", dim(&format!("  (no {})", direction.noun())));
                 } else {
-                    for (name, kind, file_path, start_line, guess) in related {
-                        let loc = if *start_line != 0 {
-                            format!(":{start_line}")
+                    for call in related {
+                        let loc = if call.start_line != 0 {
+                            format!(":{}", call.start_line)
                         } else {
                             String::new()
                         };
                         println!(
                             "  {}{} {}",
-                            cyan(&format!("{kind:<12}")),
-                            white(name),
-                            dim(&format!("{file_path}{loc}{}", guess_note(guess)))
+                            cyan(&format!("{:<12}", call.kind)),
+                            white(&call.name),
+                            dim(&format!(
+                                "{}{loc}{}",
+                                call.file_path,
+                                guess_note(&call.guess)
+                            ))
                         );
                     }
                 }
@@ -566,6 +599,24 @@ pub(crate) fn cmd_call_graph(
 }
 
 /// ` [exact-match 0.4]` for an edge resolved by a guess, else nothing.
+/// A caller or callee of the queried definition (with `--depth`, of a row
+/// above it: `via`).
+#[derive(Clone)]
+struct RelatedCall {
+    id: String,
+    via: String,
+    name: String,
+    kind: String,
+    file_path: String,
+    start_line: u32,
+    /// The call site's line.
+    line: Option<u32>,
+    /// How a guessed edge was resolved (confidence, by what).
+    guess: Option<(f64, Option<String>)>,
+}
+
+type Related = Vec<RelatedCall>;
+
 fn guess_note(guess: &Option<(f64, Option<String>)>) -> String {
     match guess {
         Some((confidence, Some(by))) => format!(" [{by} {confidence}]"),

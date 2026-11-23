@@ -4,6 +4,7 @@ mod analyze;
 mod deps;
 mod findings;
 mod history;
+mod mir;
 mod models;
 mod projects;
 
@@ -11,6 +12,7 @@ pub(crate) use analyze::AnalyzeCommands;
 pub(crate) use deps::{BeliefsCommands, DepsCommands};
 pub(crate) use findings::FindingsCommands;
 pub(crate) use history::HistoryCommands;
+pub(crate) use mir::MirCommands;
 pub(crate) use models::ModelsCommands;
 pub(crate) use projects::ProjectsCommands;
 
@@ -250,6 +252,10 @@ pub(crate) enum Commands {
         /// Maximum results
         #[arg(short = 'l', long, value_name = "number", default_value = "20")]
         limit: usize,
+        /// Levels to follow (1-5): the callers of callers, the callees of
+        /// callees; JSON rows then carry `id` and `via` (the row they hang off)
+        #[arg(short = 'd', long, value_name = "number", default_value = "1", value_parser = clamped::<u32>(1, 5))]
+        depth: u32,
         /// Output as JSON
         #[arg(short = 'j', long)]
         json: bool,
@@ -267,6 +273,10 @@ pub(crate) enum Commands {
         /// Maximum results
         #[arg(short = 'l', long, value_name = "number", default_value = "20")]
         limit: usize,
+        /// Levels to follow (1-5): the callers of callers, the callees of
+        /// callees; JSON rows then carry `id` and `via` (the row they hang off)
+        #[arg(short = 'd', long, value_name = "number", default_value = "1", value_parser = clamped::<u32>(1, 5))]
+        depth: u32,
         /// Output as JSON
         #[arg(short = 'j', long)]
         json: bool,
@@ -406,6 +416,12 @@ pub(crate) enum Commands {
     Deps {
         #[command(subcommand)]
         command: DepsCommands,
+    },
+    /// rustc's MIR control-flow graph of every Rust function, closure and
+    /// async block (sync, show, status, off)
+    Mir {
+        #[command(subcommand)]
+        command: MirCommands,
     },
     /// Library models for taint, imported from CodeQL's Models-as-Data
     /// (import-codeql, list, stats, match)

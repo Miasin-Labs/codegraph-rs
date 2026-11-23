@@ -5,11 +5,11 @@
 //! disables it (those callers then simply answer from what's stored — they
 //! never ingest inline).
 
+use std::ffi::OsStr;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use super::ingest::writer_lock;
-use crate::sync::background::{BackgroundSync, background_disabled, cli_binary};
+use crate::sync::background::{BackgroundSync, background_disabled, spawn_detached_cli};
 
 /// An ingest finished less than this long ago is fresh enough.
 pub const REFRESH_AFTER_MS: i64 = 120_000;
@@ -27,33 +27,11 @@ pub fn spawn_background_ingest(db_path: &Path) -> BackgroundSync {
     if writer_lock(db_path).live_holder().is_some() {
         return BackgroundSync::AlreadyRunning;
     }
-    let Some(exe) = cli_binary() else {
-        return BackgroundSync::Unavailable;
-    };
-    let mut command = Command::new(exe);
-    command
-        .args(["history", "ingest", "--incremental", "--quiet", "--db"])
-        .arg(db_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-    }
-    if command.spawn().is_ok() {
-        BackgroundSync::Started
-    } else {
-        BackgroundSync::Unavailable
-    }
+    let mut args: Vec<&OsStr> = ["history", "ingest", "--incremental", "--quiet", "--db"]
+        .map(OsStr::new)
+        .to_vec();
+    args.push(db_path.as_os_str());
+    spawn_detached_cli(args)
 }
 
 /// History is on unless `CODEGRAPH_HISTORY=0` (or `false`/`off`).

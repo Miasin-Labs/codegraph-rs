@@ -247,6 +247,17 @@ confirmed edge lost. `trait-dispatch` edges: 1,181 / 24 / 16 / 90 (cg / rms /
 reqwest / tokio), every judged one confirmed; tokio's 44 replaced a wrong
 implementation, cg's are its `Box<dyn …>` calls relabelled.
 
+## MIR layer
+
+**Measured** (codegraph-rs, 2026-11-23, rustc-master 01afe5348): `codegraph mir
+sync` from cold 53 s (301 units, 38,777 bodies in 1,321 files; units JSON 209 MB,
+`mir.db` 43 MB deflated; build dir 1.4 GB); a second sync with no change 0.4 s.
+`mir show` 0.1 s. codeflow `cfg(parallel.rs, resolve_all)` 0.37 s (its own
+per-query driver: 15-19 s, and 0 s of MIR at all while its driver failed to
+load after a same-commit toolchain rebuild); `follow=1` 0.73 s (was 58 s),
+`follow=2` 2.5 s. A one-file probe of `parallel.rs` (test harness unit): 11 s
+warm, 20 s cold. `#[cfg(test)]` functions, syntax-only before, are MIR.
+
 ## Bug finding (`codegraph analyze`)
 
 ### Rules engine

@@ -448,6 +448,21 @@ Detail: docs/architecture/compiler-layer.md; evidence: docs/evidence.md#compiler
   tree-sitter target in metadata; `compilerOnly` edges are dropped on
   re-extraction. `CODEGRAPH_COMPILER=0` turns it off.
 
+## MIR layer (rustc control-flow graphs)
+
+Detail: docs/architecture/mir-layer.md; evidence: docs/evidence.md#mir-layer.
+
+- **A body's graph answers only while its file's hash matches**
+  (`mir/query.rs::is_current`); a changed file is recompiled alone
+  (`mir/probe.rs`), never answered from old graphs.
+- **The driver is a different rustc**: it builds only in `.codegraph/mir/
+  target` and `probe-target`, never the project's `target/`; it is built from
+  `mir-driver/main.rs` (no dependencies) per toolchain stamp (the
+  `librustc_driver` file, not `rustc -vV`).
+- **Opt-in and CLI-only** (`codegraph mir sync` turns it on; `index`/`sync`
+  then start a detached sync): never MCP, the watcher or the hook.
+  `CODEGRAPH_MIR=0` turns it off.
+
 ## Bug finding (`codegraph analyze`)
 
 Detail: docs/architecture/analyze.md (and compiler-detector.md).

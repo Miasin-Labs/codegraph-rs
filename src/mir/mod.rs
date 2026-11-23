@@ -1,0 +1,125 @@
+//! The MIR layer: rustc's own control-flow graph of every Rust function,
+//! closure and async block, stored next to the index.
+//!
+//! Tree-sitter sees syntax; rustc's MIR is what the code does after macro
+//! expansion, desugaring (`?`, `.await`, `for`), drop elaboration and
+//! method resolution. A rustc driver ([`driver`], built once per toolchain
+//! from source embedded in this binary) runs as cargo's
+//! `RUSTC_WORKSPACE_WRAPPER` during one `cargo check --workspace
+//! --all-targets` ([`sync`]): every workspace crate writes the graph of
+//! each of its bodies, its variables' defs and uses and the local function
+//! each call runs. The graphs go into `.codegraph/mir/mir.db` ([`store`]),
+//! one set per file, with the file's content hash at the time: a graph
+//! answers ([`query`]) only while its file is unchanged. A file that moved
+//! on is recompiled alone on demand ([`probe`]: one `cargo rustc` of the
+//! target that holds it, its bodies only), so an edit costs one crate's
+//! check, not a workspace's, and every other file stays answered.
+//!
+//! Opt-in and CLI-only, like the compiler layer: `codegraph mir sync` turns
+//! it on (creates the store); from then on the CLI's `index`/`sync` start a
+//! detached `codegraph mir sync` when Rust files changed. Never the MCP
+//! server, the watcher or the prompt hook. `CODEGRAPH_MIR=0` turns it off.
+//! It needs a nightly toolchain with the `rustc-dev` component
+//! (`CODEGRAPH_MIR_TOOLCHAIN`, else `rustc-master` or `nightly`); cargo
+//! builds in `.codegraph/mir/target` (and `probe-target`), never in the
+//! project's `target/`.
+
+mod cargo;
+pub mod driver;
+pub mod probe;
+pub mod query;
+pub mod store;
+pub mod sync;
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+pub use query::{BodyLookup, Selector};
+pub use sync::{MirOutcome, SyncStatus};
+
+use crate::sync::background::BackgroundSync;
+
+/// Default budget of one `cargo check` of the workspace.
+const DEFAULT_SYNC_BUDGET: Duration = Duration::from_secs(1800);
+/// Default budget of one file's refresh.
+const DEFAULT_PROBE_BUDGET: Duration = Duration::from_secs(600);
+
+/// `.codegraph/mir/` of a project.
+pub fn mir_dir(project_root: &Path) -> PathBuf {
+    crate::directory::get_codegraph_dir(project_root).join("mir")
+}
+
+/// `CODEGRAPH_MIR=0` (or `false`/`off`) turns the layer off.
+pub fn mir_layer_allowed() -> bool {
+    !std::env::var("CODEGRAPH_MIR").is_ok_and(|value| {
+        let value = value.trim();
+        value == "0" || value.eq_ignore_ascii_case("false") || value.eq_ignore_ascii_case("off")
+    })
+}
+
+/// Whether the layer is on for the project: a `codegraph mir sync` ran (a
+/// store that only one-file refreshes filled does not turn on background
+/// syncs).
+pub fn layer_enabled(project_root: &Path) -> bool {
+    mir_layer_allowed()
+        && store::Store::open(project_root, false)
+            .ok()
+            .flatten()
+            .is_some_and(|store| store.meta(sync::SYNCED_AT_KEY).ok().flatten().is_some())
+}
+
+/// Knobs of a sync or a probe.
+#[derive(Debug, Clone)]
+pub struct MirOptions {
+    /// The rustup toolchain to build with (`CODEGRAPH_MIR_TOOLCHAIN`).
+    pub toolchain: Option<String>,
+    /// Budget of the workspace check (`CODEGRAPH_MIR_BUDGET_MS`).
+    pub sync_budget: Duration,
+    /// Budget of one file's refresh (`CODEGRAPH_MIR_PROBE_BUDGET_MS`).
+    pub probe_budget: Duration,
+    /// Check the workspace even when no input changed.
+    pub force: bool,
+    /// Where drivers are built: `codegraph_home()` (tests point it at a
+    /// scratch directory).
+    pub driver_home: PathBuf,
+}
+
+impl MirOptions {
+    pub fn from_env() -> Self {
+        let ms = |name: &str| {
+            std::env::var(name)
+                .ok()
+                .and_then(|value| value.trim().parse::<u64>().ok())
+                .map(Duration::from_millis)
+        };
+        MirOptions {
+            toolchain: std::env::var("CODEGRAPH_MIR_TOOLCHAIN")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty()),
+            sync_budget: ms("CODEGRAPH_MIR_BUDGET_MS").unwrap_or(DEFAULT_SYNC_BUDGET),
+            probe_budget: ms("CODEGRAPH_MIR_PROBE_BUDGET_MS").unwrap_or(DEFAULT_PROBE_BUDGET),
+            force: false,
+            driver_home: crate::directory::codegraph_home(),
+        }
+    }
+}
+
+/// Start `codegraph mir sync --quiet <root>` detached (the CLI's `index`
+/// and `sync` do when the layer is on and Rust files changed).
+pub fn spawn_background_mir_sync(project_root: &Path) -> BackgroundSync {
+    if crate::sync::background::background_disabled() {
+        return BackgroundSync::Disabled;
+    }
+    if crate::deps::store::StoreLock::is_held(&sync::lock_path(project_root)) {
+        return BackgroundSync::AlreadyRunning;
+    }
+    let args = [
+        OsStr::new("mir"),
+        OsStr::new("sync"),
+        OsStr::new("--quiet"),
+        project_root.as_os_str(),
+    ];
+    crate::sync::background::spawn_detached_cli(args)
+}

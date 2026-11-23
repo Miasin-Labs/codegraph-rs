@@ -13,6 +13,48 @@ pub fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
+/// Run `command` until it exits or `budget` passes; then its whole process
+/// group is killed and `Ok(None)` returned. The command is started in a
+/// process group of its own (unix), so the kill reaches what it spawned.
+pub(crate) fn run_bounded(
+    command: &mut std::process::Command,
+    budget: std::time::Duration,
+) -> std::io::Result<Option<std::process::ExitStatus>> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        command.process_group(0);
+    }
+    let mut child = command.spawn()?;
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        if started.elapsed() >= budget {
+            kill_process_group(child.id());
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// SIGKILL the process group `pid` leads.
+#[cfg(unix)]
+pub(crate) fn kill_process_group(pid: u32) {
+    let _ = std::process::Command::new("kill")
+        .args(["-KILL", "--", &format!("-{pid}")])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+#[cfg(not(unix))]
+pub(crate) fn kill_process_group(_pid: u32) {}
+
 /// Check whether a process is alive.
 ///
 /// On Linux additionally treats zombie processes as dead, since `kill(pid, 0)`

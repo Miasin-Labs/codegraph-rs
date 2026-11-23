@@ -9,15 +9,15 @@
 //! CLI binary, in its own process group, and never when
 //! `CODEGRAPH_NO_BACKGROUND_SYNC=1`.
 
+use std::ffi::OsStr;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use super::error::DepsResult;
 use super::locate::SourceRoots;
 use super::project::{canonical_root, record_project};
 use super::registry::{PendingScope, RecordSummary, Registry};
 use super::store::{DepsHome, StoreLock};
-use crate::sync::background::{BackgroundSync, background_disabled, cli_binary};
+use crate::sync::background::{BackgroundSync, background_disabled, spawn_detached_cli};
 use crate::utils::now_ms;
 
 /// Default wall-clock budget of a background build.
@@ -104,48 +104,25 @@ pub fn spawn_background_build(home: &DepsHome, project_root: &Path) -> Backgroun
     if StoreLock::is_held(&home.builder_lock_path()) {
         return BackgroundSync::AlreadyRunning;
     }
-    let Some(exe) = cli_binary() else {
-        return BackgroundSync::Unavailable;
-    };
     let budget = std::env::var("CODEGRAPH_DEPS_BUDGET_MS")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
-        .unwrap_or(DEFAULT_BACKGROUND_BUDGET_MS);
-    let mut command = Command::new(exe);
-    command
-        .args(["deps", "build", "--background", "--quiet", "--budget-ms"])
-        .arg(budget.to_string());
+        .unwrap_or(DEFAULT_BACKGROUND_BUDGET_MS)
+        .to_string();
+    let mut args: Vec<&OsStr> = ["deps", "build", "--background", "--quiet", "--budget-ms"]
+        .map(OsStr::new)
+        .to_vec();
+    args.push(OsStr::new(&budget));
     // A project's code calls its direct dependencies' APIs; transitive ones
     // matter only to chains typed through dependency return types. Build the
     // direct set in the background (~3.5 GiB for every crate version here vs
     // ~8.5 GiB for all) unless `CODEGRAPH_DEPS_ALL=1`; `deps build --all`
     // builds the rest on demand.
     if !env_flag("CODEGRAPH_DEPS_ALL") {
-        command.arg("--direct-only");
+        args.push(OsStr::new("--direct-only"));
     }
-    command
-        .arg("--project")
-        .arg(project_root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-    }
-    if command.spawn().is_ok() {
-        BackgroundSync::Started
-    } else {
-        BackgroundSync::Unavailable
-    }
+    args.extend([OsStr::new("--project"), project_root.as_os_str()]);
+    spawn_detached_cli(args)
 }
 
 /// Most projects one finished build queues a re-resolving sync for.

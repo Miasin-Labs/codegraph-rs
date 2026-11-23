@@ -23,7 +23,7 @@ anyhow = "1"
 codegraph-analysis = { path = "analysis" }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 rusqlite = { version = "0.40", features = ["bundled", "backup", "functions"] }
 clap = { version = "4", features = ["derive"] }
 notify = "8"
@@ -31,6 +31,8 @@ ignore = "0.4"
 globset = "0.4"
 walkdir = "2"
 sha2 = "0.10"
+# The MIR layer's graphs are stored deflated (`src/mir/store.rs`).
+miniz_oxide = "0.9"
 regex = "1"
 linkscope = { git = "https://github.com/Miasin-Labs/linkscope", rev = "3c76713b531a5bf75d41e89ce132a33f42f31f5f", default-features = false }
 crossbeam-channel = "0.5"

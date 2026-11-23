@@ -1,0 +1,470 @@
+//! `codegraph mir sync`: one `cargo check --workspace --all-targets` with
+//! the driver as `RUSTC_WORKSPACE_WRAPPER`, then the graphs it wrote go
+//! into the store.
+//!
+//! Cargo rebuilds only the units whose inputs changed (`.codegraph/mir/
+//! target` is the layer's own build directory); the driver writes a unit's
+//! graphs to `.codegraph/mir/units/<crate>-<hash>.json` when it compiles
+//! it, and cargo's `compiler-artifact` messages name every unit of the
+//! run, fresh or rebuilt. A file's graphs are replaced only when it read
+//! the same before and after the run; a library compiled both plainly and
+//! as its test harness keeps the plain body and adds the test-only ones.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
+
+use super::store::{Body, FileBodies, Store};
+use super::{MirOptions, cargo, driver, mir_dir};
+use crate::compiler::run::{hash_file, hash_inputs};
+use crate::deps::store::StoreLock;
+
+/// Store meta key: when the last workspace sync finished (epoch ms).
+pub const SYNCED_AT_KEY: &str = "synced_at";
+/// Store meta key: when the cargo run whose units were last stored ended
+/// (epoch ms); unit files older than that are stored already.
+const INGESTED_AT_KEY: &str = "ingested_at";
+
+pub(crate) fn lock_path(project_root: &Path) -> PathBuf {
+    mir_dir(project_root).join("sync.lock")
+}
+
+fn units_dir(project_root: &Path) -> PathBuf {
+    mir_dir(project_root).join("units")
+}
+
+/// The cargo log of the last sync.
+pub fn log_path(project_root: &Path) -> PathBuf {
+    mir_dir(project_root).join("cargo.log")
+}
+
+/// How a sync ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "status", content = "detail")]
+pub enum SyncStatus {
+    /// cargo ran (some crates may have failed: see `failedCrates`).
+    Ran,
+    /// No Rust file, manifest or toolchain changed since the last sync.
+    Cached,
+    /// Another sync holds the project's MIR lock.
+    Busy,
+    /// The budget ran out; the crates that finished were stored.
+    TimedOut,
+    /// No toolchain with `rustc-dev` (why).
+    NoToolchain(String),
+    /// cargo or the driver could not run (why).
+    Failed(String),
+}
+
+/// What a sync did.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MirOutcome {
+    pub status: SyncStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub toolchain: Option<String>,
+    /// Crates (targets) cargo checked or found fresh.
+    pub units: usize,
+    /// Crates that did not compile: their files keep their previous graphs.
+    pub failed_crates: Vec<String>,
+    pub files_updated: usize,
+    /// Files edited while cargo ran: not stored.
+    pub files_changed_meanwhile: usize,
+    pub bodies_written: usize,
+    pub bodies_total: usize,
+    pub duration_ms: u64,
+}
+
+impl MirOutcome {
+    fn new(status: SyncStatus) -> Self {
+        MirOutcome {
+            status,
+            toolchain: None,
+            units: 0,
+            failed_crates: Vec::new(),
+            files_updated: 0,
+            files_changed_meanwhile: 0,
+            bodies_written: 0,
+            bodies_total: 0,
+            duration_ms: 0,
+        }
+    }
+}
+
+/// Check the workspace and store every graph. `rust_files` are the
+/// project's Rust files (project-relative, as the index lists them).
+pub fn sync(project_root: &Path, rust_files: &[String], options: &MirOptions) -> MirOutcome {
+    let started = Instant::now();
+    let Ok(Some(_lock)) = StoreLock::try_acquire(&lock_path(project_root)) else {
+        return MirOutcome::new(SyncStatus::Busy);
+    };
+    let mut outcome = match run(project_root, rust_files, options) {
+        Ok(outcome) => outcome,
+        Err(why) => MirOutcome::new(why),
+    };
+    outcome.duration_ms = started.elapsed().as_millis() as u64;
+    outcome
+}
+
+fn run(
+    project_root: &Path,
+    rust_files: &[String],
+    options: &MirOptions,
+) -> Result<MirOutcome, SyncStatus> {
+    let failed = |error: crate::error::CodeGraphError| SyncStatus::Failed(error.to_string());
+    let toolchain =
+        driver::toolchain(options.toolchain.as_deref()).map_err(SyncStatus::NoToolchain)?;
+    let driver_path =
+        driver::ensure(&toolchain, &options.driver_home).map_err(SyncStatus::Failed)?;
+    let stamp = driver::stamp(&toolchain);
+    let mut store = Store::open(project_root, true)
+        .map_err(failed)?
+        .expect("created");
+    // The index's Rust files and every file the store describes (one the
+    // index has not seen yet still counts once its graphs are stored).
+    let mut known: Vec<String> = rust_files.to_vec();
+    known.extend(store.files().map_err(failed)?.into_keys());
+    known.sort();
+    known.dedup();
+    let before = hash_inputs(project_root, &known, &format!("mir {stamp}"));
+    if !options.force
+        && store.meta("fingerprint").map_err(failed)?.as_deref()
+            == Some(before.fingerprint.as_str())
+    {
+        let mut outcome = MirOutcome::new(SyncStatus::Cached);
+        outcome.toolchain = Some(toolchain.name);
+        outcome.bodies_total = store.body_count().map_err(failed)?;
+        return Ok(outcome);
+    }
+    let dir = mir_dir(project_root);
+    let units = units_dir(project_root);
+    // Units cargo finds fresh keep the graphs an older driver wrote.
+    if store.meta("driver").map_err(failed)?.as_deref() != Some(stamp.as_str()) {
+        let _ = std::fs::remove_dir_all(dir.join("target"));
+        let _ = std::fs::remove_dir_all(&units);
+    }
+    std::fs::create_dir_all(&units).map_err(|error| SyncStatus::Failed(error.to_string()))?;
+    let ingested_before = store
+        .meta(INGESTED_AT_KEY)
+        .map_err(failed)?
+        .and_then(|ms| ms.parse::<u64>().ok())
+        .map(|ms| UNIX_EPOCH + Duration::from_millis(ms));
+    let started = SystemTime::now();
+    let (exit, messages) = check_workspace(project_root, &toolchain, &driver_path, options)?;
+    // Every unit file of this run is written by now.
+    let checked = SystemTime::now();
+    let after = hash_inputs(project_root, &known, &format!("mir {stamp}"));
+    let mut outcome = MirOutcome::new(match exit {
+        None => SyncStatus::TimedOut,
+        Some(_) if messages.units.is_empty() => {
+            SyncStatus::Failed(cargo::tail(&log_path(project_root), 12))
+        }
+        Some(_) => SyncStatus::Ran,
+    });
+    outcome.toolchain = Some(toolchain.name.clone());
+    outcome.units = messages.units.len();
+    outcome.failed_crates = messages.failed.iter().cloned().collect();
+    let files = collect(
+        project_root,
+        &units,
+        &messages.units,
+        &before.files,
+        &after.files,
+        ingested_before,
+        started,
+        &mut outcome,
+    )
+    .map_err(failed)?;
+    outcome.files_updated = files.len();
+    outcome.bodies_written = store.replace_files(&files).map_err(failed)?;
+    record_run(&mut store, project_root, &stamp, &toolchain.name, checked).map_err(failed)?;
+    let complete = exit.is_some_and(|status| status.success()) && before.files == after.files;
+    if complete {
+        store
+            .set_meta("fingerprint", &after.fingerprint)
+            .map_err(failed)?;
+        remove_other_units(&units, &messages.units);
+    }
+    outcome.bodies_total = store.body_count().map_err(failed)?;
+    Ok(outcome)
+}
+
+/// After a run's graphs are stored: forget deleted files, and note the
+/// driver, the toolchain, when the run's cargo ended and when it finished.
+fn record_run(
+    store: &mut Store,
+    project_root: &Path,
+    stamp: &str,
+    toolchain: &str,
+    checked: SystemTime,
+) -> crate::error::Result<()> {
+    store.retain_files(|path| project_root.join(path).is_file())?;
+    store.set_meta("driver", stamp)?;
+    store.set_meta("toolchain", toolchain)?;
+    let checked_ms = checked
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis());
+    store.set_meta(INGESTED_AT_KEY, &checked_ms.to_string())?;
+    store.set_meta(SYNCED_AT_KEY, &crate::utils::now_ms().to_string())
+}
+
+/// `cargo check --workspace --all-targets` with the driver writing every
+/// unit's graphs; `None` when the budget ran out.
+fn check_workspace(
+    project_root: &Path,
+    toolchain: &driver::Toolchain,
+    driver_path: &Path,
+    options: &MirOptions,
+) -> Result<(Option<std::process::ExitStatus>, Messages), SyncStatus> {
+    let dir = mir_dir(project_root);
+    let workspace = cargo::workspace_of(toolchain, project_root).map_err(SyncStatus::Failed)?;
+    let messages_path = dir.join("cargo.jsonl");
+    let open = |path: &Path| {
+        File::create(path)
+            .map_err(|error| SyncStatus::Failed(format!("{}: {error}", path.display())))
+    };
+    let mut command = cargo::command(toolchain, &workspace, driver_path, &dir.join("target"));
+    command
+        .args([
+            "check",
+            "--workspace",
+            "--all-targets",
+            "--keep-going",
+            "--message-format=json",
+        ])
+        .env("CODEGRAPH_MIR_OUT", units_dir(project_root))
+        .stdout(Stdio::from(open(&messages_path)?))
+        .stderr(Stdio::from(open(&log_path(project_root))?));
+    let exit = crate::utils::run_bounded(&mut command, options.sync_budget)
+        .map_err(|error| SyncStatus::Failed(format!("cannot run cargo: {error}")))?;
+    Ok((exit, Messages::read(&messages_path)))
+}
+
+/// What cargo's JSON messages say about the run.
+#[derive(Default)]
+struct Messages {
+    /// `<crate>-<hash>` of every unit built or found fresh.
+    units: Vec<String>,
+    /// Targets that reported an error.
+    failed: std::collections::BTreeSet<String>,
+}
+
+#[derive(Deserialize)]
+struct Message {
+    reason: String,
+    #[serde(default)]
+    filenames: Vec<PathBuf>,
+    target: Option<MessageTarget>,
+    message: Option<CompilerMessage>,
+}
+
+#[derive(Deserialize)]
+struct MessageTarget {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct CompilerMessage {
+    level: String,
+}
+
+impl Messages {
+    fn read(path: &Path) -> Messages {
+        let mut messages = Messages::default();
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        for line in text.lines() {
+            let Ok(message) = serde_json::from_str::<Message>(line) else {
+                continue;
+            };
+            match message.reason.as_str() {
+                "compiler-artifact" => {
+                    let unit = message.filenames.iter().find_map(|file| unit_name(file));
+                    if let Some(unit) = unit.filter(|unit| !messages.units.contains(unit)) {
+                        messages.units.push(unit);
+                    }
+                }
+                "compiler-message" => {
+                    let error = message.message.is_some_and(|m| m.level == "error");
+                    if let Some(target) = message.target.filter(|_| error) {
+                        messages.failed.insert(target.name);
+                    }
+                }
+                _ => {}
+            }
+        }
+        messages
+    }
+}
+
+/// The unit an artifact belongs to, as the driver names its graphs:
+/// `lib<crate>-<hash>.rmeta`, `<crate>-<hash>` (a test or binary),
+/// `build_script_build-<hash>` → `<crate>-<hash>`.
+fn unit_name(file: &Path) -> Option<String> {
+    let stem = file.file_stem()?.to_string_lossy().into_owned();
+    let stem = stem.strip_prefix("lib").map(str::to_string).unwrap_or(stem);
+    let (_, hash) = stem.rsplit_once('-')?;
+    (hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit())).then_some(stem)
+}
+
+/// The units whose graphs are not stored yet: those the driver wrote since
+/// the cargo run of the last ingest ended (cargo found the others fresh, so their files
+/// still read as they did then), with every other unit of the same crate (a
+/// library and its test harness are stored together). All of them when
+/// nothing was ingested yet.
+fn units_to_read<'a>(
+    units_dir: &Path,
+    units: &'a [String],
+    ingested_before: Option<SystemTime>,
+) -> Vec<&'a String> {
+    let Some(since) = ingested_before else {
+        return units.iter().collect();
+    };
+    let crate_of = |unit: &str| {
+        unit.rsplit_once('-')
+            .map_or(unit, |(name, _)| name)
+            .to_string()
+    };
+    let written = |unit: &String| {
+        std::fs::metadata(units_dir.join(format!("{unit}.json")))
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|modified| modified >= since)
+    };
+    let crates: HashSet<String> = units
+        .iter()
+        .filter(|unit| written(unit))
+        .map(|unit| crate_of(unit))
+        .collect();
+    units
+        .iter()
+        .filter(|unit| crates.contains(&crate_of(unit)))
+        .collect()
+}
+
+/// The unit files the driver wrote for this run's units.
+#[derive(Deserialize)]
+struct UnitFile {
+    test: bool,
+    bodies: Vec<Box<RawValue>>,
+}
+
+/// Every stored-to-be body of the run's units, by project-relative file,
+/// for the files that read the same before and after the run.
+fn collect(
+    project_root: &Path,
+    units_dir: &Path,
+    units: &[String],
+    before: &BTreeMap<String, String>,
+    after: &BTreeMap<String, String>,
+    ingested_before: Option<SystemTime>,
+    started: SystemTime,
+    outcome: &mut MirOutcome,
+) -> crate::error::Result<BTreeMap<String, FileBodies>> {
+    let mut unlisted: HashMap<String, Option<String>> = HashMap::new();
+    let root = project_root.canonicalize()?;
+    let mut parsed: Vec<UnitFile> = units_to_read(units_dir, units, ingested_before)
+        .into_iter()
+        .filter_map(|unit| {
+            let text = std::fs::read_to_string(units_dir.join(format!("{unit}.json"))).ok()?;
+            serde_json::from_str(&text).ok()
+        })
+        .collect();
+    // A library's plain build first: its test harness adds only test code.
+    parsed.sort_by_key(|unit| unit.test);
+    let mut files: BTreeMap<String, FileBodies> = BTreeMap::new();
+    let mut seen: HashSet<(String, String, [u32; 4])> = HashSet::new();
+    let mut changed: HashSet<String> = HashSet::new();
+    for unit in parsed {
+        for record in unit.bodies {
+            let body = Body::parse(record)?;
+            let Ok(relative) = Path::new(&body.header.file).strip_prefix(&root) else {
+                continue;
+            };
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            let hash = match before.get(&relative) {
+                Some(hash) if after.get(&relative) == Some(hash) => Some(hash.clone()),
+                Some(_) => None,
+                None => unlisted
+                    .entry(relative.clone())
+                    .or_insert_with(|| unlisted_hash(&project_root.join(&relative), started))
+                    .clone(),
+            };
+            let Some(hash) = hash else {
+                changed.insert(relative);
+                continue;
+            };
+            if !seen.insert((relative.clone(), body.header.name.clone(), body.header.body)) {
+                continue;
+            }
+            files
+                .entry(relative)
+                .or_insert_with(|| FileBodies {
+                    hash,
+                    bodies: Vec::new(),
+                })
+                .bodies
+                .push(body);
+        }
+    }
+    outcome.files_changed_meanwhile = changed.len();
+    Ok(files)
+}
+
+/// A file nothing listed before the run, as it reads now: only when it was
+/// last written before cargo started (else it may have changed meanwhile).
+fn unlisted_hash(path: &Path, started: SystemTime) -> Option<String> {
+    let modified = std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()?;
+    (modified < started).then(|| hash_file(path)).flatten()
+}
+
+/// Drop unit files no unit of a complete run has (crates renamed or
+/// removed, targets whose hash changed).
+fn remove_other_units(units_dir: &Path, units: &[String]) {
+    let keep: HashSet<String> = units.iter().map(|unit| format!("{unit}.json")).collect();
+    let Ok(entries) = std::fs::read_dir(units_dir) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !keep.contains(&name) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cargo_messages_name_every_unit_and_the_targets_that_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cargo.jsonl");
+        let lines = [
+            r#"{"reason":"compiler-artifact","target":{"name":"dep"},"filenames":["/t/debug/deps/libdep-0123456789abcdef.rmeta"],"fresh":true}"#,
+            r#"{"reason":"compiler-artifact","target":{"name":"app"},"filenames":["/t/debug/deps/app-fedcba9876543210"]}"#,
+            r#"{"reason":"compiler-artifact","target":{"name":"build-script-build"},"filenames":["/t/debug/build/x-1/build_script_build-00112233445566ff","/t/debug/build/x-1/build-script-build"]}"#,
+            r#"{"reason":"compiler-message","target":{"name":"broken"},"message":{"level":"error"}}"#,
+            r#"{"reason":"compiler-message","target":{"name":"app"},"message":{"level":"warning"}}"#,
+            r#"{"reason":"build-finished","success":false}"#,
+            "not json",
+        ];
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        let messages = Messages::read(&path);
+        assert_eq!(
+            messages.units,
+            [
+                "dep-0123456789abcdef",
+                "app-fedcba9876543210",
+                "build_script_build-00112233445566ff"
+            ]
+        );
+        assert_eq!(messages.failed.into_iter().collect::<Vec<_>>(), ["broken"]);
+    }
+}

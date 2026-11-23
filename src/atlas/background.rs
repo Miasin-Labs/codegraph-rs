@@ -6,10 +6,10 @@
 //! in its own process group, and `CODEGRAPH_NO_BACKGROUND_SYNC=1` disables
 //! it.
 
+use std::ffi::OsStr;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
-use crate::sync::background::{background_disabled, cli_binary};
+use crate::sync::background::{BackgroundSync, background_disabled, spawn_detached_cli};
 
 /// A registration older than this is refreshed.
 pub const REFRESH_AFTER_MS: i64 = 24 * 60 * 60 * 1000;
@@ -47,32 +47,18 @@ pub fn register_in_background(root: &Path) -> BackgroundRegister {
     if !is_stale(last_seen, crate::utils::now_ms()) {
         return BackgroundRegister::Fresh;
     }
-    let Some(exe) = cli_binary() else {
-        return BackgroundRegister::Unavailable;
-    };
-    let mut command = Command::new(exe);
-    command
-        .args(["projects", "register", "--quiet"])
-        .arg(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-    }
-    if command.spawn().is_ok() {
-        BackgroundRegister::Started
-    } else {
-        BackgroundRegister::Unavailable
+    let args = [
+        OsStr::new("projects"),
+        OsStr::new("register"),
+        OsStr::new("--quiet"),
+        root.as_os_str(),
+    ];
+    match spawn_detached_cli(args) {
+        BackgroundSync::Started => BackgroundRegister::Started,
+        BackgroundSync::Disabled => BackgroundRegister::Disabled,
+        BackgroundSync::AlreadyRunning | BackgroundSync::Unavailable => {
+            BackgroundRegister::Unavailable
+        }
     }
 }
 

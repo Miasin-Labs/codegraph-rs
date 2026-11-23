@@ -124,32 +124,8 @@ pub fn cached_observations(home: &DepsHome) -> Vec<CrateObservations> {
 /// exits). Never from MCP or the prompt hook; `CODEGRAPH_NO_BACKGROUND_SYNC=1`
 /// refuses.
 pub fn spawn_background_build(args: &[String]) -> crate::sync::background::BackgroundSync {
-    use std::process::{Command, Stdio};
-
-    use crate::sync::background::{BackgroundSync, background_disabled, cli_binary};
-    if background_disabled() {
-        return BackgroundSync::Disabled;
-    }
-    let Some(exe) = cli_binary() else {
-        return BackgroundSync::Unavailable;
-    };
-    let mut command = Command::new(exe);
-    command
-        .args(["deps", "beliefs", "build", "--background"])
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    if command.spawn().is_ok() {
-        BackgroundSync::Started
-    } else {
-        BackgroundSync::Unavailable
-    }
+    let fixed = ["deps", "beliefs", "build", "--background"].map(String::from);
+    crate::sync::background::spawn_detached_cli(fixed.iter().chain(args))
 }
 
 /// The cached observations of `name@version` when made by this observer

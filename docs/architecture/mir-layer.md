@@ -1,0 +1,97 @@
+# The MIR layer
+
+`src/mir/`, `mir-driver/main.rs`, CLI `codegraph mir sync|show|status|off`.
+
+rustc's control-flow graph (MIR) of every Rust function, closure and async
+block in a project, stored next to the index and answered without compiling
+again while the file is unchanged. Tree-sitter sees syntax; MIR is what the
+code does after macro expansion, desugaring (`?`, `.await`, `for`), drop
+elaboration and method resolution. codeflow's Rust graphs read it
+(`codegraph mir show --json`); so can anything else.
+
+## Pieces
+
+- **The driver** (`mir-driver/main.rs`, embedded with `include_str!` in
+  `src/mir/driver.rs`). A `RUSTC_WORKSPACE_WRAPPER` built on `rustc_public`.
+  It has no dependencies (its JSON writer is its own), so codegraph compiles it
+  with plain `rustc +<toolchain>` and never needs the network. It is built
+  once per stamp under `<codegraph home>/mir-driver/<stamp>/`. The stamp
+  covers the source, the toolchain's name and its `librustc_driver-*.so`
+  (name, size, mtime). A toolchain rebuilt from the same commit keeps
+  `rustc -vV` but ships a new library, and a driver linked against the old
+  one fails to load (`undefined symbol`).
+- **The toolchain** (`driver::toolchain`). `CODEGRAPH_MIR_TOOLCHAIN`, else the
+  first of `rustc-rdr-dev`, `rustc-master` and `nightly` that has the
+  `rustc-dev` component (`lib/rustlib/<host>/lib/librustc_public-*.rlib`).
+  `rustc-rdr-dev` is a relink-don't-rebuild compiler (`-Zpublic-api-hash`):
+  cargo then re-checks a dependent crate only when the public API it uses
+  changed.
+- **Sync** (`src/mir/sync.rs`). One `cargo check --workspace --all-targets
+  --keep-going --message-format=json` with the driver as the wrapper and
+  `CARGO_TARGET_DIR=.codegraph/mir/target`. Every workspace unit it compiles
+  writes `.codegraph/mir/units/<crate>-<hash>.json` (`-C extra-filename`
+  names the unit) and goes on compiling, since dependents need its metadata.
+  Cargo's `compiler-artifact` messages name every unit of the run, rebuilt or
+  fresh, so a fresh unit's older JSON still counts. Units are read plain
+  builds first, so a library's test harness adds only its test code. A file's
+  graphs are replaced only when the file hashed the same before and after
+  the run. A unit that did not compile is listed in `failedCrates`, and its
+  files keep their earlier graphs, which no longer answer once the file
+  changed. A run is `cached` when the fingerprint (every Rust file,
+  manifests, the driver stamp) matches the last complete run.
+- **Probe** (`src/mir/probe.rs`). One file's refresh: `cargo rustc -p <pkg>
+  <target> --profile test -- --cfg codegraph_mir_probe_<nonce>` in
+  `.codegraph/mir/probe-target`. The target is picked from `cargo metadata`:
+  a target rooted at the file, then the deepest target directory holding it,
+  a library before binaries, tests and examples. The driver writes only that
+  file's bodies and stops the compile. The nonce makes cargo rebuild the
+  unit: an interrupted compile still exits successfully and would otherwise
+  be fresh next time. The probe has its own build directory so a running
+  sync never blocks it.
+- **Store** (`src/mir/store.rs`, `.codegraph/mir/mir.db`). The layer's own
+  SQLite database, not the project schema. `files(path, hash)` holds the
+  content hash each file's bodies were compiled from. `bodies` holds each
+  body's rustc path, its kind (`fn`, `closure`, `coroutine`), its definition
+  and body spans, and its record (the driver's JSON, deflated: about 12×
+  smaller). `STORE_VERSION` rebuilds it.
+- **Query** (`src/mir/query.rs`). A body answers only while its file's hash
+  matches (`is_current`). Names match whole trailing path segments, plus the
+  `Type::method` forms of `<T as Trait>::method` and `<impl T>::method`. A
+  function wins over closures that also match. A line selects the innermost
+  body around it, or the function whose signature it is on. With `refresh`,
+  a changed file is probed first.
+
+## Invariants
+
+- **A graph answers only for the file it was compiled from.** The per-file
+  hash is the whole freshness story: no timestamps, no "probably fine".
+- **Never the project's `target/`.** The driver is a different rustc: in the
+  project's build directory it would invalidate every unit.
+- **Opt-in and CLI-only.** `codegraph mir sync` turns the layer on (the store
+  then holds `synced_at`). From then on the CLI's `index`/`sync` start a
+  detached `codegraph mir sync` when Rust files changed. The MCP server, the
+  watcher and the prompt hook never run it. A store filled only by probes
+  (`mir show --file` in a project nobody synced) starts no background syncs.
+  `CODEGRAPH_MIR=0` turns the layer off.
+- **Bounded.** Sync and probe run under `utils::run_bounded`
+  (`CODEGRAPH_MIR_BUDGET_MS`, default 30 min; `CODEGRAPH_MIR_PROBE_BUDGET_MS`,
+  default 10 min). At the deadline the whole process group is killed, and a
+  timed-out sync still stores the units that finished.
+- **The driver's record is the wire format.** Blocks are compact: a block's
+  id is its position, and absent fields mean null, false or empty.
+  `query::expand` restores the full shape (`id`, `lines`, `test`, `kind`,
+  `label`, `succ`, `cleanup`, `target`) that `mir show --json` prints, plus
+  `function`, `file`, `line`, `entry` and `dataflow`. A call block's `target`
+  is the local function the compiler resolved: the instance for concrete
+  generic arguments, else the called definition.
+
+## Measurements (codegraph-rs, 2026-11-23, rustc-master)
+
+| | before (codeflow's own driver) | MIR layer |
+|---|---|---|
+| first full build | per query, 15–19 s each | `mir sync` 53 s, 38,777 bodies, 1,321 files, 43 MB store |
+| `cfg(resolve_all)` | 15–19 s | 0.37 s |
+| `cfg(…, follow=1)` | 58 s | 0.73 s (`follow=2`: 2.5 s) |
+| a changed file | the crate again per query | one probe, ~11 s, then every function in it |
+| `#[cfg(test)]` functions | syntax only | MIR (test harness units) |
+| a second sync, nothing changed | — | 0.4 s (`cached`) |

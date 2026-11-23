@@ -107,6 +107,7 @@ mod graph;
 mod history;
 mod index;
 mod install;
+mod mir;
 mod models;
 mod output;
 mod path;
@@ -122,6 +123,7 @@ use cli::{
     DepsCommands,
     FindingsCommands,
     HistoryCommands,
+    MirCommands,
     ModelsCommands,
     ProjectsCommands,
 };
@@ -216,6 +218,7 @@ fn record_command_telemetry(command: &Commands) {
         Commands::Projects { .. } => "projects",
         Commands::Findings { .. } => "findings",
         Commands::Deps { .. } => "deps",
+        Commands::Mir { .. } => "mir",
         Commands::Models { .. } => "models",
         Commands::Upgrade { .. } => "upgrade",
         Commands::PromptHook => "prompt-hook",
@@ -373,6 +376,7 @@ pub(crate) async fn main() {
             path,
             file,
             limit,
+            depth,
             json,
         } => cmd_call_graph(
             CallDirection::Callers,
@@ -380,6 +384,7 @@ pub(crate) async fn main() {
             path.as_deref(),
             file.as_deref(),
             limit,
+            depth,
             json,
         ),
         Commands::Callees {
@@ -387,6 +392,7 @@ pub(crate) async fn main() {
             path,
             file,
             limit,
+            depth,
             json,
         } => cmd_call_graph(
             CallDirection::Callees,
@@ -394,6 +400,7 @@ pub(crate) async fn main() {
             path.as_deref(),
             file.as_deref(),
             limit,
+            depth,
             json,
         ),
         Commands::Impact {
@@ -442,6 +449,7 @@ pub(crate) async fn main() {
         Commands::Projects { command, json } => projects::cmd_projects(command, json),
         Commands::Findings { command, json } => findings::cmd_findings(command, json),
         Commands::Deps { command } => cmd_deps(command).await,
+        Commands::Mir { command } => mir::cmd_mir(command).await,
         Commands::Models { command } => models::cmd_models(command),
         Commands::Telemetry { action } => cmd_telemetry(action.as_deref()),
         Commands::Upgrade {

@@ -31,8 +31,8 @@ pub mod scip;
 mod source;
 pub mod symbol;
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::Duration;
 
 pub use apply::{
@@ -283,31 +283,10 @@ pub fn spawn_background_compiler_sync(project_root: &Path) -> BackgroundSync {
     if crate::deps::store::StoreLock::is_held(&run::lock_path(project_root)) {
         return BackgroundSync::AlreadyRunning;
     }
-    let Some(exe) = crate::sync::background::cli_binary() else {
-        return BackgroundSync::Unavailable;
-    };
-    let mut command = Command::new(exe);
-    command
-        .args(["compiler-sync", "--quiet"])
-        .arg(project_root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-    }
-    if command.spawn().is_ok() {
-        BackgroundSync::Started
-    } else {
-        BackgroundSync::Unavailable
-    }
+    let args = [
+        OsStr::new("compiler-sync"),
+        OsStr::new("--quiet"),
+        project_root.as_os_str(),
+    ];
+    crate::sync::background::spawn_detached_cli(args)
 }

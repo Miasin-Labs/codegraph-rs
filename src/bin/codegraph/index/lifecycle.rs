@@ -237,6 +237,7 @@ pub(crate) async fn cmd_index(
                 false,
             )
             .await;
+            super::super::mir::after_write(&project_path, true, true, false);
             cg.close();
             return Ok(());
         }
@@ -275,6 +276,7 @@ pub(crate) async fn cmd_index(
             verbose,
         )
         .await;
+        super::super::mir::after_write(&project_path, true, false, verbose);
         cg.close();
         clack_outro("Done");
         Ok::<(), String>(())
@@ -328,6 +330,7 @@ pub(crate) async fn cmd_sync(path_arg: Option<&str>, quiet: bool) {
                 false,
             )
             .await;
+            super::super::mir::after_write(&project_path, sync_changed(&result), true, false);
             cg.close();
             return Ok(());
         }
@@ -393,6 +396,7 @@ pub(crate) async fn cmd_sync(path_arg: Option<&str>, quiet: bool) {
         super::external::resolve_external_after_write(&cg, sync_scope(&result), false, false).await;
         super::super::compiler::after_write(&cg, &project_path, sync_write(&result), false, false)
             .await;
+        super::super::mir::after_write(&project_path, sync_changed(&result), false, false);
         cg.close();
         clack_outro("Done");
         Ok::<(), String>(())
@@ -421,8 +425,12 @@ fn index_write(compiler: bool, result: &IndexResult) -> super::super::compiler::
 /// The compiler layer's part after `sync`.
 fn sync_write(result: &SyncResult) -> super::super::compiler::AfterWrite {
     super::super::compiler::AfterWrite::Sync {
-        changed: result.files_added + result.files_modified + result.files_removed > 0,
+        changed: sync_changed(result),
     }
+}
+
+fn sync_changed(result: &SyncResult) -> bool {
+    result.files_added + result.files_modified + result.files_removed > 0
 }
 
 /// What an external pass after `index` examines: everything when files

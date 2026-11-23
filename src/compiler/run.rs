@@ -325,30 +325,12 @@ fn run_bounded(program: &Path, project_root: &Path, output: &Path, budget: Durat
         .stdin(Stdio::null())
         .stdout(Stdio::from(file))
         .stderr(Stdio::from(err_file));
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt as _;
-        command.process_group(0);
-    }
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return RunStatus::Missing,
-        Err(error) => return RunStatus::Failed(format!("cannot run rust-analyzer: {error}")),
-    };
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() && output.is_file() => return RunStatus::Ran,
-            Ok(Some(_)) => return RunStatus::Failed(log_tail(&log)),
-            Ok(None) if started.elapsed() >= budget => {
-                kill_group(child.id());
-                let _ = child.kill();
-                let _ = child.wait();
-                return RunStatus::TimedOut;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
-            Err(error) => return RunStatus::Failed(format!("waiting for rust-analyzer: {error}")),
-        }
+    match crate::utils::run_bounded(&mut command, budget) {
+        Ok(Some(status)) if status.success() && output.is_file() => RunStatus::Ran,
+        Ok(Some(_)) => RunStatus::Failed(log_tail(&log)),
+        Ok(None) => RunStatus::TimedOut,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => RunStatus::Missing,
+        Err(error) => RunStatus::Failed(format!("cannot run rust-analyzer: {error}")),
     }
 }
 
@@ -365,19 +347,6 @@ fn log_tail(log: &Path) -> String {
         tail
     }
 }
-
-#[cfg(unix)]
-fn kill_group(pid: u32) {
-    let _ = Command::new("kill")
-        .args(["-KILL", "--", &format!("-{pid}")])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-#[cfg(not(unix))]
-fn kill_group(_pid: u32) {}
 
 #[cfg(test)]
 mod tests {
