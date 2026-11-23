@@ -71,9 +71,26 @@ async fn sync_first(path_arg: Option<&str>) {
         dependency_scan: true,
         ..IndexOptions::default()
     };
-    match cg.sync(&options).await {
-        Ok(result) => super::lifecycle::after_sync(&project_path, &result),
-        Err(error) => eprintln!("codegraph: sync failed, reading the index as it is: {error}"),
+    // A sync re-reads only changed files, so an index an older extractor
+    // built keeps its old rows for the rest: rebuild it from scratch.
+    if cg.is_index_stale().unwrap_or(false) {
+        eprintln!("codegraph: the index was built by an older extractor; rebuilding it");
+        let rebuilt = match cg.clear() {
+            Ok(()) => cg.index_all(&options).await.map(|result| result.success),
+            Err(error) => Err(error),
+        };
+        match rebuilt {
+            Ok(true) => super::super::mir::after_write(&project_path, true, true, false),
+            Ok(false) => eprintln!("codegraph: the rebuild failed; reading the index as it is"),
+            Err(error) => {
+                eprintln!("codegraph: the rebuild failed, reading the index as it is: {error}")
+            }
+        }
+    } else {
+        match cg.sync(&options).await {
+            Ok(result) => super::lifecycle::after_sync(&project_path, &result),
+            Err(error) => eprintln!("codegraph: sync failed, reading the index as it is: {error}"),
+        }
     }
     cg.close();
 }

@@ -353,7 +353,7 @@ fn resolves_crate_name_from_workspace_member_lib_rs() {
 /// (`get_root_module` in extraction/languages/rust.rs), which the Pattern-4
 /// module-reference branch below used to hand straight to `resolve_module`
 /// — generating literal candidate paths like `src/super.rs`. Regression
-/// test for the file-watcher CPU busy-loop this caused: even with a
+/// test for the CPU busy-loop this caused: even with a
 /// deliberately-planted `src/super.rs`/`src/self.rs`/`src/crate.rs` module
 /// node that would otherwise match, resolution must return `None` for all
 /// three keywords.

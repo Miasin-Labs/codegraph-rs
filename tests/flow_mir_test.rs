@@ -1,4 +1,4 @@
-//! `codegraph flow` on Rust end to end: the driver's facts shape the source
+//! Rust control-flow graphs (`flow()`) end to end: the driver's facts shape the source
 //! view (`?` and `for` plumbing, drop flags), calls resolve to the
 //! implementation the types pick or list the candidates, a test is found by
 //! its own line (not the closure `#[test]` wraps it in), and a file in no

@@ -1020,8 +1020,7 @@ fn open_repairs_a_typescript_v9_database_to_the_shared_superset_shape() {
 }
 
 // =============================================================================
-// Symbol-lookup helpers (QueryBuilder slice of __tests__/symbol-lookup.test.ts;
-// the matchesSymbol ranking itself lives in the MCP tools layer)
+// Symbol-lookup helpers (QueryBuilder)
 // =============================================================================
 
 fn make_file(path: &str) -> FileRecord {

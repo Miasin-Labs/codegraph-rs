@@ -1,12 +1,5 @@
-//! CLI integration tests — port of `__tests__/status-json.test.ts` (the
-//! CI/scripting fields `codegraph status --json` exposes, issue #329) plus an
-//! end-to-end smoke of the clap CLI (init → index → query → callers →
-//! affected → uninit) against the built binary.
-//!
-//! Like the TS suite, the CLI is exercised end-to-end against the real binary
-//! (`CARGO_BIN_EXE_codegraph` ≙ `dist/bin/codegraph.js`) so the JSON field
-//! names survive future refactors of the underlying plumbing. Real files,
-//! real SQLite, no mocks.
+//! CLI integration tests: `init`, `index`, `sync` and `query` run end to end
+//! against the built binary, on real files and real SQLite.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,7 +14,7 @@ fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_codegraph")
 }
 
-/// Machine-wide state (the atlas) for the spawned CLI, kept out of the
+/// Per-user state (MIR drivers) for the spawned CLI, kept out of the
 /// developer's home.
 const TEST_HOME: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/codegraph-home");
 
@@ -39,7 +32,6 @@ fn run_cli(cwd: &Path, args: &[&str]) -> Output {
         .args(args)
         .current_dir(cwd)
         .env("CODEGRAPH_HOME", TEST_HOME)
-        .env("CODEGRAPH_NO_DAEMON", "1")
         .stdin(Stdio::null())
         .output()
         .expect("spawn codegraph binary")
@@ -631,4 +623,42 @@ fn a_nested_worktree_never_writes_the_main_checkouts_index() {
     );
     assert_eq!(stdout_str(&query).trim(), "count(*)\n1");
     assert!(query.stderr.is_empty(), "{}", combined_output(&query));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn query_rebuilds_an_index_an_older_extractor_built() {
+    let (_dir, root) = temp_project_without_parent_index();
+    write_smoke_fixture(&root);
+    let out = run_cli(&root, &["init"]);
+    assert!(out.status.success(), "{}", combined_output(&out));
+    let db = root.join(".codegraph").join("codegraph.db");
+    let set_version = |version: &str| {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute(
+            "UPDATE project_metadata SET value = ?1 WHERE key = 'indexed_with_extraction_version'",
+            [version],
+        )
+        .unwrap();
+    };
+    set_version("1");
+
+    let out = run_cli(
+        &root,
+        &[
+            "query",
+            "SELECT value FROM project_metadata WHERE key = 'indexed_with_extraction_version'",
+        ],
+    );
+    assert!(out.status.success(), "{}", combined_output(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("built by an older extractor"),
+        "{}",
+        combined_output(&out)
+    );
+    let version = stdout_str(&out);
+    assert_ne!(version.lines().nth(1), Some("1"), "{version}");
+
+    // Once current, a query only syncs.
+    let out = run_cli(&root, &["query", "SELECT 1"]);
+    assert!(out.stderr.is_empty(), "{}", combined_output(&out));
 }
