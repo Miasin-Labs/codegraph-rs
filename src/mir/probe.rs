@@ -45,7 +45,8 @@ pub fn refresh_file(
         .map_err(|error| format!("{relative}: {error}"))?;
     let toolchain = driver::toolchain(options.toolchain.as_deref())?;
     let driver_path = driver::ensure(&toolchain, &options.driver_home)?;
-    let workspace = cargo::workspace_of(&toolchain, project_root)?;
+    let dir = absolute.parent().unwrap_or(project_root);
+    let workspace = cargo::workspace_of(&toolchain, dir)?;
     let targets = cargo::targets_for(&toolchain, &workspace, &absolute)?;
     if targets.is_empty() {
         return Err(format!(

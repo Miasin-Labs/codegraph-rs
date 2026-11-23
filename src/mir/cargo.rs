@@ -2,6 +2,7 @@
 //! bounded by a deadline (the whole process group is killed when it
 //! passes), and the targets that hold a file.
 
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -87,11 +88,82 @@ pub(super) struct FileTarget {
     pub selector: Vec<String>,
 }
 
-/// The workspace root of `project_root` (`cargo metadata --no-deps`).
-pub(super) fn workspace_of(toolchain: &Toolchain, project_root: &Path) -> Result<PathBuf, String> {
-    Ok(metadata(toolchain, project_root)?.workspace_root)
+/// The root of the cargo workspace that holds `dir` (`cargo metadata
+/// --no-deps` run there).
+pub(super) fn workspace_of(toolchain: &Toolchain, dir: &Path) -> Result<PathBuf, String> {
+    Ok(metadata(toolchain, dir)?.workspace_root)
 }
 
+/// The roots of the cargo workspaces the project's Rust files belong to
+/// (`rust_files` project-relative), in path order: each file's nearest
+/// `Cargo.toml` inside the project, then that package's workspace. A
+/// project can hold several (a root workspace, or none at the root and
+/// one per subdirectory, or standalone verifier crates next to the main
+/// one). Files in no package, and manifests cargo rejects, are left out.
+pub(super) fn workspaces(
+    toolchain: &Toolchain,
+    project_root: &Path,
+    rust_files: &[String],
+) -> Vec<PathBuf> {
+    let mut nearest: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
+    let mut manifests: BTreeSet<PathBuf> = BTreeSet::new();
+    for file in rust_files {
+        let Some(dir) = project_root.join(file).parent().map(Path::to_path_buf) else {
+            continue;
+        };
+        if let Some(manifest) = nearest_manifest(project_root, dir, &mut nearest) {
+            manifests.insert(manifest);
+        }
+    }
+    let mut roots: BTreeSet<PathBuf> = BTreeSet::new();
+    for manifest in manifests {
+        let output = Command::new("cargo")
+            .arg(format!("+{}", toolchain.name))
+            .args([
+                "locate-project",
+                "--workspace",
+                "--message-format",
+                "plain",
+                "--manifest-path",
+            ])
+            .arg(&manifest)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output();
+        let Some(output) = output.ok().filter(|output| output.status.success()) else {
+            continue;
+        };
+        let located = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+        if let Some(root) = located.parent() {
+            roots.insert(root.to_path_buf());
+        }
+    }
+    roots.into_iter().collect()
+}
+
+/// The `Cargo.toml` in `dir` or its nearest ancestor inside `project_root`,
+/// memoized per directory.
+fn nearest_manifest(
+    project_root: &Path,
+    dir: PathBuf,
+    memo: &mut HashMap<PathBuf, Option<PathBuf>>,
+) -> Option<PathBuf> {
+    if let Some(known) = memo.get(&dir) {
+        return known.clone();
+    }
+    let candidate = dir.join("Cargo.toml");
+    let found = if candidate.is_file() {
+        Some(candidate)
+    } else if dir == project_root || !dir.starts_with(project_root) {
+        None
+    } else {
+        dir.parent()
+            .map(Path::to_path_buf)
+            .and_then(|parent| nearest_manifest(project_root, parent, memo))
+    };
+    memo.insert(dir, found.clone());
+    found
+}
 fn metadata(toolchain: &Toolchain, dir: &Path) -> Result<Metadata, String> {
     let output = Command::new("cargo")
         .arg(format!("+{}", toolchain.name))

@@ -16,6 +16,7 @@ extern crate rustc_driver;
 extern crate rustc_hir;
 extern crate rustc_interface;
 extern crate rustc_middle;
+extern crate rustc_span;
 #[macro_use]
 extern crate rustc_public;
 
@@ -28,6 +29,7 @@ use std::process::{Command, exit};
 use rustc_hir::def::DefKind;
 use rustc_hir::{CoroutineDesugaring, CoroutineKind, CoroutineSource};
 use rustc_middle::ty::TyCtxt;
+use rustc_span::hygiene::{AstPass, ExpnKind};
 use rustc_public::mir::mono::Instance;
 use rustc_public::mir::visit::{Location, PlaceContext, statement_location};
 use rustc_public::mir::{
@@ -168,6 +170,12 @@ impl<'tcx> ItemKinds<'tcx> {
         matches!(self.tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn) && self.tcx.asyncness(id).is_async()
     }
 
+    /// The `main` libtest generates for a test harness: no source of its own.
+    fn is_test_harness_main(&self, item: &CrateItem) -> bool {
+        let span = self.tcx.def_span(self.def_id(item));
+        matches!(span.ctxt().outer_expn_data().kind, ExpnKind::AstPass(AstPass::TestHarness))
+    }
+
     /// The coroutine that holds an `async fn`'s code (its parent is the fn).
     fn is_async_fn_body(&self, item: &CrateItem) -> bool {
         let id = self.def_id(item);
@@ -199,7 +207,7 @@ fn bodies(tcx: TyCtxt<'_>, only: Option<&Path>) -> Bodies {
     let lifted: HashSet<rustc_public::DefId> = async_bodies.values().map(|item| item.def_id()).collect();
     let mut out = Bodies::default();
     for item in &items {
-        if lifted.contains(&item.def_id()) {
+        if lifted.contains(&item.def_id()) || kinds.is_test_harness_main(item) {
             continue;
         }
         let file = span_file(&item.span());

@@ -65,12 +65,43 @@ pub fn off_marker(project_root: &Path) -> PathBuf {
     crate::directory::get_codegraph_dir(project_root).join("mir.off")
 }
 
-/// Whether the layer is on for the project: every cargo project (a
-/// `Cargo.toml` at its root) unless `CODEGRAPH_MIR=0` or `codegraph mir off`.
+/// Whether the layer is on for the project: every project with Rust in a
+/// cargo package ([`has_cargo_manifest`]) unless `CODEGRAPH_MIR=0` or
+/// `codegraph mir off`.
 pub fn layer_enabled(project_root: &Path) -> bool {
-    mir_layer_allowed()
-        && !off_marker(project_root).exists()
-        && project_root.join("Cargo.toml").is_file()
+    mir_layer_allowed() && !off_marker(project_root).exists() && has_cargo_manifest(project_root)
+}
+
+/// How deep below the project root [`has_cargo_manifest`] looks.
+const MANIFEST_SEARCH_DEPTH: usize = 2;
+
+/// A `Cargo.toml` at the project root or up to [`MANIFEST_SEARCH_DEPTH`]
+/// directories below it (`decompiler/Cargo.toml` in a repository whose Rust
+/// lives in a subdirectory), skipping hidden, `target`, `vendor` and
+/// `node_modules` directories; or a store an earlier sync filled. Cheap
+/// enough for every `index`/`sync`.
+fn has_cargo_manifest(project_root: &Path) -> bool {
+    fn search(dir: &Path, depth: usize) -> bool {
+        if dir.join("Cargo.toml").is_file() {
+            return true;
+        }
+        if depth == 0 {
+            return false;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        entries.filter_map(Result::ok).any(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let skipped =
+                name.starts_with('.') || matches!(&*name, "target" | "vendor" | "node_modules");
+            !skipped
+                && entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && search(&entry.path(), depth - 1)
+        })
+    }
+    search(project_root, MANIFEST_SEARCH_DEPTH) || store::db_path(project_root).is_file()
 }
 
 /// Knobs of a sync or a probe.

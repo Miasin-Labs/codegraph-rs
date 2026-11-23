@@ -68,6 +68,9 @@ pub struct MirOutcome {
     pub status: SyncStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub toolchain: Option<String>,
+    /// Cargo workspaces checked (every one holding a Rust file of the
+    /// project).
+    pub workspaces: usize,
     /// Crates (targets) cargo checked or found fresh.
     pub units: usize,
     /// Crates that did not compile: their files keep their previous graphs.
@@ -88,6 +91,7 @@ impl MirOutcome {
         MirOutcome {
             status,
             toolchain: None,
+            workspaces: 0,
             units: 0,
             failed_crates: Vec::new(),
             files_updated: 0,
@@ -159,17 +163,25 @@ fn run(
         .and_then(|ms| ms.parse::<u64>().ok())
         .map(|ms| UNIX_EPOCH + Duration::from_millis(ms));
     let started = SystemTime::now();
-    let (exit, messages) = check_workspace(project_root, &toolchain, &driver_path, options)?;
+    let workspaces = cargo::workspaces(&toolchain, project_root, &known);
+    if workspaces.is_empty() {
+        return Err(SyncStatus::Failed(
+            "no Rust file of the project is in a cargo package".to_string(),
+        ));
+    }
+    let run = check_workspaces(project_root, &workspaces, &toolchain, &driver_path, options)?;
+    let messages = run.messages;
     // Every unit file of this run is written by now.
     let checked = SystemTime::now();
     let after = hash_inputs(project_root, &known, &format!("mir {stamp}"));
-    let mut outcome = MirOutcome::new(match exit {
-        None => SyncStatus::TimedOut,
-        Some(_) if messages.units.is_empty() => {
-            SyncStatus::Failed(cargo::tail(&log_path(project_root), 12))
-        }
-        Some(_) => SyncStatus::Ran,
+    let mut outcome = MirOutcome::new(if run.timed_out {
+        SyncStatus::TimedOut
+    } else if messages.units.is_empty() {
+        SyncStatus::Failed(cargo::tail(&log_path(project_root), 12))
+    } else {
+        SyncStatus::Ran
     });
+    outcome.workspaces = workspaces.len();
     outcome.toolchain = Some(toolchain.name.clone());
     outcome.units = messages.units.len();
     outcome.failed_crates = messages.failed.iter().cloned().collect();
@@ -187,7 +199,7 @@ fn run(
     outcome.files_updated = files.len();
     outcome.bodies_written = store.replace_files(&files).map_err(failed)?;
     record_run(&mut store, project_root, &stamp, &toolchain.name, checked).map_err(failed)?;
-    let complete = exit.is_some_and(|status| status.success()) && before.files == after.files;
+    let complete = run.succeeded && !run.timed_out && before.files == after.files;
     if complete {
         store
             .set_meta("fingerprint", &after.fingerprint)
@@ -219,34 +231,95 @@ fn record_run(
 
 /// `cargo check --workspace --all-targets` with the driver writing every
 /// unit's graphs; `None` when the budget ran out.
-fn check_workspace(
+/// How the cargo runs of a sync ended.
+struct Checked {
+    messages: Messages,
+    /// Every workspace's cargo exited successfully.
+    succeeded: bool,
+    /// The budget ran out before every workspace was checked.
+    timed_out: bool,
+}
+
+/// `cargo check --workspace --all-targets` of every cargo workspace the
+/// project's Rust files belong to, one after the other within the budget,
+/// with the driver writing every unit's graphs. Each workspace builds in its
+/// own `.codegraph/mir/target/<workspace>`; cargo's messages go to
+/// `cargo-<workspace>.jsonl` and every run's diagnostics to `cargo.log`.
+fn check_workspaces(
     project_root: &Path,
+    workspaces: &[PathBuf],
     toolchain: &driver::Toolchain,
     driver_path: &Path,
     options: &MirOptions,
-) -> Result<(Option<std::process::ExitStatus>, Messages), SyncStatus> {
+) -> Result<Checked, SyncStatus> {
     let dir = mir_dir(project_root);
-    let workspace = cargo::workspace_of(toolchain, project_root).map_err(SyncStatus::Failed)?;
-    let messages_path = dir.join("cargo.jsonl");
-    let open = |path: &Path| {
-        File::create(path)
-            .map_err(|error| SyncStatus::Failed(format!("{}: {error}", path.display())))
+    let failed = |path: &Path, error: std::io::Error| {
+        SyncStatus::Failed(format!("{}: {error}", path.display()))
     };
-    let mut command = cargo::command(toolchain, &workspace, driver_path, &dir.join("target"));
-    command
-        .args([
-            "check",
-            "--workspace",
-            "--all-targets",
-            "--keep-going",
-            "--message-format=json",
-        ])
-        .env("CODEGRAPH_MIR_OUT", units_dir(project_root))
-        .stdout(Stdio::from(open(&messages_path)?))
-        .stderr(Stdio::from(open(&log_path(project_root))?));
-    let exit = crate::utils::run_bounded(&mut command, options.sync_budget)
-        .map_err(|error| SyncStatus::Failed(format!("cannot run cargo: {error}")))?;
-    Ok((exit, Messages::read(&messages_path)))
+    let log = log_path(project_root);
+    let mut log_file = File::create(&log).map_err(|error| failed(&log, error))?;
+    let started = Instant::now();
+    let mut checked = Checked {
+        messages: Messages::default(),
+        succeeded: true,
+        timed_out: false,
+    };
+    for workspace in workspaces {
+        let Some(budget) = options.sync_budget.checked_sub(started.elapsed()) else {
+            checked.timed_out = true;
+            break;
+        };
+        let name = workspace_name(project_root, workspace);
+        let messages_path = dir.join(format!("cargo-{name}.jsonl"));
+        let messages_file =
+            File::create(&messages_path).map_err(|error| failed(&messages_path, error))?;
+        use std::io::Write as _;
+        let _ = writeln!(log_file, "== {}", workspace.display());
+        let stderr = log_file.try_clone().map_err(|error| failed(&log, error))?;
+        let mut command = cargo::command(
+            toolchain,
+            workspace,
+            driver_path,
+            &dir.join("target").join(&name),
+        );
+        command
+            .args([
+                "check",
+                "--workspace",
+                "--all-targets",
+                "--keep-going",
+                "--message-format=json",
+            ])
+            .env("CODEGRAPH_MIR_OUT", units_dir(project_root))
+            .stdout(Stdio::from(messages_file))
+            .stderr(Stdio::from(stderr));
+        let exit = crate::utils::run_bounded(&mut command, budget)
+            .map_err(|error| SyncStatus::Failed(format!("cannot run cargo: {error}")))?;
+        checked.messages.extend(Messages::read(&messages_path));
+        match exit {
+            Some(status) => checked.succeeded &= status.success(),
+            None => {
+                checked.timed_out = true;
+                break;
+            }
+        }
+    }
+    Ok(checked)
+}
+
+/// A workspace's directory name under `.codegraph/mir/target/`: its path
+/// from the project root with `/` as `-` (`_` for the root itself).
+fn workspace_name(project_root: &Path, workspace: &Path) -> String {
+    let relative = workspace
+        .strip_prefix(project_root)
+        .unwrap_or(workspace)
+        .to_string_lossy()
+        .replace(['/', '\\'], "-");
+    if relative.is_empty() {
+        "_".to_string()
+    } else {
+        relative
+    }
 }
 
 /// What cargo's JSON messages say about the run.
@@ -278,6 +351,15 @@ struct CompilerMessage {
 }
 
 impl Messages {
+    fn extend(&mut self, other: Messages) {
+        for unit in other.units {
+            if !self.units.contains(&unit) {
+                self.units.push(unit);
+            }
+        }
+        self.failed.extend(other.failed);
+    }
+
     fn read(path: &Path) -> Messages {
         let mut messages = Messages::default();
         let text = std::fs::read_to_string(path).unwrap_or_default();

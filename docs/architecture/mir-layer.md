@@ -26,22 +26,29 @@ elaboration and method resolution. codeflow's Rust graphs read it
   `rustc-rdr-dev` is a relink-don't-rebuild compiler (`-Zpublic-api-hash`):
   cargo then re-checks a dependent crate only when the public API it uses
   changed.
-- **Sync** (`src/mir/sync.rs`). One `cargo check --workspace --all-targets
-  --keep-going --message-format=json` with the driver as the wrapper and
-  `CARGO_TARGET_DIR=.codegraph/mir/target`. Every workspace unit it compiles
-  writes `.codegraph/mir/units/<crate>-<hash>.json` (`-C extra-filename`
-  names the unit) and goes on compiling, since dependents need its metadata.
-  Cargo's `compiler-artifact` messages name every unit of the run, rebuilt or
-  fresh, so a fresh unit's older JSON still counts. Units are read plain
-  builds first, so a library's test harness adds only its test code. A file's
-  graphs are replaced only when the file hashed the same before and after
-  the run. A unit that did not compile is listed in `failedCrates`, and its
-  files keep their earlier graphs, which no longer answer once the file
+- **Sync** (`src/mir/sync.rs`). The project's Rust files decide which cargo
+  workspaces it checks (`cargo::workspaces`): each file's nearest `Cargo.toml`
+  inside the project, then that package's workspace (`cargo locate-project
+  --workspace`). A repository can have none at its root and several below it
+  (kuna: `decompiler/` plus standalone verifier crates under `docs/`). Each
+  workspace gets one `cargo check --workspace --all-targets --keep-going
+  --message-format=json` in turn, within one budget, with the driver as the
+  wrapper and `CARGO_TARGET_DIR=.codegraph/mir/target/<workspace>`. Every
+  workspace unit it compiles writes `.codegraph/mir/units/<crate>-<hash>.json`
+  (`-C extra-filename` names the unit) and goes on compiling, since
+  dependents need its metadata. Cargo's `compiler-artifact` messages name
+  every unit of the run, rebuilt or fresh, so a fresh unit's older JSON still
+  counts. Units are read plain builds first, so a library's test harness adds
+  only its test code (the `main` libtest generates is never recorded). A
+  file's graphs are replaced only when the file hashed the same before and
+  after the run. A unit that did not compile is listed in `failedCrates`, and
+  its files keep their earlier graphs, which no longer answer once the file
   changed. A run is `cached` when the fingerprint (every Rust file,
   manifests, the driver stamp) matches the last complete run.
 - **Probe** (`src/mir/probe.rs`). One file's refresh: `cargo rustc -p <pkg>
   <target> --profile test -- --cfg codegraph_mir_probe_<nonce>` in
-  `.codegraph/mir/probe-target`. The target is picked from `cargo metadata`:
+  `.codegraph/mir/probe-target`, in the workspace that holds the file. The
+  target is picked from `cargo metadata`:
   a target rooted at the file, then the deepest target directory holding it,
   a library before binaries, tests and examples. The driver writes only that
   file's bodies and stops the compile. The nonce makes cargo rebuild the
@@ -68,8 +75,8 @@ elaboration and method resolution. codeflow's Rust graphs read it
 - **Never the project's `target/`.** The driver is a different rustc: in the
   project's build directory it would invalidate every unit.
 - **On for every cargo project, CLI-only.** `codegraph init`, `index` and
-  `sync` start a detached `codegraph mir sync` when the project root has a
-  `Cargo.toml` (`mir::layer_enabled`); a sync with no changed input returns
+  `sync` start a detached `codegraph mir sync` when a `Cargo.toml` sits at
+  the project root or up to two directories below it (`mir::layer_enabled`); a sync with no changed input returns
   at once (`cached`). The MCP server, the watcher and the prompt hook never
   run it; a file the watcher re-indexed is recompiled when asked for.
   `codegraph mir off` deletes the store and writes `.codegraph/mir.off`

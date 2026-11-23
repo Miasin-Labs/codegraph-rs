@@ -313,3 +313,80 @@ fn the_cli_syncs_and_shows_a_body_as_json() {
         serde_json::from_str(&run(&["mir", "status", "--json"])).unwrap();
     assert_eq!(status["enabled"], true);
 }
+
+#[test]
+fn rust_in_subdirectory_workspaces_is_synced_workspace_by_workspace() {
+    let Some(options) = options() else { return };
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    // No Cargo.toml at the root: a workspace under `engine/` and a
+    // standalone package under `tools/check/`.
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "engine/Cargo.toml",
+        "[workspace]\nmembers = [\"core\"]\nresolver = \"3\"\n",
+    );
+    write(
+        "engine/core/Cargo.toml",
+        "[package]\nname = \"core-lib\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    write(
+        "engine/core/src/lib.rs",
+        "pub fn engine(n: u8) -> u8 {\n    n.wrapping_add(1)\n}\n",
+    );
+    write(
+        "tools/check/Cargo.toml",
+        "[package]\nname = \"check\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n",
+    );
+    write(
+        "tools/check/src/main.rs",
+        "fn main() {\n    println!(\"ok\");\n}\n",
+    );
+    let files = vec![
+        "engine/core/src/lib.rs".to_string(),
+        "tools/check/src/main.rs".to_string(),
+    ];
+
+    let outcome = sync(root, &files, &options);
+    assert_eq!(outcome.status, SyncStatus::Ran, "{outcome:#?}");
+    assert_eq!(outcome.workspaces, 2, "{outcome:#?}");
+    assert_eq!(outcome.files_updated, 2, "{outcome:#?}");
+    let engine = lookup(
+        root,
+        None,
+        &Selector::Name("engine".into()),
+        &options,
+        false,
+    )
+    .unwrap();
+    assert_eq!(engine.row.path, "engine/core/src/lib.rs");
+    let main = lookup(
+        root,
+        Some("tools/check/src/main.rs"),
+        &Selector::Name("main".into()),
+        &options,
+        false,
+    )
+    .unwrap();
+    assert_eq!(main.row.name, "check::main");
+
+    // A file of the nested workspace is recompiled from its own workspace.
+    std::fs::write(
+        root.join("engine/core/src/lib.rs"),
+        "pub fn engine(n: u8) -> u8 {\n    n.wrapping_add(2)\n}\n\npub fn added() {}\n",
+    )
+    .unwrap();
+    let added = lookup(
+        root,
+        Some("engine/core/src/lib.rs"),
+        &Selector::Name("added".into()),
+        &options,
+        true,
+    )
+    .unwrap();
+    assert!(added.refreshed.is_some());
+}
