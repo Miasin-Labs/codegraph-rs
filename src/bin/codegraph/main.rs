@@ -42,7 +42,7 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use codegraph::analysis_bridge::{
     BridgeOptions,
     BridgeResult,
@@ -194,25 +194,25 @@ fn record_command_telemetry(command: &Commands) {
         return;
     }
     let name = match command {
-        Commands::Init { .. } => "init",
-        Commands::Uninit { .. } => "uninit",
-        Commands::Index { .. } => "index",
-        Commands::Sync { .. } => "sync",
-        Commands::CompilerSync { .. } => "compiler-sync",
-        Commands::Status { .. } => "status",
-        Commands::Query { .. } => "query",
-        Commands::Explore { .. } => "explore",
-        Commands::Node { .. } => "node",
-        Commands::Files { .. } => "files",
-        Commands::Serve { .. } => "serve",
-        Commands::Daemon { .. } => "daemon",
-        Commands::Unlock { .. } => "unlock",
-        Commands::ResolveBench { .. } => "resolve-bench",
-        Commands::Callers { .. } => "callers",
-        Commands::Callees { .. } => "callees",
-        Commands::Impact { .. } => "impact",
-        Commands::Affected { .. } => "affected",
-        Commands::Context { .. } => "context",
+        Commands::Init(cli::InitArgs { .. }) => "init",
+        Commands::Uninit(cli::UninitArgs { .. }) => "uninit",
+        Commands::Index(cli::IndexArgs { .. }) => "index",
+        Commands::Sync(cli::SyncArgs { .. }) => "sync",
+        Commands::CompilerSync(cli::CompilerSyncArgs { .. }) => "compiler-sync",
+        Commands::Status(cli::StatusArgs { .. }) => "status",
+        Commands::Query(cli::QueryArgs { .. }) => "query",
+        Commands::Explore(cli::ExploreArgs { .. }) => "explore",
+        Commands::Node(cli::NodeArgs { .. }) => "node",
+        Commands::Files(cli::FilesArgs { .. }) => "files",
+        Commands::Serve(cli::ServeArgs { .. }) => "serve",
+        Commands::Daemon(cli::DaemonArgs { .. }) => "daemon",
+        Commands::Unlock(cli::UnlockArgs { .. }) => "unlock",
+        Commands::ResolveBench(cli::ResolveBenchArgs { .. }) => "resolve-bench",
+        Commands::Callers(cli::CallersArgs { .. }) => "callers",
+        Commands::Callees(cli::CalleesArgs { .. }) => "callees",
+        Commands::Impact(cli::ImpactArgs { .. }) => "impact",
+        Commands::Affected(cli::AffectedArgs { .. }) => "affected",
+        Commands::Context(cli::ContextArgs { .. }) => "context",
         Commands::Analyze { .. } => "analyze",
         Commands::History { .. } => "history",
         Commands::Projects { .. } => "projects",
@@ -220,10 +220,12 @@ fn record_command_telemetry(command: &Commands) {
         Commands::Deps { .. } => "deps",
         Commands::Mir { .. } => "mir",
         Commands::Models { .. } => "models",
-        Commands::Upgrade { .. } => "upgrade",
+        Commands::Upgrade(cli::UpgradeArgs { .. }) => "upgrade",
         Commands::PromptHook => "prompt-hook",
         Commands::Version => "version",
-        Commands::Telemetry { .. } | Commands::Install { .. } | Commands::Uninstall { .. } => {
+        Commands::Telemetry(cli::TelemetryArgs { .. })
+        | Commands::Install(cli::InstallArgs { .. })
+        | Commands::Uninstall(cli::UninstallArgs { .. }) => {
             return;
         }
     };
@@ -275,20 +277,20 @@ pub(crate) async fn main() {
     record_command_telemetry(&cli.command);
 
     match cli.command {
-        Commands::Init {
+        Commands::Init(cli::InitArgs {
             path,
             force,
             verbose,
-        } => cmd_init(path.as_deref(), force, verbose).await,
-        Commands::Uninit { path, force } => cmd_uninit(path.as_deref(), force),
-        Commands::Index {
+        }) => cmd_init(path.as_deref(), force, verbose).await,
+        Commands::Uninit(cli::UninitArgs { path, force }) => cmd_uninit(path.as_deref(), force),
+        Commands::Index(cli::IndexArgs {
             path,
             force,
             quiet,
             verbose,
             compiler,
-        } => cmd_index(path.as_deref(), force, quiet, verbose, compiler).await,
-        Commands::CompilerSync {
+        }) => cmd_index(path.as_deref(), force, quiet, verbose, compiler).await,
+        Commands::CompilerSync(cli::CompilerSyncArgs {
             path,
             quiet,
             verbose,
@@ -297,7 +299,7 @@ pub(crate) async fn main() {
             cached,
             background,
             dump,
-        } => {
+        }) => {
             compiler::cmd_compiler_sync(compiler::CompilerSyncArgs {
                 path,
                 quiet,
@@ -310,21 +312,21 @@ pub(crate) async fn main() {
             })
             .await
         }
-        Commands::Sync { path, quiet } => cmd_sync(path.as_deref(), quiet).await,
-        Commands::Status { path, json } => cmd_status(path.as_deref(), json),
-        Commands::Query {
+        Commands::Sync(cli::SyncArgs { path, quiet }) => cmd_sync(path.as_deref(), quiet).await,
+        Commands::Status(cli::StatusArgs { path, json }) => cmd_status(path.as_deref(), json),
+        Commands::Query(cli::QueryArgs {
             search,
             path,
             limit,
             kind,
             json,
-        } => cmd_query(&search, path.as_deref(), limit, kind.as_deref(), json),
-        Commands::Explore {
+        }) => cmd_query(&search, path.as_deref(), limit, kind.as_deref(), json),
+        Commands::Explore(cli::ExploreArgs {
             query,
             path,
             max_files,
-        } => cmd_explore(&query, path.as_deref(), max_files),
-        Commands::Node {
+        }) => cmd_explore(&query, path.as_deref(), max_files),
+        Commands::Node(cli::NodeArgs {
             name,
             path,
             file,
@@ -332,7 +334,7 @@ pub(crate) async fn main() {
             limit,
             symbols_only,
             graph,
-        } => cmd_node(
+        }) => cmd_node(
             name.as_deref(),
             path.as_deref(),
             file.as_deref(),
@@ -341,7 +343,7 @@ pub(crate) async fn main() {
             symbols_only,
             graph.as_deref(),
         ),
-        Commands::Files {
+        Commands::Files(cli::FilesArgs {
             path,
             filter,
             pattern,
@@ -349,7 +351,7 @@ pub(crate) async fn main() {
             max_depth,
             no_metadata,
             json,
-        } => cmd_files(
+        }) => cmd_files(
             path.as_deref(),
             filter.as_deref(),
             pattern.as_deref(),
@@ -358,27 +360,29 @@ pub(crate) async fn main() {
             !no_metadata,
             json,
         ),
-        Commands::Serve {
+        Commands::Serve(cli::ServeArgs {
             path,
             mcp,
             no_watch,
-        } => cmd_serve(path.as_deref(), mcp, no_watch).await,
-        Commands::Daemon {
+        }) => cmd_serve(path.as_deref(), mcp, no_watch).await,
+        Commands::Daemon(cli::DaemonArgs {
             path,
             stop,
             all,
             json,
-        } => cmd_daemon(path.as_deref(), stop, all, json),
-        Commands::Unlock { path } => cmd_unlock(path.as_deref()),
-        Commands::ResolveBench { path, limit } => cmd_resolve_bench(path.as_deref(), limit).await,
-        Commands::Callers {
+        }) => cmd_daemon(path.as_deref(), stop, all, json),
+        Commands::Unlock(cli::UnlockArgs { path }) => cmd_unlock(path.as_deref()),
+        Commands::ResolveBench(cli::ResolveBenchArgs { path, limit }) => {
+            cmd_resolve_bench(path.as_deref(), limit).await
+        }
+        Commands::Callers(cli::CallersArgs {
             symbol,
             path,
             file,
             limit,
             depth,
             json,
-        } => cmd_call_graph(
+        }) => cmd_call_graph(
             CallDirection::Callers,
             &symbol,
             path.as_deref(),
@@ -387,14 +391,14 @@ pub(crate) async fn main() {
             depth,
             json,
         ),
-        Commands::Callees {
+        Commands::Callees(cli::CalleesArgs {
             symbol,
             path,
             file,
             limit,
             depth,
             json,
-        } => cmd_call_graph(
+        }) => cmd_call_graph(
             CallDirection::Callees,
             &symbol,
             path.as_deref(),
@@ -403,14 +407,14 @@ pub(crate) async fn main() {
             depth,
             json,
         ),
-        Commands::Impact {
+        Commands::Impact(cli::ImpactArgs {
             symbol,
             path,
             file,
             depth,
             json,
-        } => cmd_impact(&symbol, path.as_deref(), file.as_deref(), depth, json),
-        Commands::Affected {
+        }) => cmd_impact(&symbol, path.as_deref(), file.as_deref(), depth, json),
+        Commands::Affected(cli::AffectedArgs {
             files,
             path,
             stdin,
@@ -418,7 +422,7 @@ pub(crate) async fn main() {
             filter,
             json,
             quiet,
-        } => cmd_affected(
+        }) => cmd_affected(
             files,
             path.as_deref(),
             stdin,
@@ -427,7 +431,7 @@ pub(crate) async fn main() {
             json,
             quiet,
         ),
-        Commands::Context {
+        Commands::Context(cli::ContextArgs {
             task,
             path,
             budget,
@@ -435,7 +439,7 @@ pub(crate) async fn main() {
             fields,
             json,
             verbose,
-        } => cmd_context(
+        }) => cmd_context(
             &task,
             path.as_deref(),
             budget,
@@ -451,25 +455,25 @@ pub(crate) async fn main() {
         Commands::Deps { command } => cmd_deps(command).await,
         Commands::Mir { command } => mir::cmd_mir(command).await,
         Commands::Models { command } => models::cmd_models(command),
-        Commands::Telemetry { action } => cmd_telemetry(action.as_deref()),
-        Commands::Upgrade {
+        Commands::Telemetry(cli::TelemetryArgs { action }) => cmd_telemetry(action.as_deref()),
+        Commands::Upgrade(cli::UpgradeArgs {
             version,
             check,
             force,
-        } => cmd_upgrade(version.as_deref(), check, force),
+        }) => cmd_upgrade(version.as_deref(), check, force),
         Commands::PromptHook => cmd_prompt_hook(),
         Commands::Version => println!("{}", env!("CARGO_PKG_VERSION")),
-        Commands::Install {
+        Commands::Install(cli::InstallArgs {
             target,
             location,
             yes,
             no_permissions,
             print_config,
-        } => cmd_install(target, location, yes, no_permissions, print_config),
-        Commands::Uninstall {
+        }) => cmd_install(target, location, yes, no_permissions, print_config),
+        Commands::Uninstall(cli::UninstallArgs {
             target,
             location,
             yes,
-        } => cmd_uninstall(target, location, yes),
+        }) => cmd_uninstall(target, location, yes),
     }
 }

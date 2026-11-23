@@ -39,11 +39,12 @@ use super::{
     cmd_analyze_types,
     cmd_analyze_validate,
 };
+use crate::codegraph_cli::cli;
 
 /// codegraph analyze <subcommand>
 pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
     match command {
-        AnalyzeCommands::Query {
+        AnalyzeCommands::Query(cli::AnalyzeQueryArgs {
             query,
             path,
             max_nodes,
@@ -52,7 +53,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             lcov,
             no_cache,
             json,
-        } => cmd_analyze_query(
+        }) => cmd_analyze_query(
             &query,
             path.as_deref(),
             max_nodes,
@@ -62,26 +63,26 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             no_cache,
             json,
         ),
-        AnalyzeCommands::Complexity {
+        AnalyzeCommands::Complexity(cli::AnalyzeComplexityArgs {
             path,
             top,
             no_cache,
             json,
-        } => cmd_analyze_complexity(path.as_deref(), top, no_cache, json),
-        AnalyzeCommands::Communities {
+        }) => cmd_analyze_complexity(path.as_deref(), top, no_cache, json),
+        AnalyzeCommands::Communities(cli::AnalyzeCommunitiesArgs {
             path,
             sample,
             no_cache,
             json,
-        } => cmd_analyze_communities(path.as_deref(), sample, no_cache, json),
-        AnalyzeCommands::Dominators {
+        }) => cmd_analyze_communities(path.as_deref(), sample, no_cache, json),
+        AnalyzeCommands::Dominators(cli::AnalyzeDominatorsArgs {
             symbol,
             path,
             top,
             no_cache,
             json,
-        } => cmd_analyze_dominators(&symbol, path.as_deref(), top, no_cache, json),
-        AnalyzeCommands::Slice {
+        }) => cmd_analyze_dominators(&symbol, path.as_deref(), top, no_cache, json),
+        AnalyzeCommands::Slice(cli::AnalyzeSliceArgs {
             symbol,
             direction,
             path,
@@ -90,7 +91,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             source_annotated,
             no_cache,
             json,
-        } => cmd_analyze_slice(
+        }) => cmd_analyze_slice(
             &symbol,
             &direction,
             path.as_deref(),
@@ -100,25 +101,25 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             no_cache,
             json,
         ),
-        AnalyzeCommands::Cycles {
+        AnalyzeCommands::Cycles(cli::AnalyzeCyclesArgs {
             path,
             no_cache,
             json,
-        } => cmd_analyze_cycles(path.as_deref(), no_cache, json),
-        AnalyzeCommands::Impact {
+        }) => cmd_analyze_cycles(path.as_deref(), no_cache, json),
+        AnalyzeCommands::Impact(cli::AnalyzeImpactArgs {
             symbol,
             signature,
             path,
             no_cache,
             json,
-        } => cmd_analyze_impact(
+        }) => cmd_analyze_impact(
             &symbol,
             signature.as_deref(),
             path.as_deref(),
             no_cache,
             json,
         ),
-        AnalyzeCommands::Taint {
+        AnalyzeCommands::Taint(cli::AnalyzeTaintArgs {
             source,
             sink,
             suggest,
@@ -129,7 +130,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             top,
             no_cache,
             json,
-        } => cmd_analyze_taint(
+        }) => cmd_analyze_taint(
             source.as_deref(),
             sink.as_deref(),
             suggest,
@@ -141,7 +142,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             no_cache,
             json,
         ),
-        AnalyzeCommands::CoChange {
+        AnalyzeCommands::CoChange(cli::AnalyzeCoChangeArgs {
             symbol,
             min_support,
             max_commits,
@@ -149,7 +150,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             path,
             no_cache,
             json,
-        } => cmd_analyze_co_change(
+        }) => cmd_analyze_co_change(
             symbol.as_deref(),
             min_support,
             max_commits,
@@ -158,7 +159,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             no_cache,
             json,
         ),
-        AnalyzeCommands::Review {
+        AnalyzeCommands::Review(cli::AnalyzeReviewArgs {
             at,
             rule,
             base,
@@ -172,7 +173,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             top,
             path,
             json,
-        } => cmd_analyze_review(
+        }) => cmd_analyze_review(
             at.as_deref(),
             rule,
             base.as_deref(),
@@ -192,7 +193,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             path.as_deref(),
             json,
         ),
-        AnalyzeCommands::Rules {
+        AnalyzeCommands::Rules(cli::AnalyzeRulesArgs {
             paths,
             rules,
             rule_text,
@@ -214,7 +215,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             sarif,
             path,
             json,
-        } => cmd_analyze_rules(
+        }) => cmd_analyze_rules(
             &RuleSources {
                 paths: paths.into_iter().chain(rules).collect(),
                 texts: rule_text,
@@ -240,7 +241,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             path.as_deref(),
             json,
         ),
-        AnalyzeCommands::Bugs {
+        AnalyzeCommands::Bugs(cli::AnalyzeBugsArgs {
             base,
             detectors,
             compiler_wait,
@@ -251,7 +252,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             sarif,
             path,
             json,
-        } => cmd_analyze_bugs(
+        }) => cmd_analyze_bugs(
             base.as_deref(),
             &detectors,
             Waits {
@@ -265,7 +266,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             path.as_deref(),
             json,
         ),
-        AnalyzeCommands::Codeql {
+        AnalyzeCommands::Codeql(cli::AnalyzeCodeqlArgs {
             languages,
             suites,
             wait,
@@ -276,7 +277,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             sarif,
             path,
             json,
-        } => cmd_analyze_codeql(CodeqlArgs {
+        }) => cmd_analyze_codeql(CodeqlArgs {
             languages,
             suites,
             wait,
@@ -292,14 +293,14 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             path,
             json,
         }),
-        AnalyzeCommands::FuzzTargets {
+        AnalyzeCommands::FuzzTargets(cli::AnalyzeFuzzTargetsArgs {
             finding,
             function,
             no_findings,
             top,
             path,
             json,
-        } => cmd_analyze_fuzz_targets(
+        }) => cmd_analyze_fuzz_targets(
             finding.as_deref(),
             function.as_deref(),
             no_findings,
@@ -307,7 +308,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             path.as_deref(),
             json,
         ),
-        AnalyzeCommands::FuzzHarness {
+        AnalyzeCommands::FuzzHarness(cli::AnalyzeFuzzHarnessArgs {
             function,
             finding,
             out,
@@ -315,7 +316,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             dry_run,
             path,
             json,
-        } => cmd_analyze_fuzz_harness(
+        }) => cmd_analyze_fuzz_harness(
             function.as_deref(),
             finding.as_deref(),
             out.as_deref(),
@@ -324,7 +325,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             path.as_deref(),
             json,
         ),
-        AnalyzeCommands::FuzzRun {
+        AnalyzeCommands::FuzzRun(cli::AnalyzeFuzzRunArgs {
             target,
             seconds,
             input,
@@ -333,7 +334,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             build_timeout,
             path,
             json,
-        } => cmd_analyze_fuzz_run(
+        }) => cmd_analyze_fuzz_run(
             &target,
             seconds,
             input.as_deref(),
@@ -343,7 +344,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             path.as_deref(),
             json,
         ),
-        AnalyzeCommands::Miri {
+        AnalyzeCommands::Miri(cli::AnalyzeMiriArgs {
             finding,
             function,
             all_unsafe: _,
@@ -362,7 +363,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             log,
             path,
             json,
-        } => cmd_analyze_miri(MiriArgs {
+        }) => cmd_analyze_miri(MiriArgs {
             finding,
             function,
             seconds,
@@ -381,7 +382,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             path,
             json,
         }),
-        AnalyzeCommands::Risk {
+        AnalyzeCommands::Risk(cli::AnalyzeRiskArgs {
             base,
             depth,
             test_depth,
@@ -389,7 +390,7 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             top,
             path,
             json,
-        } => cmd_analyze_risk(
+        }) => cmd_analyze_risk(
             &base,
             depth,
             test_depth,
@@ -398,22 +399,22 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             path.as_deref(),
             json,
         ),
-        AnalyzeCommands::Coverage {
+        AnalyzeCommands::Coverage(cli::AnalyzeCoverageArgs {
             lcov,
             untested,
             top,
             path,
             no_cache,
             json,
-        } => cmd_analyze_coverage(&lcov, untested, top, path.as_deref(), no_cache, json),
-        AnalyzeCommands::Validate {
+        }) => cmd_analyze_coverage(&lcov, untested, top, path.as_deref(), no_cache, json),
+        AnalyzeCommands::Validate(cli::AnalyzeValidateArgs {
             symbol,
             params_before,
             params_after,
             path,
             no_cache,
             json,
-        } => cmd_analyze_validate(
+        }) => cmd_analyze_validate(
             &symbol,
             params_before,
             params_after,
@@ -421,32 +422,32 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             no_cache,
             json,
         ),
-        AnalyzeCommands::Traits {
+        AnalyzeCommands::Traits(cli::AnalyzeTraitsArgs {
             type_name,
             path,
             no_cache,
             json,
-        } => cmd_analyze_traits(type_name.as_deref(), path.as_deref(), no_cache, json),
-        AnalyzeCommands::Centrality {
+        }) => cmd_analyze_traits(type_name.as_deref(), path.as_deref(), no_cache, json),
+        AnalyzeCommands::Centrality(cli::AnalyzeCentralityArgs {
             top,
             path,
             no_cache,
             json,
-        } => cmd_analyze_centrality(top, path.as_deref(), no_cache, json),
-        AnalyzeCommands::Critical {
+        }) => cmd_analyze_centrality(top, path.as_deref(), no_cache, json),
+        AnalyzeCommands::Critical(cli::AnalyzeCriticalArgs {
             top,
             path,
             no_cache,
             json,
-        } => cmd_analyze_critical(top, path.as_deref(), no_cache, json),
-        AnalyzeCommands::Export {
+        }) => cmd_analyze_critical(top, path.as_deref(), no_cache, json),
+        AnalyzeCommands::Export(cli::AnalyzeExportArgs {
             format,
             symbol,
             depth,
             path,
             no_cache,
             json,
-        } => cmd_analyze_export(
+        }) => cmd_analyze_export(
             &format,
             symbol.as_deref(),
             depth,
@@ -454,51 +455,55 @@ pub(crate) fn cmd_analyze(command: AnalyzeCommands) {
             no_cache,
             json,
         ),
-        AnalyzeCommands::Types {
+        AnalyzeCommands::Types(cli::AnalyzeTypesArgs {
             symbol,
             path,
             no_cache,
             json,
-        } => cmd_analyze_types(&symbol, path.as_deref(), no_cache, json),
-        AnalyzeCommands::Generics {
+        }) => cmd_analyze_types(&symbol, path.as_deref(), no_cache, json),
+        AnalyzeCommands::Generics(cli::AnalyzeGenericsArgs {
             symbol,
             path,
             no_cache,
             json,
-        } => cmd_analyze_generics(symbol.as_deref(), path.as_deref(), no_cache, json),
-        AnalyzeCommands::Boundaries {
+        }) => cmd_analyze_generics(symbol.as_deref(), path.as_deref(), no_cache, json),
+        AnalyzeCommands::Boundaries(cli::AnalyzeBoundariesArgs {
             path,
             no_cache,
             json,
-        } => cmd_analyze_boundaries(path.as_deref(), no_cache, json),
-        AnalyzeCommands::Capabilities { json } => cmd_analyze_capabilities(json),
-        AnalyzeCommands::Schema { kind, json } => cmd_analyze_schema(&kind, json),
-        AnalyzeCommands::Stats {
+        }) => cmd_analyze_boundaries(path.as_deref(), no_cache, json),
+        AnalyzeCommands::Capabilities(cli::AnalyzeCapabilitiesArgs { json }) => {
+            cmd_analyze_capabilities(json)
+        }
+        AnalyzeCommands::Schema(cli::AnalyzeSchemaArgs { kind, json }) => {
+            cmd_analyze_schema(&kind, json)
+        }
+        AnalyzeCommands::Stats(cli::AnalyzeStatsArgs {
             estimate_reachability,
             top,
             path,
             no_cache,
             json,
-        } => cmd_analyze_stats(estimate_reachability, top, path.as_deref(), no_cache, json),
-        AnalyzeCommands::Cfg {
+        }) => cmd_analyze_stats(estimate_reachability, top, path.as_deref(), no_cache, json),
+        AnalyzeCommands::Cfg(cli::AnalyzeCfgArgs {
             symbol,
             path,
             no_cache,
             json,
-        } => cmd_analyze_cfg(&symbol, path.as_deref(), no_cache, json),
-        AnalyzeCommands::Dataflow {
+        }) => cmd_analyze_cfg(&symbol, path.as_deref(), no_cache, json),
+        AnalyzeCommands::Dataflow(cli::AnalyzeDataflowArgs {
             symbol,
             path,
             no_cache,
             json,
-        } => cmd_analyze_dataflow(&symbol, path.as_deref(), no_cache, json),
-        AnalyzeCommands::Diff {
+        }) => cmd_analyze_dataflow(&symbol, path.as_deref(), no_cache, json),
+        AnalyzeCommands::Diff(cli::AnalyzeDiffArgs {
             base,
             depth,
             top,
             path,
             no_cache,
             json,
-        } => cmd_analyze_diff(&base, depth, top, path.as_deref(), no_cache, json),
+        }) => cmd_analyze_diff(&base, depth, top, path.as_deref(), no_cache, json),
     }
 }
