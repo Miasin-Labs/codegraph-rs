@@ -208,17 +208,24 @@ fn around(rows: &[BodyRow], line: u32, col: Option<u32>) -> Vec<BodyRow> {
         None => span[0] <= line && line <= span[2],
     };
     let inside: Vec<&BodyRow> = rows.iter().filter(|row| holds(&row.body)).collect();
-    // Bodies with the same span (one closure of a macro, once per expansion) all stay: they are
-    // the candidates.
+    // A body holding another is not the innermost; with the same span, a body that is another's
+    // parent is not either (`#[tokio::test]` gives the fn and its async block one span). Unrelated
+    // bodies with one span (the same derive on one line, once per item) all stay: they are the
+    // candidates.
     let contains =
         |a: &[u32; 4], b: &[u32; 4]| (a[0], a[1]) <= (b[0], b[1]) && (b[2], b[3]) <= (a[2], a[3]);
+    let encloses = |outer: &BodyRow, inner: &BodyRow| {
+        if outer.body == inner.body {
+            inner.name.len() > outer.name.len()
+                && inner.name.starts_with(&outer.name)
+                && inner.name[outer.name.len()..].starts_with("::")
+        } else {
+            contains(&outer.body, &inner.body)
+        }
+    };
     let innermost: Vec<BodyRow> = inside
         .iter()
-        .filter(|row| {
-            !inside
-                .iter()
-                .any(|other| other.body != row.body && contains(&row.body, &other.body))
-        })
+        .filter(|row| !inside.iter().any(|other| encloses(row, other)))
         .map(|row| (*row).clone())
         .collect();
     if !innermost.is_empty() {

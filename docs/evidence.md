@@ -266,6 +266,37 @@ load after a same-commit toolchain rebuild); `follow=1` 0.73 s (was 58 s),
 `follow=2` 2.5 s. A one-file probe of `parallel.rs` (test harness unit): 11 s
 warm, 20 s cold. `#[cfg(test)]` functions, syntax-only before, are MIR.
 
+## Control-flow graphs
+
+- Port of codeflow's `ir_tidy` (2026-11-23): 84 Rust cases (ers-rs, kuna:
+  functions by size, async fns, closures; levels `source`, `async`, `mir`,
+  `--cleanup`). On the 56 the Python answered, the Rust tidy's graphs equal
+  the Python's (blocks, kinds, labels, steps, edges, lines, tests,
+  `merged_into`) once one bug was fixed: an empty tested operand was shown as
+  `[tests ]`. The other 28 were lines of derives and macros that hold several
+  bodies; the Python picked one, `flow` lists them.
+- With the driver's facts (ers-rs re-synced): of 21 such cases 15 are
+  unchanged and 6 change only as intended: the `?` operator's `branch` and
+  `from_residual` calls hidden (18 labels), a `for` loop's `into_iter`/`next`
+  hidden (4), `Pin::new_unchecked` of an `.await` hidden (3), the `?` and
+  `for` switch edges named (11).
+- `#[test]` wraps each test in a closure whose span is the whole item: by
+  line, the closure shadowed the test (`an_empty_table_resolves_to_zero_rows`
+  answered as its 2-block closure). The driver drops it like the harness
+  `main`.
+- Syntax graphs (`flow/syntax/`): 4,188 functions (Rust from ers-rs and kuna,
+  C/C++ from llama.cpp and Waybar) equal codeflow's `rcfg.py`/`ccfg.py` with
+  three bugs fixed in both; 88 differ from the unfixed Python, all from those
+  bugs: a trailing comment taken as the return value (10), C++ `throw` never
+  seen as an exit (68), a C line selector resolved through a name to the
+  first function of that name (10). Harness: `tools/flow-syntax-diff/`.
+- C/C++ through `flow` (LLVM, tidied): the llama.cpp cases equal the Python's
+  `ir_tidy(llvm_cfg(..))` but for the `invoke … to label %unreachable` fix
+  (below); Waybar, which failed in Python, now builds.
+- codeflow after the port: `cfg` on Rust 0.06–0.4 s (stored MIR), C/C++
+  0.1–2 s (clang); 66 codeflow tests pass with codegraph as the only Rust/C
+  backend.
+
 ## LLVM IR (C/C++ graphs, recursion)
 
 - Old-vs-new differential (2026-11-23, clang 22.1.8): raw graphs (blocks,

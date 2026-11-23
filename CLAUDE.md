@@ -118,10 +118,10 @@ cargo test --workspace
   children, so never call it per child. Check a change with an old-vs-new
   index of a real corpus: the graph tables must stay byte-identical. Evidence:
   docs/evidence.md#per-item-work.
-- **Per-language behavior lives in static rules table- **Per-language behavior lives in static rules tables** (`cfg_rules.rs`,
+- **Per-language behavior lives in static rules tables** (`cfg_rules.rs`,
   `dataflow_rules.rs`, `concurrency_rules.rs`, `for_language(lang)`): add a
   language there, not by branching in the walkers.
-no JS-semantics emulation
+- **No TypeScript parity.** Behaviour is Rust's own: no JS-semantics emulation
   (truthiness, UTF-16 lengths, `parseInt`/`toFixed`, `indexOf` offsets), no
   fields or shims kept "for parity", no "Ported from x.ts"/"TS:" comments. A
   comment explains the Rust code; numeric CLI args are typed clap args
@@ -463,6 +463,25 @@ Detail: docs/architecture/mir-layer.md; evidence: docs/evidence.md#mir-layer.
   detached `codegraph mir sync` (`mir::layer_enabled`); never MCP, the
   watcher or the hook. `codegraph mir off` (`.codegraph/mir.off`) or
   `CODEGRAPH_MIR=0` turns it off.
+
+- **The driver states what the source view needs** (`mir-driver/main.rs`,
+  `facts: 1`): drop-flag switches, desugarings (`?`, `for`, `.await`), a
+  macro's call line, each call's target resolved in the caller's typing
+  environment (else the trait method plus `impls`). `flow/tidy.rs` reads
+  these; text heuristics only where a graph lacks them. A file in no cargo
+  target is compiled on its own (`mir/probe.rs::standalone`).
+
+## Control-flow graphs (`codegraph flow`)
+
+Detail: docs/architecture/flow.md; evidence: docs/evidence.md#control-flow-graphs.
+
+- **One graph type and one source view for every compiler** (`flow/graph.rs`,
+  `flow/tidy.rs`): MIR (Rust), LLVM IR (C/C++), else the syntax graph
+  (`flow/syntax/`), whose `source` names why. The JSON is what codeflow
+  renders: a field change is an API change for it.
+- **An ambiguous name is an error listing every candidate**, never a pick
+  (`FlowError::Ambiguous`); a Rust name rustc does not match is retried by
+  its definition line from the index.
 
 ## LLVM IR (C/C++ graphs, recursion)
 

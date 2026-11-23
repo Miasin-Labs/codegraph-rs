@@ -32,6 +32,7 @@ use rustc_middle::ty::print::{with_no_trimmed_paths, with_resolve_crate_name};
 use rustc_middle::ty::{self as mty, TyCtxt};
 use rustc_public::rustc_internal;
 use rustc_span::DesugaringKind;
+use rustc_span::hygiene::MacroKind;
 use rustc_span::hygiene::{AstPass, ExpnKind};
 use rustc_public::mir::mono::Instance;
 use rustc_public::mir::visit::{Location, PlaceContext, statement_location};
@@ -187,10 +188,18 @@ impl<'tcx> ItemKinds<'tcx> {
         matches!(self.tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn) && self.tcx.asyncness(id).is_async()
     }
 
-    /// The `main` libtest generates for a test harness: no source of its own.
+    /// What libtest generates and no source spells: the harness's `main`, and the closure
+    /// `#[test]`/`#[bench]` wraps each test in (it has the test's whole item as its span, so it
+    /// would shadow the test at its lines).
     fn is_test_harness_main(&self, item: &CrateItem) -> bool {
         let span = self.tcx.def_span(self.def_id(item));
-        matches!(span.ctxt().outer_expn_data().kind, ExpnKind::AstPass(AstPass::TestHarness))
+        match span.ctxt().outer_expn_data().kind {
+            ExpnKind::AstPass(AstPass::TestHarness) => true,
+            ExpnKind::Macro(MacroKind::Attr, name) => {
+                self.kind(item) == "closure" && matches!(name.as_str(), "test" | "bench")
+            }
+            _ => false,
+        }
     }
 
     /// The coroutine that holds an `async fn`'s code (its parent is the fn).

@@ -39,7 +39,9 @@ elaboration and method resolution. codeflow's Rust graphs read it
   dependents need its metadata. Cargo's `compiler-artifact` messages name
   every unit of the run, rebuilt or fresh, so a fresh unit's older JSON still
   counts. Units are read plain builds first, so a library's test harness adds
-  only its test code (the `main` libtest generates is never recorded). A
+  only its test code (what libtest generates is never recorded: the
+  harness's `main`, and the closure `#[test]` wraps each test in, whose span
+  is the whole test item and would shadow the test at its lines). A
   file's graphs are replaced only when the file hashed the same before and
   after the run. A unit that did not compile is listed in `failedCrates`, and
   its files keep their earlier graphs, which no longer answer once the file
@@ -54,7 +56,16 @@ elaboration and method resolution. codeflow's Rust graphs read it
   file's bodies and stops the compile. The nonce makes cargo rebuild the
   unit: an interrupted compile still exits successfully and would otherwise
   be fresh next time. The probe has its own build directory so a running
-  sync never blocks it.
+  sync never blocks it. A probe stores a file only when the crate holds it
+  (the driver lists the file in `files`); an empty answer used to mark the
+  file current with no bodies.
+- **Files in no cargo target** (a fixture the tests compile by hand, a
+  loose script). When no package's directory holds the file, or a complete
+  sync compiled every target and never met it, the probe runs the driver on
+  the file as a crate root: `rustc --edition 2024 --test`, then `--crate-type
+  lib`, then the same on 2021, the first that compiles. Only the standard
+  library is available, so a file that needs a crate does not compile and
+  gets the syntax graph with rustc's first error.
 - **Store** (`src/mir/store.rs`, `.codegraph/mir/mir.db`). The layer's own
   SQLite database, not the project schema. `files(path, hash)` holds the
   content hash each file's bodies were compiled from. `bodies` holds each
