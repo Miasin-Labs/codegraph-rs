@@ -2,7 +2,7 @@
 name = "codegraph-py"
 version = "0.1.0"
 edition = "2024"
-description = "Python bindings for codegraph-rs (in-process engine, no MCP server needed)"
+description = "Python bindings for codegraph-rs: read-only SQL over a project's code graph"
 license = "MIT"
 publish = false
 
@@ -14,5 +14,3 @@ crate-type = ["cdylib"]
 codegraph-rs = { path = ".." }
 pyo3 = { version = "0.29", features = ["extension-module", "abi3-py39"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-tokio = { version = "1", features = ["rt-multi-thread"] }
-crossbeam-channel = "0.5"

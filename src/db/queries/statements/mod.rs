@@ -2,28 +2,21 @@
 //!
 //! Prepared statements for CRUD operations on the knowledge graph.
 //!
-//! Search scoring and query parsing helpers come from `crate::search`, and
-//! generated-file detection from `crate::extraction::generated_detection`.
+//! Generated-file detection comes from `crate::extraction::generated_detection`.
 
 mod cache;
-mod compiler;
 mod edges;
-mod external_edges;
 mod files;
 mod links;
 mod models;
 mod nodes;
 mod rows;
-mod search;
-mod segments;
 mod stats;
 mod unresolved;
 
 use std::cell::RefCell;
 
 use cache::NodeLru;
-pub use compiler::{CompilerChanges, EdgeRow, EdgeUpdate, ExternalEdgeRow, UnresolvedRow};
-pub use external_edges::{ExternalEdge, ExternalEdgeCount, ExternalGraphKind, ExternalTarget};
 pub use links::CrossFileLink;
 pub use models::*;
 

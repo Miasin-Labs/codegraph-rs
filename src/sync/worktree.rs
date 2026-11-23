@@ -24,7 +24,23 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::directory::{checkout_below_index_root, find_nearest_codegraph_root, real_path_lenient};
-use crate::sync::git_hooks::git_output;
+
+/// Run `git <args>` in `cwd` and return trimmed stdout, or `None` on any
+/// failure (git missing, non-zero exit, unreadable cwd).
+fn git_output(args: &[&str], cwd: &Path) -> Option<String> {
+    let out = crate::git_env::git()
+        .args(args)
+        .current_dir(cwd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
 
 /// Absolute, symlink-resolved toplevel of the git working tree that `dir`
 /// belongs to, or `None` when `dir` isn't inside a git repo (or git is

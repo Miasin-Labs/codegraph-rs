@@ -151,14 +151,11 @@ mod git_based_sync {
         assert_eq!(result.files_added, 1);
 
         let target = cg
-            .search_nodes("missingTarget", None)
-            .unwrap()
-            .into_iter()
-            .map(|r| r.node)
+            .get_nodes_by_name("missingTarget").unwrap().into_iter()
             .find(|n| n.kind == NodeKind::Function)
             .expect("target function should be indexed");
-        let callers = cg.get_callers(&target.id, None).unwrap();
-        assert!(callers.iter().any(|r| r.node.name == "caller"));
+        let callers = callers(&cg, &target.id);
+        assert!(callers.iter().any(|r| r.name == "caller"));
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -77,10 +77,8 @@ pub(in crate::resolution::name_matcher) fn normalize_cpp_type_name(
 /// terminator rules out uses like `return receiver->m()` where the preceding
 /// token is a keyword, not a type.
 ///
-/// Deviation: the TS regex used a lookahead `(?=[;=,)\[{(]|$)` which the
-/// `regex` crate doesn't support; since only the FIRST match's capture group 1
-/// is consumed, a consuming non-capturing group is observably equivalent
-/// (leftmost-first start position and group-1 contents are identical).
+/// The terminator is consumed (the `regex` crate has no lookahead); callers
+/// read only the first match's group 1, which that doesn't change.
 fn build_declarator_regex(escaped_receiver: &str) -> Regex {
     Regex::new(&format!(
         r"([A-Za-z_][0-9A-Za-z_:]*(?:\s*<[^;=(){{}}]+>)?(?:\s*[*&]+)?)\s*\b{escaped_receiver}\b\s*(?:[;=,)\[{{(]|$)"
@@ -98,8 +96,8 @@ pub(in crate::resolution::name_matcher) fn infer_cpp_receiver_type(
         return None;
     }
 
-    // Lines like JS `split(/\r?\n/)`, indexed once per file rather than
-    // split per reference (quadratic on large files).
+    // Lines indexed once per file rather than split per reference (quadratic
+    // on large files).
     let lines = Lines::of(&source);
     let call_line_index = ((reference.line as i64) - 1).clamp(0, lines.len() as i64 - 1) as usize;
 

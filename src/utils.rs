@@ -337,6 +337,16 @@ pub fn normalize_path(file_path: &str) -> String {
 
 /// SHA-256 of arbitrary bytes, hex-encoded (the hash used for node IDs,
 /// content hashes, and daemon paths throughout the codebase).
+/// `s` with its first character uppercased: the type name a receiver such as
+/// `recorder` may stand for (`Recorder`).
+pub fn capitalize_first(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
 pub fn sha256_hex(content: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
@@ -397,7 +407,7 @@ impl FileLock {
         if let Some(pid) = self.live_holder() {
             return Err(CodeGraphError::other(format!(
                 "CodeGraph database is locked by another process (PID {pid}). \
-                 If this is stale, run 'codegraph unlock' or delete {}",
+                 If this is stale, delete {}",
                 self.lock_path.display()
             )));
         }
@@ -422,7 +432,7 @@ impl FileLock {
                 // Race condition: another process grabbed the lock between check and write
                 Err(CodeGraphError::other(format!(
                     "CodeGraph database is locked by another process. \
-                     If this is stale, run 'codegraph unlock' or delete {}",
+                     If this is stale, delete {}",
                     self.lock_path.display()
                 )))
             }

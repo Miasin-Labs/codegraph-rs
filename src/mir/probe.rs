@@ -17,8 +17,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use super::store::{Body, FileBodies, Store};
-use super::{MirOptions, cargo, driver, mir_dir};
-use crate::compiler::run::hash_file;
+use super::{MirOptions, cargo, driver, hash_file, mir_dir};
 
 /// What a refresh did.
 #[derive(Debug, Clone, PartialEq, Eq)]

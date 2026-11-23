@@ -135,32 +135,6 @@ mod foundation_facade {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn graph_query_methods_handle_unknown_nodes() {
-        let dir = TempDir::new().unwrap();
-        let cg = setup_indexed(dir.path()).await;
-
-        // getContext on a missing node → Err "Node not found: <id>"
-        let err = cg.get_context("nonexistent").unwrap_err().to_string();
-        assert!(err.contains("Node not found"), "got: {err}");
-
-        // Traversals/usages on unknown ids → empty results (TS parity)
-        assert!(cg.traverse("nonexistent", None).unwrap().nodes.is_empty());
-        assert!(
-            cg.get_call_graph("nonexistent", None)
-                .unwrap()
-                .nodes
-                .is_empty()
-        );
-        assert!(
-            cg.get_type_hierarchy("nonexistent")
-                .unwrap()
-                .nodes
-                .is_empty()
-        );
-        assert!(cg.find_usages("nonexistent").unwrap().is_empty());
-    }
-
-    #[tokio::test(flavor = "current_thread")]
     async fn is_indexing_is_false_outside_and_true_inside_a_progress_callback() {
         let dir = TempDir::new().unwrap();
         write(

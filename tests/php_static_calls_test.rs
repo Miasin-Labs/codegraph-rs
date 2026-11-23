@@ -2,9 +2,6 @@
 //! edges back. `Class::m()` runs `m` of the project class the file's
 //! imports or namespace name, of a trait it uses, or of an ancestor; a class
 //! the project does not define (a Laravel facade) runs no project method.
-//! In a Laravel app, a model's static call the model does not declare is
-//! Eloquent's: a local scope, or a query-builder call on the model class
-//! (`dispatch: eloquent`).
 
 use std::fs;
 use std::path::Path;
@@ -12,7 +9,7 @@ use std::path::Path;
 use codegraph::db::{DatabaseConnection, get_database_path};
 use codegraph::{CodeGraph, IndexOptions};
 
-/// Every `calls` edge as `source -> target [resolvedBy/dispatch]`.
+/// Every `calls` edge as `source -> target [resolvedBy]`.
 fn call_edges(root: &Path) -> Vec<String> {
     let conn = DatabaseConnection::open(get_database_path(root)).unwrap();
     let db = conn.get_db().unwrap();
@@ -20,8 +17,7 @@ fn call_edges(root: &Path) -> Vec<String> {
         .conn()
         .prepare(
             "SELECT s.qualified_name || ' -> ' || t.qualified_name || ' ['
-                    || coalesce(json_extract(e.metadata, '$.resolvedBy'), '')
-                    || coalesce('/' || json_extract(e.metadata, '$.dispatch'), '') || ']'
+                    || coalesce(json_extract(e.metadata, '$.resolvedBy'), '') || ']'
              FROM edges e JOIN nodes s ON s.id = e.source JOIN nodes t ON t.id = e.target
              WHERE e.kind = 'calls' ORDER BY 1",
         )
@@ -104,29 +100,4 @@ async fn calls_on_classes_outside_the_project_run_no_project_method() {
     .await;
 
     assert_eq!(edges, Vec::<String>::new());
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn eloquent_model_calls_reach_the_model_or_its_scope() {
-    let (_dir, edges) = index_project(&[
-        ("artisan", "<?php\n"),
-        (
-            "app/Models/Contact.php",
-            "<?php\nnamespace App\\Models;\n\nuse Illuminate\\Database\\Eloquent\\Model;\n\nclass Contact extends Model\n{\n    public function scopeActive($query) { return $query; }\n}\n",
-        ),
-        (
-            "app/Http/ContactController.php",
-            "<?php\nnamespace App\\Http;\n\nuse App\\Models\\Contact;\n\nclass ContactController\n{\n    public function show($id)\n    {\n        Contact::findOrFail($id);\n        Contact::active();\n        Contact::whereEmail('a');\n        Contact::notABuilderMethod();\n    }\n}\n",
-        ),
-    ])
-    .await;
-
-    assert_eq!(
-        edges,
-        [
-            "ContactController::show -> Contact [framework/eloquent]",
-            "ContactController::show -> Contact [framework/eloquent]",
-            "ContactController::show -> Contact::scopeActive [framework/eloquent]",
-        ]
-    );
 }

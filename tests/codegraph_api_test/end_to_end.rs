@@ -1,5 +1,4 @@
 mod end_to_end {
-    use codegraph::EdgeKind;
 
     use super::*;
 
@@ -30,18 +29,18 @@ mod end_to_end {
             .find(|n| n.kind == NodeKind::Function && n.name == "sub_2000")
             .expect("sub_2000 should be indexed");
 
-        let callees = cg.get_callees(&caller.id, None).unwrap();
+        let callees = callees(&cg, &caller.id);
         assert!(
             callees
                 .iter()
-                .any(|r| r.node.id == callee.id && r.edge.kind == EdgeKind::Calls)
+                .any(|r| r.id == callee.id)
         );
 
-        let callers = cg.get_callers(&callee.id, None).unwrap();
+        let callers = callers(&cg, &callee.id);
         assert!(
             callers
                 .iter()
-                .any(|r| r.node.id == caller.id && r.edge.kind == EdgeKind::Calls)
+                .any(|r| r.id == caller.id)
         );
 
         cg.close();
@@ -92,11 +91,9 @@ mod end_to_end {
             .expect("fetchUser should be indexed");
 
         // Destructured-then-bare call: loginFlow -> fetchUser
-        let fetch_user_callers: Vec<String> = cg
-            .get_callers(&fetch_user.id, None)
-            .unwrap()
+        let fetch_user_callers: Vec<String> = callers(&cg, &fetch_user.id)
             .into_iter()
-            .map(|r| r.node.name)
+            .map(|r| r.name)
             .collect();
         assert!(fetch_user_callers.iter().any(|i| i == "loginFlow"));
 
@@ -142,38 +139,27 @@ mod end_to_end {
 
         // callers/callees resolve across the import.
         let helper = cg
-            .search_nodes("helper", None)
-            .unwrap()
-            .into_iter()
-            .map(|r| r.node)
+            .get_nodes_by_name("helper").unwrap().into_iter()
             .find(|n| n.kind == NodeKind::Function && n.name == "helper")
             .expect("helper should be indexed");
         let main = cg
-            .search_nodes("main", None)
-            .unwrap()
-            .into_iter()
-            .map(|r| r.node)
+            .get_nodes_by_name("main").unwrap().into_iter()
             .find(|n| n.kind == NodeKind::Function && n.name == "main")
             .expect("main should be indexed");
 
-        let callers = cg.get_callers(&helper.id, None).unwrap();
+        let callers = callers(&cg, &helper.id);
         assert!(
-            callers.iter().any(|r| r.node.id == main.id),
+            callers.iter().any(|r| r.id == main.id),
             "main should be a caller of helper"
         );
-        let callees = cg.get_callees(&main.id, None).unwrap();
+        let callees = callees(&cg, &main.id);
         assert!(
-            callees.iter().any(|r| r.node.id == helper.id),
+            callees.iter().any(|r| r.id == helper.id),
             "helper should be a callee of main"
         );
 
-        // The graph-shaped read APIs work end-to-end on the fixture.
-        let impact = cg.get_impact_radius(&helper.id, None).unwrap();
-        assert!(impact.nodes.contains_key(&main.id));
         let imports = cg.get_nodes_by_kind(NodeKind::Import).unwrap();
         assert!(imports.iter().any(|n| n.name == "./a"));
-        let path = cg.find_path(&main.id, &helper.id, None).unwrap();
-        assert!(path.is_some(), "a call path main -> helper should exist");
 
         cg.close();
     }

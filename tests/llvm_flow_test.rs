@@ -1,12 +1,10 @@
-//! `codegraph::llvm`: C/C++ control-flow graphs from clang's LLVM IR and a
-//! Rust crate's recursion, on real files compiled by real tools. Each test
-//! skips when its tool (clang, cargo with the toolchain) is missing.
+//! `codegraph::llvm`: C/C++ control-flow graphs from clang's LLVM IR, on
+//! real files compiled by clang. Each test skips when clang is missing.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use codegraph::flow::{Block, FlowGraph};
-use codegraph::llvm::recursion::recursion;
 use codegraph::llvm::{LlvmError, Selector, llvm_cfg};
 
 const C_SOURCE: &str = r#"#include <stdlib.h>
@@ -268,127 +266,33 @@ fn files_without_a_command_and_failures_say_why() {
 }
 
 #[test]
-fn cli_prints_the_raw_graph_as_json() {
+fn query_answers_the_llvm_graph_through_flow() {
     if !have("clang") {
         eprintln!("skipped: no clang");
         return;
     }
     let (dir, c, _) = project();
-    let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
-        .args(["llvm", "show", "classify", "--json", "--file"])
-        .arg(&c)
-        .env("CODEGRAPH_HOME", dir.path().join("home"))
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let shown: FlowGraph = serde_json::from_slice(&output.stdout).unwrap();
+    let root = c.parent().unwrap();
+    let file = c.file_name().unwrap().to_string_lossy().into_owned();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_codegraph"))
+            .args(args)
+            .current_dir(root)
+            .env("CODEGRAPH_HOME", dir.path().join("home"))
+            .env("CODEGRAPH_NO_BACKGROUND_SYNC", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    };
+    run(&["init", "."]);
+    let sql = format!("SELECT flow('{file}', 'classify') AS graph");
+    let rows: serde_json::Value = serde_json::from_slice(&run(&["query", &sql, "--json"])).unwrap();
+    let graph = rows["rows"][0][0].as_str().expect("a graph");
+    let shown: FlowGraph = serde_json::from_str(graph).unwrap();
     assert_eq!(shown.function, "classify");
-    assert_eq!(shown.file, c.display().to_string());
-}
-
-const TOOLCHAIN: &str = "rustc-master";
-
-const CRATE_SOURCE: &str = r#"pub fn check_stack() {
-    std::hint::black_box(());
-}
-
-pub fn walk(n: u32) -> u32 {
-    if n == 0 {
-        return 0;
-    }
-    check_stack();
-    walk(n - 1) + 1
-}
-
-pub fn even(n: u32) -> bool {
-    if n == 0 { true } else { odd(n - 1) }
-}
-
-pub fn odd(n: u32) -> bool {
-    if n == 0 { false } else { even(n - 1) }
-}
-
-pub fn apply(f: fn(u32) -> u32, n: u32) -> u32 {
-    if n == 0 { 0 } else { f(n - 1) }
-}
-
-pub fn step(n: u32) -> u32 {
-    apply(step, n)
-}
-"#;
-
-#[test]
-fn recursion_reports_unguarded_cycles_with_witness_calls() {
-    let toolchain_works = Command::new("cargo")
-        .arg(format!("+{TOOLCHAIN}"))
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success());
-    if !toolchain_works || !have("llvm-cxxfilt") {
-        eprintln!("skipped: no cargo +{TOOLCHAIN} or llvm-cxxfilt");
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(dir.path()).unwrap();
-    std::fs::create_dir(root.join("src")).unwrap();
-    std::fs::write(
-        root.join("Cargo.toml"),
-        "[package]\nname = \"rec-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n",
-    )
-    .unwrap();
-    let lib = root.join("src/lib.rs");
-    std::fs::write(&lib, CRATE_SOURCE).unwrap();
-
-    let open = recursion(&lib, &[], false).unwrap();
-    assert_eq!(open.crate_name, "rec_fixture");
-    assert_eq!(open.profile, "debug");
-    let sets: Vec<Vec<&str>> = open
-        .cycles
-        .iter()
-        .map(|c| c.functions.iter().map(String::as_str).collect())
-        .collect();
-    assert!(sets.contains(&vec!["rec_fixture::walk"]), "{open}");
-    assert!(
-        sets.contains(&vec!["rec_fixture::even", "rec_fixture::odd"]),
-        "{open}"
-    );
-    assert!(
-        sets.contains(&vec!["rec_fixture::apply", "rec_fixture::step"]),
-        "{open}"
-    );
-    assert!(open.indirect_calls >= 1);
-    let indirect = open
-        .cycles
-        .iter()
-        .flat_map(|c| &c.calls)
-        .find(|call| call.caller == "rec_fixture::apply")
-        .expect("apply calls step through its pointer");
-    assert!(
-        indirect.location.ends_with(":22 (indirect)"),
-        "{}",
-        indirect.location
-    );
-    let text = open.to_string();
-    assert!(
-        text.starts_with("rec_fixture (debug): 3 unguarded recursive cycle(s), guards none;"),
-        "{text}"
-    );
-    assert!(
-        text.contains("  rec_fixture::walk  →  rec_fixture::walk    "),
-        "{text}"
-    );
-
-    let guarded = recursion(&lib, &["check_stack".to_string()], false).unwrap();
-    assert!(
-        guarded
-            .cycles
-            .iter()
-            .all(|c| c.functions != ["rec_fixture::walk"]),
-        "{guarded}"
-    );
-    assert_eq!(guarded.cycles.len(), 2, "{guarded}");
 }

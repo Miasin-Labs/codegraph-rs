@@ -143,14 +143,6 @@ CREATE TRIGGER IF NOT EXISTS nodes_au AFTER UPDATE ON nodes BEGIN
     VALUES (NEW.rowid, NEW.id, NEW.name, NEW.qualified_name, NEW.docstring, NEW.signature);
 END;
 
--- Prose-word to symbol-name lookup used by the prompt hook. Populated on the
--- node write path; migrated databases may start empty and rebuild lazily.
-CREATE TABLE IF NOT EXISTS name_segment_vocab (
-    segment TEXT NOT NULL,
-    name TEXT NOT NULL,
-    PRIMARY KEY (segment, name)
-) WITHOUT ROWID;
-
 -- Edge indexes.
 -- idx_edges_source / idx_edges_target are intentionally omitted —
 -- the (source, kind) and (target, kind) composites below cover the
@@ -176,53 +168,6 @@ CREATE INDEX IF NOT EXISTS idx_unresolved_from_name ON unresolved_refs(from_node
 CREATE INDEX IF NOT EXISTS idx_unresolved_status ON unresolved_refs(status);
 CREATE INDEX IF NOT EXISTS idx_unresolved_failed_tail ON unresolved_refs(name_tail) WHERE status = 'failed';
 CREATE INDEX IF NOT EXISTS idx_edges_provenance ON edges(provenance);
-
--- External edges (schema v10): references this project makes INTO another
--- graph — a dependency's shared shard or a linked project's own index. Kept
--- apart from `edges` (whose target must be a node of this database). The
--- reference as written travels with the row so it can be restored to
--- `unresolved_refs` when the target graph changes or disappears. See
--- docs/architecture/federated-graph.md for the contract.
-CREATE TABLE IF NOT EXISTS external_edges (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    source TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    target_graph_kind TEXT NOT NULL,
-    target_graph_key TEXT NOT NULL,
-    target_node_id TEXT NOT NULL,
-    target_name TEXT NOT NULL,
-    target_qualified_name TEXT NOT NULL,
-    target_kind TEXT NOT NULL,
-    target_file_path TEXT NOT NULL,
-    target_line INTEGER,
-    reference_name TEXT NOT NULL,
-    line INTEGER,
-    col INTEGER,
-    confidence REAL NOT NULL,
-    resolved_by TEXT NOT NULL,
-    metadata TEXT,
-    created_at INTEGER NOT NULL,
-    FOREIGN KEY (source) REFERENCES nodes(id) ON DELETE CASCADE
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_external_edges_identity
-  ON external_edges(source, kind, target_graph_key, target_node_id, IFNULL(line, -1), IFNULL(col, -1));
-CREATE INDEX IF NOT EXISTS idx_external_edges_source ON external_edges(source, kind);
-CREATE INDEX IF NOT EXISTS idx_external_edges_target
-  ON external_edges(target_graph_key, target_node_id);
-
--- Compiler layer (schema v11): the SCIP symbol rust-analyzer gives each node
--- it maps, and which nodes it created for items a macro invocation generates
--- (`generated = 1`; tree-sitter never sees those). Written only by
--- `codegraph compiler-sync` / `index --compiler`; see src/compiler/.
-CREATE TABLE IF NOT EXISTS compiler_symbols (
-    node_id TEXT PRIMARY KEY,
-    symbol TEXT NOT NULL,
-    generated INTEGER NOT NULL DEFAULT 0,
-    FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS idx_compiler_symbols_symbol ON compiler_symbols(symbol);
-CREATE INDEX IF NOT EXISTS idx_compiler_symbols_generated
-  ON compiler_symbols(node_id) WHERE generated = 1;
 
 -- Project metadata for version/provenance tracking
 CREATE TABLE IF NOT EXISTS project_metadata (

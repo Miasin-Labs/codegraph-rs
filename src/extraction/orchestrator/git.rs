@@ -21,7 +21,7 @@ pub(super) struct GitOutput {
 /// Run `git <args>` in `cwd` with piped stdio and a wall-clock timeout.
 /// Returns `None` on spawn failure or timeout.
 pub(super) fn run_git(cwd: &Path, args: &[&str], timeout: Duration) -> Option<GitOutput> {
-    let mut child = codegraph_analysis::git_env::git()
+    let mut child = crate::git_env::git()
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -329,7 +329,7 @@ mod tests {
     use super::*;
 
     fn git(root: &Path, args: &[&str]) {
-        let status = codegraph_analysis::git_env::git()
+        let status = crate::git_env::git()
             .args(args)
             .current_dir(root)
             .stdin(Stdio::null())

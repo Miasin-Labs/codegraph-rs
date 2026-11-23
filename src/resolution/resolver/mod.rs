@@ -7,7 +7,6 @@ mod cache;
 mod context;
 mod edges;
 mod engine;
-mod external;
 mod lookup;
 mod parallel;
 mod persist;

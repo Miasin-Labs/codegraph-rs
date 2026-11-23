@@ -33,12 +33,6 @@ pub(crate) fn resolve_project_path(path_arg: Option<&str>) -> PathBuf {
     root
 }
 
-/// [`resolve_project_path`] without the notice, for callers that report the
-/// mismatch themselves (`status`) or don't read the index (daemon control).
-pub(crate) fn resolve_project_path_quiet(path_arg: Option<&str>) -> PathBuf {
-    nearest_index_root(&resolve_absolute(path_arg))
-}
-
 /// Resolution for commands that WRITE the index (`sync`, `uninit`, `unlock`,
 /// a bare `index`): the nearest index, unless it belongs to a different git
 /// checkout than the path — then `Err`, and the caller must leave it alone.
@@ -88,14 +82,4 @@ pub(crate) fn resolve_index_path(path_arg: Option<&str>) -> Result<PathBuf, Work
         Some(p) if !p.is_empty() => Ok(resolve_absolute(Some(p))),
         _ => resolve_writable_project_path(None),
     }
-}
-
-/// Path resolution for `codegraph serve --path`: the index root when the path
-/// is inside the checkout that owns it. A path inside a different checkout
-/// stays literal, so the server knows where the session is — it then reads
-/// the borrowed index with the worktree notice, never watching or syncing it,
-/// and never joins that checkout's daemon.
-pub(crate) fn resolve_serve_path(path_arg: &str) -> PathBuf {
-    resolve_writable_project_path(Some(path_arg))
-        .unwrap_or_else(|_| resolve_absolute(Some(path_arg)))
 }

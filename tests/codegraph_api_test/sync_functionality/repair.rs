@@ -17,15 +17,12 @@ async fn index_all_keeps_unresolved_refs_repairable_by_a_later_full_index() {
     cg.index_all(&IndexOptions::default()).await.unwrap();
 
     let target = cg
-        .search_nodes("missingLater", None)
-        .unwrap()
-        .into_iter()
-        .map(|r| r.node)
+        .get_nodes_by_name("missingLater").unwrap().into_iter()
         .find(|n| n.kind == NodeKind::Function)
         .expect("target function should be indexed");
-    let callers = cg.get_callers(&target.id, None).unwrap();
+    let callers = callers(&cg, &target.id);
     assert!(
-        callers.iter().any(|r| r.node.name == "caller"),
+        callers.iter().any(|r| r.name == "caller"),
         "caller should resolve to the late-added target"
     );
 }
@@ -52,15 +49,12 @@ async fn index_files_resolves_refs_and_repairs_late_targets() {
     assert_eq!(second.files_indexed, 1);
 
     let target = cg
-        .search_nodes("missingLater", None)
-        .unwrap()
-        .into_iter()
-        .map(|r| r.node)
+        .get_nodes_by_name("missingLater").unwrap().into_iter()
         .find(|n| n.kind == NodeKind::Function)
         .expect("target function should be indexed");
-    let callers = cg.get_callers(&target.id, None).unwrap();
+    let callers = callers(&cg, &target.id);
     assert!(
-        callers.iter().any(|r| r.node.name == "caller"),
+        callers.iter().any(|r| r.name == "caller"),
         "index_files should resolve existing refs after a late target is indexed"
     );
 }
@@ -79,17 +73,13 @@ async fn sync_repairs_callers_when_removed_target_reappears() {
     let cg = CodeGraph::init_sync(dir.path()).unwrap();
     cg.index_all(&IndexOptions::default()).await.unwrap();
     let target = cg
-        .search_nodes("missingLater", None)
-        .unwrap()
-        .into_iter()
-        .map(|r| r.node)
+        .get_nodes_by_name("missingLater").unwrap().into_iter()
         .find(|n| n.kind == NodeKind::Function)
         .expect("target function should be indexed");
     assert!(
-        cg.get_callers(&target.id, None)
-            .unwrap()
+        callers(&cg, &target.id)
             .iter()
-            .any(|r| r.node.name == "caller"),
+            .any(|r| r.name == "caller"),
         "initial full index should resolve caller"
     );
 
@@ -97,10 +87,10 @@ async fn sync_repairs_callers_when_removed_target_reappears() {
     let removed = cg.sync(&IndexOptions::default()).await.unwrap();
     assert_eq!(removed.files_removed, 1);
     assert!(
-        !cg.search_nodes("missingLater", None)
+        !cg.get_nodes_by_name("missingLater")
             .unwrap()
             .into_iter()
-            .any(|r| r.node.kind == NodeKind::Function),
+            .any(|r| r.kind == NodeKind::Function),
         "deleted target function should not remain indexed"
     );
 
@@ -112,15 +102,12 @@ async fn sync_repairs_callers_when_removed_target_reappears() {
     assert_eq!(added.files_added, 1);
 
     let restored_target = cg
-        .search_nodes("missingLater", None)
-        .unwrap()
-        .into_iter()
-        .map(|r| r.node)
+        .get_nodes_by_name("missingLater").unwrap().into_iter()
         .find(|n| n.kind == NodeKind::Function)
         .expect("target function should be re-indexed");
-    let callers = cg.get_callers(&restored_target.id, None).unwrap();
+    let callers = callers(&cg, &restored_target.id);
     assert!(
-        callers.iter().any(|r| r.node.name == "caller"),
+        callers.iter().any(|r| r.name == "caller"),
         "sync should restore caller edge when an unchanged caller's target reappears"
     );
 }
@@ -149,17 +136,15 @@ async fn sync_preserves_incoming_calls_when_only_the_callee_body_changes() {
 
     // Then: the unchanged caller remains connected to the replacement target.
     let target = cg
-        .search_nodes("target", None)
+        .get_nodes_by_name("target")
         .unwrap()
         .into_iter()
-        .map(|result| result.node)
         .find(|node| node.kind == NodeKind::Function)
         .expect("target function should remain indexed");
     assert!(
-        cg.get_callers(&target.id, None)
-            .unwrap()
+        callers(&cg, &target.id)
             .iter()
-            .any(|reference| reference.node.name == "caller"),
+            .any(|reference| reference.name == "caller"),
         "callee-only sync must preserve incoming calls from unchanged files"
     );
 }
@@ -179,10 +164,9 @@ async fn sync_preserves_repeated_incoming_call_sites_when_the_callee_changes() {
     let cg = CodeGraph::init_sync(dir.path()).unwrap();
     cg.index_all(&IndexOptions::default()).await.unwrap();
     let initial_target = cg
-        .search_nodes("target", None)
+        .get_nodes_by_name("target")
         .unwrap()
         .into_iter()
-        .map(|result| result.node)
         .find(|node| node.kind == NodeKind::Function)
         .unwrap();
     let initial_db = rusqlite::Connection::open(dir.path().join(".codegraph/codegraph.db")).unwrap();
@@ -205,10 +189,9 @@ async fn sync_preserves_repeated_incoming_call_sites_when_the_callee_changes() {
 
     // Then: both location-distinct call edges are restored.
     let target = cg
-        .search_nodes("target", None)
+        .get_nodes_by_name("target")
         .unwrap()
         .into_iter()
-        .map(|result| result.node)
         .find(|node| node.kind == NodeKind::Function)
         .unwrap();
     let db = rusqlite::Connection::open(dir.path().join(".codegraph/codegraph.db")).unwrap();

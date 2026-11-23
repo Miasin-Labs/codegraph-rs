@@ -11,34 +11,18 @@ use crate::error::log_warn;
 /// caches) when tuning for very large or very small projects.
 const DEFAULT_CACHE_LIMIT: usize = 5_000;
 
-/// Mirrors JS `Number.parseInt(raw, 10)`: skip leading whitespace, allow an
-/// optional sign, parse the leading run of decimal digits, NaN otherwise.
-pub(super) fn parse_int_prefix(raw: &str) -> Option<i64> {
-    let s = raw.trim_start();
-    let (sign, rest) = match s.strip_prefix('-') {
-        Some(r) => (-1i64, r),
-        None => (1i64, s.strip_prefix('+').unwrap_or(s)),
-    };
-    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if digits.is_empty() {
-        return None;
-    }
-    digits.parse::<i64>().ok().map(|n| sign * n)
+/// The cache limit `CODEGRAPH_RESOLVER_CACHE_SIZE` asks for: a positive
+/// integer, else the default (unset, empty, zero or not a number).
+pub(super) fn resolve_cache_limit() -> usize {
+    std::env::var("CODEGRAPH_RESOLVER_CACHE_SIZE")
+        .ok()
+        .as_deref()
+        .and_then(parse_cache_limit)
+        .unwrap_or(DEFAULT_CACHE_LIMIT)
 }
 
-pub(super) fn resolve_cache_limit() -> usize {
-    let raw = match std::env::var("CODEGRAPH_RESOLVER_CACHE_SIZE") {
-        Ok(v) => v,
-        Err(_) => return DEFAULT_CACHE_LIMIT,
-    };
-    if raw.is_empty() {
-        // JS `if (!raw)` — empty string is falsy.
-        return DEFAULT_CACHE_LIMIT;
-    }
-    match parse_int_prefix(&raw) {
-        Some(parsed) if parsed > 0 => parsed as usize,
-        _ => DEFAULT_CACHE_LIMIT,
-    }
+fn parse_cache_limit(raw: &str) -> Option<usize> {
+    raw.trim().parse::<usize>().ok().filter(|&n| n > 0)
 }
 
 impl ReferenceResolver {
@@ -91,14 +75,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_int_prefix_mirrors_js_parse_int() {
-        assert_eq!(parse_int_prefix("123"), Some(123));
-        assert_eq!(parse_int_prefix("  42  "), Some(42));
-        assert_eq!(parse_int_prefix("123abc"), Some(123));
-        assert_eq!(parse_int_prefix("-7"), Some(-7));
-        assert_eq!(parse_int_prefix("+9"), Some(9));
-        assert_eq!(parse_int_prefix("abc"), None);
-        assert_eq!(parse_int_prefix(""), None);
-        assert_eq!(parse_int_prefix("0"), Some(0));
+    fn cache_limit_is_a_positive_integer_or_nothing() {
+        assert_eq!(parse_cache_limit("123"), Some(123));
+        assert_eq!(parse_cache_limit("  42  "), Some(42));
+        assert_eq!(parse_cache_limit("123abc"), None);
+        assert_eq!(parse_cache_limit("-7"), None);
+        assert_eq!(parse_cache_limit("abc"), None);
+        assert_eq!(parse_cache_limit(""), None);
+        assert_eq!(parse_cache_limit("0"), None);
     }
 }

@@ -1,6 +1,6 @@
 //! The types a PHP file writes down, read once per file with tree-sitter
 //! and kept by the resolution context (`get_file_derived`): each class's
-//! property types, method return types and relations, and each function's
+//! property types and method return types, and each function's
 //! parameter types and variable bindings. Types stay as written; the
 //! caller resolves them in the file's namespace.
 
@@ -9,10 +9,7 @@ use std::sync::Arc;
 
 use tree_sitter::Node as Syntax;
 
-use super::chain::{self, Chain, Head};
 use crate::extraction::grammars::create_parser;
-use crate::extraction::languages::php::accesses::string_literal;
-use crate::resolution::frameworks::laravel::eloquent::Eloquent;
 use crate::resolution::types::ResolutionContext;
 use crate::types::Language;
 
@@ -40,22 +37,6 @@ pub(super) enum Binding {
     Each(String),
     /// `/** @var T $x */`.
     Declared(Written),
-    /// `$x->scope()->where(..);` as a statement: what it does to a query
-    /// builder held in `$x`.
-    Applied(String),
-}
-
-/// A relation a model method returns: `$this->hasMany(Task::class)`.
-#[derive(Debug, Clone)]
-pub(super) struct Relation {
-    pub(super) many: bool,
-    pub(super) related: Written,
-}
-
-#[derive(Debug, Default)]
-pub(super) struct MethodTypes {
-    pub(super) returns: Option<Written>,
-    pub(super) relation: Option<Relation>,
 }
 
 #[derive(Debug, Default)]
@@ -63,9 +44,8 @@ pub(super) struct ClassTypes {
     pub(super) properties: HashMap<String, Written>,
     /// `$this->p = <expression>` anywhere in the class, with its line.
     pub(super) assigned: HashMap<String, Vec<(u32, String)>>,
-    pub(super) methods: HashMap<String, MethodTypes>,
-    /// A model's `protected $table = '...'`.
-    pub(super) table: Option<String>,
+    /// Each method's declared return type.
+    pub(super) returns: HashMap<String, Written>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,9 +62,6 @@ pub(super) struct Scope {
     pub(super) start: u32,
     pub(super) end: u32,
     pub(super) kind: ScopeKind,
-    /// A method's name.
-    pub(super) name: Option<String>,
-    pub(super) first_param: Option<String>,
     pub(super) uses: Vec<String>,
     pub(super) params: HashMap<String, Written>,
     /// Each variable's bindings in line order.
@@ -119,13 +96,13 @@ pub(super) fn file_types(
         Arc::new(
             context
                 .read_file_arc(file)
-                .map(|source| read_file_types(&source, Eloquent::of(context)))
+                .map(|source| read_file_types(&source))
                 .unwrap_or_default(),
         )
     })
 }
 
-pub(super) fn read_file_types(source: &str, eloquent: Eloquent<'_>) -> FileTypes {
+pub(super) fn read_file_types(source: &str) -> FileTypes {
     let mut types = FileTypes::default();
     let Some(tree) = create_parser(Language::Php).and_then(|mut parser| parser.parse(source, None))
     else {
@@ -133,7 +110,6 @@ pub(super) fn read_file_types(source: &str, eloquent: Eloquent<'_>) -> FileTypes
     };
     let mut walk = Walk {
         source,
-        eloquent,
         types: &mut types,
         classes: Vec::new(),
         scopes: Vec::new(),
@@ -145,7 +121,6 @@ pub(super) fn read_file_types(source: &str, eloquent: Eloquent<'_>) -> FileTypes
 
 struct Walk<'s, 't> {
     source: &'s str,
-    eloquent: Eloquent<'t>,
     types: &'t mut FileTypes,
     classes: Vec<String>,
     scopes: Vec<usize>,
@@ -218,21 +193,16 @@ impl<'s> Walk<'s, '_> {
             }
             "anonymous_function" => self.function(node, None, ScopeKind::Closure),
             "arrow_function" => self.function(node, None, ScopeKind::Arrow),
-            "expression_statement" => {
-                match node
-                    .named_child(0)
-                    .filter(|child| child.kind() == "assignment_expression")
-                {
-                    Some(assignment) => {
-                        self.assignment(assignment, doc);
-                        self.children(assignment);
-                    }
-                    None => {
-                        self.applied(node);
-                        self.children(node);
-                    }
+            "expression_statement" => match node
+                .named_child(0)
+                .filter(|child| child.kind() == "assignment_expression")
+            {
+                Some(assignment) => {
+                    self.assignment(assignment, doc);
+                    self.children(assignment);
                 }
-            }
+                None => self.children(node),
+            },
             "assignment_expression" => {
                 self.assignment(node, None);
                 self.children(node);
@@ -256,20 +226,6 @@ impl<'s> Walk<'s, '_> {
     }
 
     fn property(&mut self, node: Syntax<'_>, doc: Option<Syntax<'_>>) {
-        let mut cursor = node.walk();
-        let table = node
-            .named_children(&mut cursor)
-            .filter(|child| child.kind() == "property_element")
-            .find(|element| {
-                element
-                    .child_by_field_name("name")
-                    .is_some_and(|name| self.text(name) == "$table")
-            })
-            .and_then(|element| element.child_by_field_name("default_value"))
-            .and_then(|value| string_literal(value, self.source));
-        if let (Some(table), Some(class)) = (table, self.class()) {
-            class.table = Some(table.to_string());
-        }
         let declared = node
             .child_by_field_name("type")
             .and_then(|written| parse_written(self.text(written), line(written)));
@@ -304,11 +260,6 @@ impl<'s> Walk<'s, '_> {
             start: line(node),
             end: node.end_position().row as u32 + 1,
             kind,
-            name: (node.kind() == "method_declaration")
-                .then(|| node.child_by_field_name("name"))
-                .flatten()
-                .map(|name| self.text(name).to_string()),
-            first_param: None,
             uses: Vec::new(),
             params: HashMap::new(),
             bindings: HashMap::new(),
@@ -321,7 +272,6 @@ impl<'s> Walk<'s, '_> {
                     continue;
                 };
                 let name = self.text(name).trim_start_matches(['&', '$']);
-                scope.first_param.get_or_insert_with(|| name.to_string());
                 let written = parameter
                     .child_by_field_name("type")
                     .and_then(|written| parse_written(self.text(written), line(written)))
@@ -364,14 +314,11 @@ impl<'s> Walk<'s, '_> {
                         .find(|tag| tag.tag == "return")
                         .map(|tag| tag.written.clone())
                 });
-            let relation = node
-                .child_by_field_name("body")
-                .and_then(|body| self.relation(body));
             if let (Some(name), Some(class)) = (name, self.class()) {
                 class.properties.extend(promoted);
-                class
-                    .methods
-                    .insert(name, MethodTypes { returns, relation });
+                if let Some(returns) = returns {
+                    class.returns.insert(name, returns);
+                }
             }
         }
         self.types.scopes.push(scope);
@@ -384,53 +331,6 @@ impl<'s> Walk<'s, '_> {
             }
         }
         self.scopes.pop();
-    }
-
-    /// The relation a method body returns: `return $this->hasMany(X::class)`,
-    /// possibly with more calls chained on it.
-    fn relation(&self, body: Syntax<'_>) -> Option<Relation> {
-        let mut cursor = body.walk();
-        let returned = body
-            .named_children(&mut cursor)
-            .find(|statement| statement.kind() == "return_statement")?
-            .named_child(0)?;
-        let mut call = returned;
-        while call.kind() == "member_call_expression" {
-            let object = call.child_by_field_name("object")?;
-            if self.text(object) == "$this" {
-                break;
-            }
-            call = object;
-        }
-        if call.kind() != "member_call_expression" {
-            return None;
-        }
-        let many = self
-            .eloquent
-            .relation_constructor(self.text(call.child_by_field_name("name")?))?;
-        let first = call.child_by_field_name("arguments")?.named_child(0)?;
-        let value = first.named_child(0).unwrap_or(first);
-        let related = match value.kind() {
-            "class_constant_access_expression" => {
-                let text = self.text(value);
-                text.strip_suffix("::class")?.trim().to_string()
-            }
-            "string" | "encapsed_string" => {
-                let text = self
-                    .text(value)
-                    .trim_matches(['\'', '"'])
-                    .replace("\\\\", "\\");
-                format!("\\{}", text.trim_start_matches('\\'))
-            }
-            _ => return None,
-        };
-        Some(Relation {
-            many,
-            related: Written {
-                line: line(value),
-                members: vec![Member::Class(related)],
-            },
-        })
     }
 
     fn assignment(&mut self, node: Syntax<'_>, doc: Option<Syntax<'_>>) {
@@ -477,34 +377,6 @@ impl<'s> Walk<'s, '_> {
                 }
             }
             _ => {}
-        }
-    }
-
-    fn applied(&mut self, statement: Syntax<'_>) {
-        let Some(call) = statement.named_child(0).filter(|call| {
-            matches!(
-                call.kind(),
-                "member_call_expression" | "nullsafe_member_call_expression"
-            )
-        }) else {
-            return;
-        };
-        let text = self.text(call);
-        let Some(Chain {
-            head: Head::Var(name),
-            ..
-        }) = chain::parse(text)
-        else {
-            return;
-        };
-        let name = name.to_string();
-        let at = line(statement);
-        if let Some(scope) = self.scope() {
-            scope
-                .bindings
-                .entry(name)
-                .or_default()
-                .push((at, Binding::Applied(text.to_string())));
         }
     }
 
@@ -692,7 +564,6 @@ fn is_class_name(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analyze::rules::models;
 
     #[test]
     fn reads_written_types() {
@@ -729,7 +600,7 @@ class Note extends Model
     }
 }
 "#;
-        let types = read_file_types(source, Eloquent::from_models(models::global()));
+        let types = read_file_types(source);
         let note = &types.classes["Note"];
         let class = |written: &Written| written.members.clone();
         assert_eq!(
@@ -749,11 +620,8 @@ class Note extends Model
             vec![Member::Class("Repo".into())]
         );
         assert_eq!(note.assigned["mailer"][0].1, "new Mailer()");
-        let tasks = note.methods["tasks"].relation.as_ref().unwrap();
-        assert!(tasks.many);
-        assert_eq!(tasks.related.members, vec![Member::Class("Task".into())]);
         assert_eq!(
-            note.methods["open"].returns.as_ref().unwrap().members,
+            note.returns["open"].members,
             vec![Member::Each("Task".into())]
         );
         let open = types.scopes_at(23).next().unwrap();

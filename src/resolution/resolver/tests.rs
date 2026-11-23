@@ -20,7 +20,7 @@ use crate::resolution::types::UnresolvedRef;
 use crate::types::{EdgeKind, Language};
 
 #[test]
-fn capitalize_first_matches_js() {
+fn capitalize_first_uppercases_only_the_first_char() {
     assert_eq!(capitalize_first("recorder"), "Recorder");
     assert_eq!(capitalize_first("Recorder"), "Recorder");
     assert_eq!(capitalize_first(""), "");
@@ -28,7 +28,7 @@ fn capitalize_first_matches_js() {
 }
 
 #[test]
-fn js_family_regex_matches_ts_pattern() {
+fn js_family_paths_are_recognized_by_extension() {
     for path in [
         "a.ts",
         "a.tsx",

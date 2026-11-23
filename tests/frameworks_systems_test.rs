@@ -21,13 +21,13 @@ use codegraph::resolution::types::{
 use codegraph::types::{EdgeKind, Language, Node, NodeKind};
 
 // =============================================================================
-// Fixture ResolutionContext (mirrors the TS test mocks)
+// Fixture ResolutionContext
 // =============================================================================
 
 #[derive(Default)]
 struct TestContext {
     nodes: Vec<Node>,
-    /// Readable file contents (TS `readFile` mock).
+    /// Readable file contents (`read_file`).
     files: HashMap<String, String>,
     /// Paths reported by `file_exists` / `get_all_files`.
     existing: HashSet<String>,
@@ -44,8 +44,8 @@ impl TestContext {
         }
     }
 
-    /// TS swift-objc fixture: `makeContext(nodes, fileContents)` — the
-    /// existing-file set is derived from the nodes' file paths.
+    /// A context over `nodes` and file contents; the existing-file set is
+    /// derived from the nodes' file paths.
     fn from_nodes(nodes: Vec<Node>, file_contents: &[(&str, &str)]) -> Self {
         let mut ctx = TestContext::new();
         ctx.existing = nodes.iter().map(|n| n.file_path.clone()).collect();
@@ -136,7 +136,7 @@ fn make_module_node(id: &str, name: &str, file_path: &str) -> Node {
     )
 }
 
-/// TS `method(name, language, filePath, startLine = 10)` helper.
+/// A method node named `name` in `file_path` starting at `start_line`.
 fn method(name: &str, language: Language, file_path: &str, start_line: u32) -> Node {
     Node::new(
         format!("{}:{file_path}:{name}:{start_line}", language.as_str()),
@@ -150,7 +150,7 @@ fn method(name: &str, language: Language, file_path: &str, start_line: u32) -> N
     )
 }
 
-/// TS `ref(name, language, filePath)` helper.
+/// An unresolved call to `name` from a caller in `file_path`.
 fn make_ref(name: &str, language: Language, file_path: &str) -> UnresolvedRef {
     UnresolvedRef {
         from_node_id: format!("caller:{file_path}"),

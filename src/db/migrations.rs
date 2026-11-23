@@ -17,14 +17,9 @@ use crate::utils::now_ms;
 /// v9 reader uses is unchanged. Version 11 adds `compiler_symbols` (the
 /// compiler layer's SCIP symbol per node, and which nodes a macro
 /// generated), a project-side table no reader of another graph needs.
-pub const CURRENT_SCHEMA_VERSION: u32 = 11;
-
-/// The oldest schema whose `nodes`/`edges`/`files` tables this build reads
-/// as its own. Read-only consumers of *another* graph (a dependency shard, a
-/// linked project's index) accept anything from here to
-/// [`CURRENT_SCHEMA_VERSION`]; only v10's `external_edges` and v11's
-/// `compiler_symbols` are missing below.
-pub const MIN_READABLE_SCHEMA_VERSION: u32 = 9;
+/// Version 12 drops the tables of the removed layers: `name_segment_vocab`
+/// (the prompt hook's prose lookup), `external_edges` and `compiler_symbols`.
+pub const CURRENT_SCHEMA_VERSION: u32 = 12;
 
 /// Migration definition.
 pub struct Migration {
@@ -37,7 +32,7 @@ pub struct Migration {
 ///
 /// Note: Version 1 is the initial schema, handled by schema.sql.
 /// Future migrations go here.
-static MIGRATIONS: [Migration; 10] = [
+static MIGRATIONS: [Migration; 11] = [
     Migration {
         version: 2,
         description: "Add project metadata, provenance tracking, and unresolved ref context",
@@ -109,71 +104,27 @@ static MIGRATIONS: [Migration; 10] = [
     Migration {
         version: 10,
         description: "Add external_edges: references resolved into dependency shards and linked projects",
-        up: create_external_edges,
+        // The table is dropped again by v12.
+        up: |_| Ok(()),
     },
     Migration {
         version: 11,
         description: "Add compiler_symbols: SCIP symbols of nodes and the nodes macros generate",
-        up: create_compiler_symbols,
+        // The table is dropped again by v12.
+        up: |_| Ok(()),
+    },
+    Migration {
+        version: 12,
+        description: "Drop the prompt vocabulary, external_edges and compiler_symbols (their layers are gone)",
+        up: |db| {
+            db.exec(
+                "DROP TABLE IF EXISTS name_segment_vocab;
+                 DROP TABLE IF EXISTS external_edges;
+                 DROP TABLE IF EXISTS compiler_symbols;",
+            )
+        },
     },
 ];
-
-/// v11: the compiler layer's per-node symbols (idempotent; `schema.sql`
-/// holds the same DDL for fresh databases).
-pub(crate) fn create_compiler_symbols(db: &Db) -> Result<()> {
-    db.exec(COMPILER_SYMBOLS_DDL)
-}
-
-/// The `compiler_symbols` table — kept in step with `schema.sql` (a test
-/// compares them).
-pub(crate) const COMPILER_SYMBOLS_DDL: &str = "
-CREATE TABLE IF NOT EXISTS compiler_symbols (
-    node_id TEXT PRIMARY KEY,
-    symbol TEXT NOT NULL,
-    generated INTEGER NOT NULL DEFAULT 0,
-    FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS idx_compiler_symbols_symbol ON compiler_symbols(symbol);
-CREATE INDEX IF NOT EXISTS idx_compiler_symbols_generated
-  ON compiler_symbols(node_id) WHERE generated = 1;
-";
-
-/// v10: the cross-graph edge table (idempotent; `schema.sql` holds the same
-/// DDL for fresh databases).
-pub(crate) fn create_external_edges(db: &Db) -> Result<()> {
-    db.exec(EXTERNAL_EDGES_DDL)
-}
-
-/// The `external_edges` table and its indexes — kept in step with
-/// `schema.sql` (a test compares them).
-pub(crate) const EXTERNAL_EDGES_DDL: &str = "
-CREATE TABLE IF NOT EXISTS external_edges (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    source TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    target_graph_kind TEXT NOT NULL,
-    target_graph_key TEXT NOT NULL,
-    target_node_id TEXT NOT NULL,
-    target_name TEXT NOT NULL,
-    target_qualified_name TEXT NOT NULL,
-    target_kind TEXT NOT NULL,
-    target_file_path TEXT NOT NULL,
-    target_line INTEGER,
-    reference_name TEXT NOT NULL,
-    line INTEGER,
-    col INTEGER,
-    confidence REAL NOT NULL,
-    resolved_by TEXT NOT NULL,
-    metadata TEXT,
-    created_at INTEGER NOT NULL,
-    FOREIGN KEY (source) REFERENCES nodes(id) ON DELETE CASCADE
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_external_edges_identity
-  ON external_edges(source, kind, target_graph_key, target_node_id, IFNULL(line, -1), IFNULL(col, -1));
-CREATE INDEX IF NOT EXISTS idx_external_edges_source ON external_edges(source, kind);
-CREATE INDEX IF NOT EXISTS idx_external_edges_target
-  ON external_edges(target_graph_key, target_node_id);
-";
 
 fn table_has_column(db: &Db, table: &str, column: &str) -> Result<bool> {
     let sql = format!("PRAGMA table_info({table})");
@@ -265,13 +216,7 @@ fn migrate_unified_schema_v8(db: &Db) -> Result<()> {
                ON edges(source, target, kind, IFNULL(line, -1), IFNULL(col, -1));",
         )?;
     }
-    db.exec(
-        "CREATE TABLE IF NOT EXISTS name_segment_vocab (
-           segment TEXT NOT NULL,
-           name TEXT NOT NULL,
-           PRIMARY KEY (segment, name)
-         ) WITHOUT ROWID;",
-    )
+    Ok(())
 }
 
 /// Idempotently reconcile the current Rust and TypeScript v9 shapes.
@@ -414,19 +359,4 @@ pub fn get_migration_history(db: &Db) -> Result<Vec<MigrationRecord>> {
         out.push(r?);
     }
     Ok(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::COMPILER_SYMBOLS_DDL;
-    use crate::db::SCHEMA_SQL;
-
-    fn squash(text: &str) -> String {
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
-    }
-
-    #[test]
-    fn compiler_symbols_ddl_matches_schema_sql() {
-        assert!(squash(SCHEMA_SQL).contains(&squash(COMPILER_SYMBOLS_DDL)));
-    }
 }

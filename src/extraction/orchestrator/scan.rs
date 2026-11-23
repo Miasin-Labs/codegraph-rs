@@ -429,7 +429,7 @@ mod tests {
     use super::*;
 
     fn git(root: &Path, args: &[&str]) {
-        let status = codegraph_analysis::git_env::git()
+        let status = crate::git_env::git()
             .args(args)
             .current_dir(root)
             .stdin(Stdio::null())

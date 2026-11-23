@@ -20,7 +20,6 @@ pub(super) use php::match_instance_call as match_php_instance_call;
 pub(super) use rust::{
     Dispatch,
     RustType,
-    declared_type,
     external_path,
     file_is_module,
     fn_local_uses,
@@ -29,10 +28,8 @@ pub(super) use rust::{
     infer_rust_receiver_type,
     is_deref_wrapper,
     is_local_at_call,
-    prelude_type,
     project_crate_dir,
     resolve_type,
     self_field_receiver_type,
-    signature_return,
 };
 pub(crate) use typed::resolve_method_on_type;

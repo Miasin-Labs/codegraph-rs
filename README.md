@@ -1,47 +1,50 @@
-# CodeGraph - native Rust implementation
+# CodeGraph
 
-A complete Rust port of the TypeScript CodeGraph implementation ([colbymchenry/codegraph](https://github.com/colbymchenry/codegraph)):
-a local-first code-intelligence library + CLI + MCP server. It parses any supported
-codebase with tree-sitter, stores symbols/edges/files in SQLite (FTS5), and exposes
-the knowledge graph to AI agents (Claude Code, Cursor, Codex CLI, opencode, …) over
-MCP. Per-project data lives in `.codegraph/`; extraction is deterministic — derived
-from the AST, never LLM-summarized.
+A project's code graph, read with SQL. `codegraph` parses a codebase with
+tree-sitter, resolves calls, references, imports and inheritance into a graph
+of symbols, edges and files stored in SQLite (`.codegraph/`), adds rustc's own
+facts for Rust (MIR control-flow graphs and call targets) and LLVM IR graphs
+for C/C++, and answers read-only SQL over all of it. Extraction is
+deterministic: derived from the syntax tree and the compilers, never
+summarized by a model.
 
-The Rust implementation is now the source of truth; it no longer tracks the
-TypeScript version. See [`CLAUDE.md`](CLAUDE.md) for the conventions and
-[`docs/architecture/`](docs/architecture/) for design notes.
-
-## Build, test, run
+## Commands
 
 ```bash
-cargo build --release      # produces target/release/codegraph
-cargo test --all-targets   # full suite (unit + integration), no network needed
-cargo clippy --all-targets # warning-clean
-cargo fmt --check          # format-clean
+codegraph init [path]        # create .codegraph/ and build the index
+codegraph index [path]       # rebuild the index (--force: from scratch)
+codegraph sync [path]        # update the index for changed files
+codegraph query "<SQL>"      # one read-only statement; syncs the index first
+                             # (--json, --limit N, --timeout S, --no-sync, -p PATH)
 ```
 
-The single `codegraph` binary serves both the CLI and the MCP server, exactly like
-the npm package's `dist/bin/codegraph.js`:
-
-```bash
-codegraph init [path]        # initialize .codegraph/ and build the index
-codegraph index|sync|status  # maintain the index
-codegraph query|explore|node|files       # inspect symbols, source, and structure
-codegraph callers|callees|impact|affected|context
-codegraph analyze <cmd>      # analysis engine: complexity, communities, dominators,
-                             # slice, cycles, impact (cascade), taint — see below
-codegraph install            # wire the MCP server into agents (Claude Code, Cursor, …)
-codegraph serve --mcp        # run as an MCP server over stdio
-codegraph daemon             # list/stop shared MCP daemons
-codegraph telemetry [status|on|off]
-codegraph upgrade [version] [--check] [--force]
-codegraph version            # also: -v, -V, -version, --version
-codegraph uninit [path]      # remove .codegraph/
+```sql
+-- who calls resolve_all
+SELECT caller, caller_file, line FROM calls WHERE callee = 'resolve_all';
+-- callers up to 3 levels
+WITH RECURSIVE up(id, depth) AS (
+  SELECT id, 0 FROM nodes WHERE name = 'resolve_all'
+  UNION SELECT caller_id, depth + 1 FROM calls JOIN up ON callee_id = up.id WHERE depth < 3)
+SELECT DISTINCT n.name, n.file_path, n.start_line, depth FROM up JOIN nodes n ON n.id = up.id;
+-- a function's code and every path through it
+SELECT file_text(file_path, start_line, end_line) FROM nodes WHERE name = 'flow' AND kind = 'function';
+SELECT json_extract(b.value, '$.label'), json_extract(b.value, '$.succ')
+FROM json_each(flow('src/flow/mod.rs', 'flow'), '$.blocks') b;
 ```
 
-All `CODEGRAPH_*` environment variables keep their exact TS names and semantics
-(`CODEGRAPH_NO_DAEMON`, `CODEGRAPH_DAEMON_IDLE_TIMEOUT_MS`,
-`CODEGRAPH_WATCH_DEBOUNCE_MS`, `CODEGRAPH_NO_WATCH`, …).
+Tables: `nodes`, `edges`, `files`, `unresolved_refs`, `nodes_fts` (FTS5 over
+names, signatures and docstrings). Views: `calls` (both ends of every call
+edge), `mir_calls` (calls rustc resolved, `dispatch` = `dyn`/`generic` when one
+call may run several implementations) and `mir_bodies` (rustc's graph of every
+function, closure and async block); `current = 0` marks a file changed since
+it was compiled. Functions: `file_text(path[, first, last])`,
+`flow(path, function_or_line[, level])` (a control-flow graph as JSON: rustc
+MIR for Rust, LLVM IR for C/C++, else the syntax graph) and `mir_graph(blob)`.
+A statement stops at its row budget (`truncated`) or deadline (`timedOut`);
+nothing can be written or attached.
+
+Python: `codegraph_rs.query(path, sql)` runs the same queries in process
+(`python/`).
 
 Project-specific discovery rules live in an optional `codegraph.json` at the
 project root. Patterns use gitignore syntax; extension mappings override the
@@ -56,6 +59,19 @@ built-in detector:
 }
 ```
 
+## Build and test
+
+```bash
+cargo build --release      # target/release/codegraph
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all --check
+```
+
+The MIR layer needs a nightly toolchain with the `rustc-dev` component
+(`CODEGRAPH_MIR_TOOLCHAIN`, else `rustc-master` or `nightly`); `CODEGRAPH_MIR=0`
+turns it off. C/C++ graphs need `clang` and a `compile_commands.json`.
+
 ## Supported languages
 
 The indexer recognizes TypeScript, JavaScript, TSX, JSX, ArkTS, Python, Go,
@@ -69,234 +85,3 @@ Metal (`.metal`) and CUDA (`.cu`, `.cuh`) use the C++ extractor after
 line-preserving syntax preprocessing. Razor, Astro, Svelte, Vue, Liquid, and
 CFML use dedicated wrappers for their embedded languages. Terraform and
 OpenTofu share the HCL grammar and one `terraform` graph language ID.
-
-## Module map (mirrors the TS repo’s `src/`)
-
-| Rust module | TS source | What it is |
-|---|---|---|
-| `src/lib.rs` + `src/codegraph.rs` | `src/index.ts` | Public API — the `CodeGraph` struct: `init`/`open`/`close`, `index_all`, `sync`, `search_nodes`, `get_callers`/`get_callees`, `get_impact_radius`, `build_context`, `watch`/`unwatch` |
-| `src/types.rs`, `src/error.rs`, `src/utils.rs`, `src/directory.rs` | `src/types.ts`, `src/utils.ts` | `Node`/`Edge`/`NodeKind`/`EdgeKind`/`Language`, errors, hashing/path helpers, `.codegraph/` dir management |
-| `src/db/` | `src/db/` | `DatabaseConnection`, `QueryBuilder` (prepared statements), `schema.sql` (embedded via `include_str!`), migrations — rusqlite (bundled SQLite + FTS5) |
-| `src/extraction/` | `src/extraction/` | `ExtractionOrchestrator`, tree-sitter wrapper/helpers, per-language and embedded-language extractors, generated-file detection |
-| `src/resolution/` | `src/resolution/` | `ReferenceResolver` orchestrating imports, receiver/type matching, dynamic-dispatch synthesis, cross-language bridges, and framework resolvers |
-| `src/graph/` | `src/graph/` | `GraphTraverser` (BFS/DFS, impact radius, path finding) and `GraphQueryManager` |
-| `src/context/` | `src/context/` | `ContextBuilder` + formatter for markdown/JSON output |
-| `src/search/` | `src/search/` | FTS5 query parser and ranking helpers |
-| `src/sync/` | `src/sync/` | `FileWatcher` (notify-based, debounced, gitignore-aware), watch policy, git hooks, worktree detection |
-| `src/mcp/` | `src/mcp/` | MCP server: `session` (protocol state machine), `tools`, `transport`, `engine`, shared `daemon` + `proxy` (#411), `server_instructions` (returned in MCP `initialize`) |
-| `src/installer/` | `src/installer/` | `codegraph install`: target registry + one file per agent (`claude`, `cursor`, `codex`, `opencode`, `gemini`, `kiro`, `antigravity`, `hermes`), surgical JSON/JSONC/TOML/YAML config editing |
-| `src/bin/codegraph.rs` | `src/bin/codegraph.ts` | CLI (clap; commander in TS) — same subcommands, same flags, plus the Rust-only `analyze` family |
-| `src/ui/` | `src/ui/` | Terminal UI: shimmer progress, glyph fallbacks (ASCII/Unicode) |
-| `src/analysis_bridge/`, `src/analyze/`, `src/analyze_ir/` | — (Rust-only) | Bridge from the SQLite index into the `codegraph-analysis` engine + the report runners behind `codegraph analyze`; `src/analyze/reports/` owns the report-family modules |
-| `analysis/` | — (Rust-only) | The `codegraph-analysis` crate (migrated jfc-graph): petgraph code graph, query DSL, graph algorithms, IR/CFG/dataflow analyses |
-
-## Analysis engine (`codegraph analyze`)
-
-The full **jfc-graph analysis engine** lives in this workspace as the
-[`analysis/`](analysis/) crate (`codegraph-analysis`).
-`src/analysis_bridge/` materializes an analysis graph from an already-indexed
-`.codegraph/` SQLite database (see
-[`docs/architecture/analysis-bridge.md`](docs/architecture/analysis-bridge.md)
-for what it leaves out) — and `src/analyze/mod.rs` plus `src/analyze/reports/` run the
-engine's public capabilities over it.
-The `codegraph analyze` subcommands expose them on the CLI; the same
-functions are library API (`codegraph::analyze`). The MCP tool surface is
-deliberately untouched.
-
-Every subcommand prints human output by default and a stable camelCase JSON
-shape with `--json` (wrapped in a `{"schemaVersion", "kind", "data"}`
-envelope). The full command table:
-
-```bash
-# Query & graph structure
-codegraph analyze query '<dsl>'               # pipe-based graph query DSL (below);
-                                              # --explain plan, --why provenance,
-                                              # --lcov enables `untested`
-codegraph analyze stats [--estimate-reachability]  # node/edge/kind counts; exact or
-                                              # HyperLogLog reachability profiling
-codegraph analyze communities                 # Louvain call-graph communities
-codegraph analyze cycles                      # SCCs: mutual recursion + dependency
-                                              # cycles, with break suggestions
-codegraph analyze dominators <symbol>         # immediate dominators of everything
-                                              # reachable from an entry symbol
-codegraph analyze centrality [--top N]        # PageRank: most depended-upon symbols
-codegraph analyze critical                    # articulation nodes + bridge edges
-                                              # (single points of failure)
-codegraph analyze export [-s <symbol> -d N]   # Graphviz DOT export (whole graph or
-                                              # a symbol's neighborhood)
-
-# Flow & change analysis
-codegraph analyze slice <symbol> [--direction fwd|bwd] [--value-level]
-                                              # program slice: call-graph hops, or
-                                              # value-level over dataflow IR on
-                                              # schema-v5+ indexes (current: v8)
-codegraph analyze taint <source> <sink> [--value-level]
-                                              # source → sink paths, each hop
-                                              # annotated; --suggest ranks candidate
-                                              # pairs by identifier naming
-codegraph analyze impact <symbol> [-s <sig>]  # signature-edit cascade: direct call
-                                              # sites to update, grouped by file
-                                              # (distinct from `codegraph impact`,
-                                              # which is a BFS blast radius)
-codegraph analyze validate <symbol> --params-before N --params-after M
-                                              # simulate an arity change before
-                                              # making it: per-caller verdicts
-codegraph analyze diff [--base <snapshot|auto>]
-                                              # working tree vs the last cached
-                                              # snapshot: nodes/edges added/removed/
-                                              # changed, complexity deltas for
-                                              # changed functions, newly-introduced
-                                              # cycles, impact set of the delta
-
-# Per-function source analysis (re-parse anchor pattern)
-codegraph analyze complexity [--top N]        # cyclomatic/cognitive/nesting/
-                                              # Halstead/maintainability
-codegraph analyze cfg <symbol>                # control-flow graph: basic blocks +
-                                              # typed edges
-codegraph analyze dataflow <symbol>           # params, returns, assignments,
-                                              # argument flows, mutations
-
-# Types & dispatch
-codegraph analyze types <symbol>              # concrete types that can flow
-                                              # into/out of a function
-codegraph analyze traits [type]               # trait/interface hierarchies,
-                                              # dispatch calls, type clusters
-codegraph analyze generics [symbol]           # generic definitions + callsite
-                                              # instantiations
-codegraph analyze boundaries                  # cross-language boundaries: HTTP
-                                              # routes, FFI and WASM exports
-
-# History & coverage
-codegraph analyze co-change [symbol]          # temporal coupling mined from git log
-codegraph analyze coverage --lcov <path> [--untested]
-                                              # map LCOV onto functions; also
-                                              # enables the DSL `untested` operator
-
-# Introspection
-codegraph analyze capabilities                # engine capability toggles + their
-                                              # CODEGRAPH_ANALYSIS_CAP_* env vars
-codegraph analyze schema <kind>               # JSON Schema for an engine payload
-```
-
-### Query DSL (`codegraph analyze query`)
-
-The engine's pipe-based DSL runs directly against the bridged graph. Seed a
-node set with `fn("name")`, `type("Name")`, `entrypoints`, `scc`, or `hot N`;
-pipe it through `callers`, `callees`, `depth N`, `filter kind=K`, …; combine
-with set algebra (`union` / `intersect` / `\`), path patterns, and
-aggregations (`count`, `exists`, `group_by`, …):
-
-```bash
-codegraph analyze query 'fn("main") | callees | depth 3'     # all main() reaches in ≤3 hops
-codegraph analyze query 'path fn("main") -> fn("helper")'    # shortest call path A → B
-codegraph analyze query 'scc'                                # mutual-recursion clusters
-```
-
-`--explain` prints the optimised query plan without executing; `--why`
-attaches per-row provenance (which operators produced each result).
-
-### Graph snapshot cache
-
-Bridging re-reads every node/edge row from SQLite, which dominates wall-clock
-on large indexes — so the bridged graph is snapshotted under
-`<project>/.codegraph/analysis/` (`graph.bin` + `meta.json`) keyed by a
-fingerprint of the index. Repeat `analyze`/`context --strategy analysis`
-invocations load the snapshot (a dim `(cached graph)` notice in human output;
-`--json` stays pure JSON), and any re-index that changes the store invalidates
-it automatically. `--no-cache` forces a rebuild; cache failures always degrade
-to a silent rebuild, never wrong answers.
-
-One **previous generation** is kept: a refresh that changes the fingerprint
-first rotates the old snapshot to `*.prev`. That rotated generation is what
-`codegraph analyze diff --base auto` compares the working tree against
-(edit → re-index → `analyze diff` shows exactly what changed). A diff run
-also annotates the current snapshot with per-function complexity
-(`complexity.json`), so the *next* diff reports full before/after complexity
-deltas; with no base snapshot cached, `analyze diff` says so honestly and
-exits 0.
-
-### Environment variables (all native — no `JFC_*` compatibility)
-
-- `CODEGRAPH_ANALYSIS_DATA_DIR` — overrides the engine's per-workspace data
-  dir. Default resolution: `$XDG_CACHE_HOME/codegraph-analysis/<workspace-hash>/`
-  → `$HOME/.cache/codegraph-analysis/<workspace-hash>/` → in-workspace
-  `.codegraph-analysis/` fallback.
-- `CODEGRAPH_ANALYSIS_CACHE_DIR` — relocates both the engine's per-file parse
-  cache (default `$HOME/.cache/codegraph-analysis/v1/`) and the CLI's graph
-  snapshot cache (which then lives under `<override>/<workspace-key>/`).
-- `CODEGRAPH_ANALYSIS_CAP_*=0|false|off|no` — capability kill-switches
-  (`CALL_GRAPH`, `TYPE_USAGE`, `PARTIAL_STRUCT`, `VIRTUAL_VALIDATION`,
-  `PERSISTENCE`, `SYMBOL_EDITING`).
-
-### Token-budgeted context (`codegraph context --strategy analysis`)
-
-`codegraph context "<task>" [--budget <tokens>] [--strategy classic|analysis]`:
-`classic` (default) is the pre-existing `ContextBuilder` pipeline, unchanged —
-`--budget` applies a plain output trim on top. `--strategy analysis` routes
-through the engine's context modules over the bridged graph: identifiers from
-the task are resolved to symbols (exact, then case-insensitive/prefix
-fallback), entry points are dataflow-seeded (DRACO), expansion is
-retrieval-gated (Repoformer), and per-file clustered source is rendered to
-markdown trimmed to the token budget (~4 chars/token). The report states its
-honest capability — e.g. `seeding: "call-graph"` when the index has no
-type-flow edges for the resolved symbols — and never fabricates dataflow.
-
-```bash
-codegraph context "how does the daemon handshake work" --strategy analysis --budget 2000
-```
-
-**What runs at which fidelity** (the reports state this themselves rather
-than over-claiming):
-
-- **All indexed languages** — `communities`, `dominators`, `cycles`,
-  `impact`, `validate`, `centrality`, `critical`, `export`, `stats`,
-  `traits`, `diff`, `co-change`, `coverage`, and the call-graph–granularity
-  `slice`/`taint` are pure graph algorithms over the bridged index, so they
-  work for every language the indexer supports.
-- **Rule-backed source analysis** — `complexity` (and `diff`'s complexity
-  deltas) re-parses on-disk sources with the compiled tree-sitter grammars.
-  Rules cover Rust, TypeScript/JavaScript, ArkTS, Python, Go, Java, C, C++,
-  C#, PHP, Kotlin, Swift, Ruby, R, Solidity, Vyper, Move, Cairo, Sway, Fe, Nix,
-  CFML/CFScript/CFQuery, and Erlang. Other languages are counted in the
-  report's `skipped` breakdown.
-- **Value level needs IR** — `slice`/`taint --value-level` lower the
-  engine's per-function dataflow IR by re-parsing on-disk sources anchored
-  at the indexed byte offsets (schema-v5+ indexes; re-index pre-v5 projects
-  to enable). IR lowering covers Rust, TypeScript/JavaScript, Python, and
-  Go; `cfg`/`dataflow` use the same anchor pattern with their own rule
-  tables. Without `--value-level` (or on pre-v5 indexes), `slice` and
-  `taint` run over a call-graph dataflow oracle and say so in their
-  `note`/`granularity` fields — function-level hops along call edges, never
-  pretended value tracking.
-
-## Implementation notes
-
-- **Tokio orchestration with synchronous kernels.** CLI and MCP binaries own one
-  multi-thread runtime. File parsing and reference resolution use bounded
-  `spawn_blocking` task sets and restore input order after completion-order
-  processing; SQLite persistence remains serialized on its owning thread.
-  Watcher and MCP worker threads borrow the same runtime handle, while blocking
-  transports retain dedicated `std::thread`s.
-- **One SQLite backend**: rusqlite with bundled SQLite + FTS5. `codegraph
-  status` reports the backend as `"native"`.
-- **Native tree-sitter grammars**, compiled in (see `Cargo.toml`); no runtime
-  grammar loading.
-- **String offsets are UTF-8 bytes.**
-- **The daemon/proxy socket is Unix-only.** On Windows the MCP server runs in
-  direct (in-process) mode, as if `CODEGRAPH_NO_DAEMON=1`. The pidfile is
-  hard-linked into place fully written (no empty-file race window).
-- **JSON output omits absent optionals** (serde `skip_serializing_if`).
-
-## Verification
-
-The repository's release gates are:
-
-```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo build --workspace
-cargo test --workspace
-```
-
-Tests use temporary directories, real files, and real SQLite databases rather
-than mocks.

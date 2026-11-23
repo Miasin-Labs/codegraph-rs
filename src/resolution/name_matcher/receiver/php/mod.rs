@@ -1,17 +1,13 @@
 //! PHP instance calls resolved on the receiver's type, the way a
-//! decompiler propagates types to resolve indirect calls. The receiver a
+//! analyzer propagates types to resolve indirect calls. The receiver a
 //! reference carries (`this->contact->tasks()`) is read as a chain; its
 //! head is typed from `$this`, a parameter's or property's declared type
 //! (hints, promoted constructor parameters, `@var`/`@param`/`@property`
-//! docblocks), an assignment (`new X`, `X::find(..)`, `$y->m()`) or a
-//! `foreach`; each link then by a project method's declared return type
-//! (`static`/`self` = the receiver), a property's type, or Eloquent's
-//! rules (`frameworks/laravel/eloquent.rs`): a model's builder methods
-//! return a query over it, a relation method a query over the related
-//! model, a magic relation property the related model or a list of it. A
-//! typed receiver runs its class's method (lineage order), or the
-//! Eloquent call it forwards; nothing else is guessed. An untyped one is
-//! left to the name rules.
+//! docblocks), an assignment (`new X`, `X::make(..)`, `$y->m()`) or a
+//! `foreach` over a list type; each link then by a project method's
+//! declared return type (`static`/`self` = the receiver) or a property's
+//! type. A typed receiver runs its class's method (lineage order); nothing
+//! else is guessed. An untyped one is left to the name rules.
 
 mod access;
 mod chain;
@@ -27,19 +23,10 @@ use crate::resolution::frameworks::laravel::auth::{
     is_request_class,
     user_model,
 };
-use crate::resolution::frameworks::laravel::eloquent::{
-    self,
-    Eloquent,
-    FactoryCall,
-    Over,
-    Returns,
-    local_scope,
-};
 use crate::resolution::php_classes::{
     class_named,
     enclosing_class,
     find_declared,
-    find_method,
     lineage,
     qualified_name,
 };
@@ -53,16 +40,9 @@ const MAX_DEPTH: u8 = 8;
 enum PhpType {
     /// An instance of a project class.
     Object(Node),
-    /// An Eloquent query (or relation) over `model`, narrowed by `scopes`.
-    Query {
-        model: Node,
-        relation: bool,
-        scopes: Vec<String>,
-    },
-    /// A collection of `model`s.
+    /// A list of instances of a project class (`Task[]`,
+    /// `Collection<int, Task>`).
     Many(Node),
-    /// The model's factory; `many` after `count(n)`.
-    Factory { model: Node, many: bool },
     /// Laravel's auth guard (`auth()`, the `Auth` facade).
     Guard,
     /// Laravel's current request.
@@ -72,9 +52,6 @@ enum PhpType {
 /// What a variable name stands for in a scope.
 enum Found {
     Param(Written),
-    /// The query a local scope `scopeX($query)` is handed, in the method
-    /// starting at the line.
-    ScopeQuery(u32),
     Bound(u32, Binding),
 }
 
@@ -107,10 +84,7 @@ pub(in crate::resolution::name_matcher) fn match_instance_call(
         return None;
     }
     let chain = chain::parse(receiver)?;
-    let infer = Infer {
-        context,
-        eloquent: Eloquent::of(context),
-    };
+    let infer = Infer { context };
     let at = At {
         file: &reference.file_path,
         line: reference.line,
@@ -119,14 +93,7 @@ pub(in crate::resolution::name_matcher) fn match_instance_call(
     // In a trait `$this` is whichever class uses it, with that class's
     // other traits and parents.
     let in_trait = matches!(&receiver, PhpType::Object(class) if class.kind == NodeKind::Trait);
-    // A record reached by a call (`Contact::find($id)->update(..)`) shares
-    // the chain's edge identity with that lookup, which must keep it.
-    let loaded = matches!(chain.head, Head::This | Head::Var(_))
-        && chain
-            .links
-            .iter()
-            .all(|link| matches!(link, Link::Property(_)));
-    match infer.call(receiver, method, loaded, reference) {
+    match infer.call(receiver, method, reference) {
         None if in_trait => None,
         decided => Some(decided),
     }
@@ -134,7 +101,6 @@ pub(in crate::resolution::name_matcher) fn match_instance_call(
 
 struct Infer<'c> {
     context: &'c dyn ResolutionContext,
-    eloquent: Eloquent<'c>,
 }
 
 impl Infer<'_> {
@@ -191,99 +157,46 @@ impl Infer<'_> {
     /// of them, as they were where it was written.
     fn variable(&self, name: &str, at: At<'_>, depth: u8) -> Option<PhpType> {
         let found = self.with_types(at.file, |types| {
-            let mut found = Vec::new();
             let mut line = at.line;
             for scope in types.scopes_at(at.line) {
-                if let Some(bindings) = scope.bindings.get(name) {
-                    found.extend(
-                        bindings
-                            .iter()
-                            .rev()
-                            .filter(|(bound_at, _)| *bound_at < line)
-                            .map(|(bound_at, binding)| Found::Bound(*bound_at, binding.clone())),
-                    );
-                }
-                let scope_query = scope.first_param.as_deref() == Some(name)
-                    && scope
-                        .name
-                        .as_deref()
-                        .is_some_and(|method| method.len() > 5 && method.starts_with("scope"));
-                if scope_query {
-                    found.push(Found::ScopeQuery(scope.start));
-                    break;
+                let bound = scope.bindings.get(name).and_then(|bindings| {
+                    bindings.iter().rev().find(|(bound_at, _)| *bound_at < line)
+                });
+                if let Some((bound_at, binding)) = bound {
+                    return Some(Found::Bound(*bound_at, binding.clone()));
                 }
                 if let Some(written) = scope.params.get(name) {
-                    found.push(Found::Param(written.clone()));
-                    break;
+                    return Some(Found::Param(written.clone()));
                 }
                 match scope.kind {
-                    ScopeKind::Function => break,
-                    ScopeKind::Closure if !scope.uses.iter().any(|used| used == name) => break,
+                    ScopeKind::Function => return None,
+                    ScopeKind::Closure if !scope.uses.iter().any(|used| used == name) => {
+                        return None;
+                    }
                     ScopeKind::Closure | ScopeKind::Arrow => line = scope.start,
                 }
             }
-            Some(found)
+            None
         })?;
-        let mut applied = Vec::new();
-        let mut base = None;
-        for found in found {
-            match found {
-                Found::Bound(_, Binding::Applied(value)) => applied.push(value),
-                found => {
-                    base = Some(found);
-                    break;
-                }
-            }
-        }
-        let mut ty = match base? {
-            Found::Param(written) => self.written(&written, at.file, None)?,
-            Found::ScopeQuery(line) => {
-                let model = enclosing_class(at.file, line, self.context)?;
-                if !self
-                    .eloquent
-                    .is_model(&lineage(model.clone(), self.context))
-                {
-                    return None;
-                }
-                PhpType::Query {
-                    model,
-                    relation: false,
-                    scopes: Vec::new(),
-                }
-            }
+        match found {
+            Found::Param(written) => self.written(&written, at.file, None),
             Found::Bound(line, binding) => {
                 let at = At {
                     file: at.file,
                     line,
                 };
                 match binding {
-                    Binding::Assigned(value) => {
-                        self.chain(&chain::parse(&value)?, at, depth + 1)?
-                    }
+                    Binding::Assigned(value) => self.chain(&chain::parse(&value)?, at, depth + 1),
                     Binding::Each(value) => {
                         match self.chain(&chain::parse(&value)?, at, depth + 1)? {
-                            PhpType::Many(model) => PhpType::Object(model),
-                            _ => return None,
+                            PhpType::Many(class) => Some(PhpType::Object(class)),
+                            _ => None,
                         }
                     }
-                    Binding::Declared(written) => self.written(&written, at.file, None)?,
-                    Binding::Applied(_) => return None,
+                    Binding::Declared(written) => self.written(&written, at.file, None),
                 }
             }
-        };
-        // A statement on a query builder narrows it in place; one on
-        // anything else leaves the variable as it was.
-        for value in applied.iter().rev() {
-            if !matches!(ty, PhpType::Query { .. }) {
-                break;
-            }
-            let narrowed =
-                chain::parse(value).and_then(|chain| self.links(ty.clone(), &chain.links, depth));
-            if let Some(query @ PhpType::Query { .. }) = narrowed {
-                ty = query;
-            }
         }
-        Some(ty)
     }
 
     /// The one project type `written` (in `file`) names; `static`/`self`/
@@ -324,60 +237,27 @@ impl Infer<'_> {
 
     /// `Class::m(..)` on a project class.
     fn static_call(&self, class: Node, method: &str) -> Option<PhpType> {
-        let lineage = lineage(class.clone(), self.context);
-        if let Some(found) = find_declared(&lineage, method, self.context) {
-            return self.method_returns(&found, &class);
-        }
-        if !self.eloquent.is_model(&lineage) {
-            return None;
-        }
-        if self.eloquent.is_factory_method(method) {
-            return Some(PhpType::Factory {
-                model: class,
-                many: false,
-            });
-        }
-        if local_scope(&lineage, method, self.context).is_some() {
-            return Some(PhpType::Query {
-                model: class,
-                relation: false,
-                scopes: vec![method.to_string()],
-            });
-        }
-        Some(of_model(self.eloquent.record_returns(method)?, class))
+        let found = find_declared(&lineage(class.clone(), self.context), method, self.context)?;
+        self.method_returns(&found, &class)
     }
 
     /// What project method `method` returns when called on `receiver`.
     fn method_returns(&self, method: &Node, receiver: &Node) -> Option<PhpType> {
         let (owner, name) = method.qualified_name.rsplit_once("::")?;
         let owner = owner.rsplit("::").next().unwrap_or(owner);
-        let (relation, returns) = self.with_types(&method.file_path, |types| {
-            let facts = types.classes.get(owner)?.methods.get(name)?;
-            Some((facts.relation.clone(), facts.returns.clone()))
+        let returns = self.with_types(&method.file_path, |types| {
+            types.classes.get(owner)?.returns.get(name).cloned()
         })?;
-        if let Some(relation) = relation {
-            let Some(PhpType::Object(related)) =
-                self.written(&relation.related, &method.file_path, None)
-            else {
-                return None;
-            };
-            return Some(PhpType::Query {
-                model: related,
-                relation: true,
-                scopes: Vec::new(),
-            });
-        }
-        self.written(&returns?, &method.file_path, Some(receiver))
+        self.written(&returns, &method.file_path, Some(receiver))
     }
 
     /// The type of `->name` on `ty`: a declared or assigned property of the
-    /// class or what it inherits, else a model's relation.
+    /// class or what it inherits.
     fn property(&self, ty: &PhpType, name: &str, depth: u8) -> Option<PhpType> {
         let PhpType::Object(class) = ty else {
             return None;
         };
-        let lineage = lineage(class.clone(), self.context);
-        for member in &lineage.members {
+        for member in &lineage(class.clone(), self.context).members {
             let (declared, assigned) = self
                 .with_types(&member.file_path, |types| {
                     let facts = types.classes.get(&member.name)?;
@@ -402,24 +282,7 @@ impl Infer<'_> {
                 }
             }
         }
-        if !self.eloquent.is_model(&lineage) {
-            return None;
-        }
-        let method = find_method(&lineage, name, self.context)?;
-        let (owner, _) = method.qualified_name.rsplit_once("::")?;
-        let relation = self.with_types(&method.file_path, |types| {
-            types
-                .classes
-                .get(owner)?
-                .methods
-                .get(name)?
-                .relation
-                .clone()
-        })?;
-        match self.written(&relation.related, &method.file_path, None)? {
-            PhpType::Object(related) if relation.many => Some(PhpType::Many(related)),
-            related => Some(related),
-        }
+        None
     }
 
     /// The type of `->m(..)` on `ty`.
@@ -433,166 +296,28 @@ impl Infer<'_> {
                 if is_request(&lineage) {
                     return self.returns(&PhpType::Request, method);
                 }
-                if !self.eloquent.is_model(&lineage) {
-                    return None;
-                }
-                if local_scope(&lineage, method, self.context).is_some() {
-                    return Some(PhpType::Query {
-                        model: class.clone(),
-                        relation: false,
-                        scopes: vec![method.to_string()],
-                    });
-                }
-                Some(of_model(
-                    self.eloquent.record_returns(method)?,
-                    class.clone(),
-                ))
+                None
             }
-            PhpType::Query {
-                model,
-                relation,
-                scopes,
-            } => {
-                let lineage = lineage(model.clone(), self.context);
-                if local_scope(&lineage, method, self.context).is_some() {
-                    let mut scopes = scopes.clone();
-                    scopes.push(method.to_string());
-                    return Some(PhpType::Query {
-                        model: model.clone(),
-                        relation: *relation,
-                        scopes,
-                    });
-                }
-                match self.eloquent.query_returns(method)? {
-                    Returns::Query => Some(ty.clone()),
-                    returns => Some(of_model(returns, model.clone())),
-                }
-            }
-            PhpType::Many(model) => Some(of_model(
-                self.eloquent.collection_returns(method)?,
-                model.clone(),
-            )),
             PhpType::Guard if method == "guard" => Some(PhpType::Guard),
             PhpType::Guard | PhpType::Request if method == "user" => {
                 user_model(self.context).map(PhpType::Object)
             }
-            PhpType::Guard | PhpType::Request => None,
-            PhpType::Factory { model, many } => Some(match self.eloquent.factory_call(method) {
-                FactoryCall::Build if *many => PhpType::Many(model.clone()),
-                FactoryCall::Build => PhpType::Object(model.clone()),
-                FactoryCall::BuildMany => PhpType::Many(model.clone()),
-                FactoryCall::Count => PhpType::Factory {
-                    model: model.clone(),
-                    many: true,
-                },
-                FactoryCall::Configure => ty.clone(),
-            }),
-        }
-    }
-
-    /// The edge of `->method(..)` on a receiver of type `ty`; `loaded`: the
-    /// receiver is a variable or property, not a call.
-    fn call(
-        &self,
-        ty: PhpType,
-        method: &str,
-        loaded: bool,
-        reference: &UnresolvedRef,
-    ) -> Option<ResolvedRef> {
-        match ty {
-            PhpType::Object(class) => {
-                let lineage = lineage(class.clone(), self.context);
-                if let Some(found) = find_declared(&lineage, method, self.context) {
-                    return Some(method_edge(reference, found));
-                }
-                if !self.eloquent.is_model(&lineage) {
-                    return None;
-                }
-                if let Some(scope) = local_scope(&lineage, method, self.context) {
-                    let scopes = [method.to_string()];
-                    return Some(eloquent::edge(
-                        reference,
-                        &scope,
-                        method,
-                        Over::LocalScope,
-                        &scopes,
-                    ));
-                }
-                let queries = self.eloquent.query_returns(method).is_some()
-                    || self.eloquent.record_returns(method) == Some(Returns::Query);
-                if queries {
-                    Some(eloquent::edge(reference, &class, method, Over::Model, &[]))
-                } else if loaded
-                    && self.eloquent.is_forwarded(method)
-                    && self.eloquent.relation_constructor(method).is_none()
-                {
-                    Some(eloquent::edge(reference, &class, method, Over::Record, &[]))
-                } else {
-                    None
-                }
-            }
-            PhpType::Query {
-                model,
-                relation,
-                mut scopes,
-            } => {
-                let lineage = lineage(model.clone(), self.context);
-                let scope = local_scope(&lineage, method, self.context);
-                if scope.is_some() {
-                    scopes.push(method.to_string());
-                }
-                let over = if relation {
-                    Over::Relation
-                } else if scopes.is_empty() {
-                    Over::Model
-                } else {
-                    Over::LocalScope
-                };
-                let target = match scope {
-                    Some(scope) => scope,
-                    None if self.eloquent.is_forwarded(method)
-                        || self.eloquent.query_returns(method).is_some()
-                        || (relation && self.eloquent.is_relation_method(method)) =>
-                    {
-                        model
-                    }
-                    None => return None,
-                };
-                Some(eloquent::edge(reference, &target, method, over, &scopes))
-            }
             PhpType::Many(_) | PhpType::Guard | PhpType::Request => None,
-            PhpType::Factory { model, .. } => {
-                let factory = class_named(
-                    &self.eloquent.factory_class_name(&model)?,
-                    &model.file_path,
-                    model.start_line,
-                    self.context,
-                )?;
-                find_declared(&lineage(factory, self.context), method, self.context)
-                    .map(|found| method_edge(reference, found))
-            }
         }
     }
-}
 
-fn method_edge(reference: &UnresolvedRef, method: Node) -> ResolvedRef {
-    ResolvedRef {
-        original: reference.clone(),
-        target_node_id: method.id,
-        confidence: 0.9,
-        resolved_by: ResolvedBy::InstanceMethod,
-    }
-}
-
-fn of_model(returns: Returns, model: Node) -> PhpType {
-    match returns {
-        Returns::Query => PhpType::Query {
-            model,
-            relation: false,
-            scopes: Vec::new(),
-        },
-        Returns::One => PhpType::Object(model),
-        Returns::Many => PhpType::Many(model),
+    /// The edge of `->method(..)` on a receiver of type `ty`.
+    fn call(&self, ty: PhpType, method: &str, reference: &UnresolvedRef) -> Option<ResolvedRef> {
+        let PhpType::Object(class) = ty else {
+            return None;
+        };
+        let found = find_declared(&lineage(class, self.context), method, self.context)?;
+        Some(ResolvedRef {
+            original: reference.clone(),
+            target_node_id: found.id,
+            confidence: 0.9,
+            resolved_by: ResolvedBy::InstanceMethod,
+        })
     }
 }
 

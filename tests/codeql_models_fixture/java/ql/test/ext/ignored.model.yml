@@ -1,7 +1,0 @@
-# Test directories are not imported.
-extensions:
-  - addsTo:
-      pack: codeql/java-all
-      extensible: sinkModel
-    data:
-      - ["test", "T", True, "t", "", "", "Argument[0]", "sql-injection", "manual"]

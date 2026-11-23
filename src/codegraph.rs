@@ -8,15 +8,12 @@
 //! cross-process file locking, and the auto-sync file watcher.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use tokio::sync::{Mutex, MutexGuard};
 
-use crate::context::{ContextBuilder, create_context_builder};
 // =============================================================================
 // Re-exports for consumers (lib.rs surfaces these at the crate root via
 // `pub use codegraph::*`). The types module and the core error types are
@@ -60,68 +57,21 @@ pub use crate::extraction::{
     is_language_supported,
 };
 use crate::extraction::{ExtractionOrchestrator, IndexPhase, extract_from_source};
-use crate::graph::{GraphQueryManager, GraphTraverser};
-pub use crate::graph::{NodeMetrics, PathStep};
-pub use crate::mcp::MCPServer;
 pub use crate::resolution::ResolutionResult;
-use crate::resolution::external::{
-    ExternalMode,
-    ExternalOptions,
-    ExternalRefs,
-    ExternalReport,
-    external_resolution_enabled,
-};
-use crate::resolution::types::UnresolvedRef;
 use crate::resolution::{ReferenceResolver, create_resolver};
-use crate::search::split_identifier_segments;
-use crate::sync::{DEFAULT_READY_TIMEOUT_MS, SyncError, SyncFn, WatchSyncResult};
-pub use crate::sync::{FileWatcher, LockUnavailableError, PendingFile, WatchOptions};
 use crate::types::{
-    BuildContextOptions,
-    Context,
     Edge,
-    EdgeKind,
     ExtractionError,
     ExtractionResult,
     FileRecord,
-    FindRelevantContextOptions,
     GraphStats,
     Language,
     Node,
     NodeKind,
-    NodeRef,
-    SearchOptions,
-    SearchResult,
     Severity,
-    Subgraph,
-    TaskContext,
-    TaskInput,
-    TraversalOptions,
     UnresolvedReference,
 };
 pub use crate::utils::FileLock;
-
-/// Completeness of the name-segment vocabulary behind prose matching.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SegmentVocabState {
-    /// Never built: a fresh migration, or cleared by a rebuild in progress.
-    Empty,
-    /// Holds names, but no full rebuild has committed; matches may be missing.
-    Incomplete,
-    /// A full rebuild committed; incremental writes keep it current.
-    Complete,
-}
-
-/// A graph-verified symbol matched from prose through identifier segments.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct SegmentMatch {
-    pub name: String,
-    pub kind: NodeKind,
-    pub file_path: String,
-    pub start_line: u32,
-    pub matched_words: Vec<String>,
-}
 
 // =============================================================================
 // Options
@@ -157,30 +107,6 @@ pub struct IndexOptions<'a> {
     /// set it; time-boxed callers (the MCP catch-up sync) leave it off and
     /// resolve with whatever artifacts exist.
     pub dependency_scan: bool,
-    /// After a sync's in-project resolution, resolve what it left
-    /// unresolved into dependency shards and linked projects
-    /// ([`crate::resolution::external`]). The file watcher sets
-    /// `Incremental`; the CLI runs its full pass itself after registering
-    /// the project ([`CodeGraph::resolve_external`]). `None` (the MCP
-    /// catch-up sync, shard builds) leaves references as they are.
-    pub external: Option<ExternalMode>,
-}
-
-/// How many half-second waits [`CodeGraph::compiler_sync`] gives another
-/// writer holding the index before it leaves the index for the next run.
-const COMPILER_LOCK_RETRIES: usize = 30;
-
-/// Which references [`CodeGraph::resolve_external`] examines (a pass
-/// examines every unresolved Rust reference anyway whenever the reachable
-/// graphs changed since the last complete pass).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ExternalScope {
-    /// Every unresolved reference (after a full index).
-    AllUnresolved,
-    /// The unresolved references of these files (after a sync).
-    Files(Vec<String>),
-    /// None beyond what a change of the reachable graphs calls for.
-    GraphChangesOnly,
 }
 
 /// Completeness of the most recent full-index run.
@@ -329,9 +255,6 @@ pub struct CodeGraph {
     queries: Rc<QueryBuilder>,
     project_root: PathBuf,
     resolver: ReferenceResolver,
-    graph_manager: GraphQueryManager,
-    traverser: GraphTraverser,
-    context_builder: ContextBuilder,
 
     /// Mutex for preventing concurrent indexing operations (in-process).
     /// The instance is `!Sync`, so this mostly powers `is_indexing()`
@@ -341,50 +264,6 @@ pub struct CodeGraph {
     /// File lock for preventing concurrent writes across processes
     /// (CLI, MCP, git hooks).
     file_lock: RefCell<FileLock>,
-
-    /// File watcher for auto-sync on file changes.
-    watcher: RefCell<Option<FileWatcher>>,
-
-    /// Runtime borrowed from the process boundary. Watcher threads use this
-    /// handle to drive async sync work without constructing nested runtimes.
-    runtime: Option<tokio::runtime::Handle>,
-}
-
-fn segment_lookup_variants(word: &str) -> Vec<String> {
-    let mut variants = vec![word.to_string()];
-    let char_count = word.chars().count();
-    if ["xes", "shes", "sses", "zzes"]
-        .iter()
-        .any(|ending| word.ends_with(ending))
-    {
-        if char_count >= 6 {
-            variants.push(word[..word.len() - 2].to_string());
-        }
-    } else if ["ches", "ses", "zes", "oes"]
-        .iter()
-        .any(|ending| word.ends_with(ending))
-    {
-        if char_count >= 6 {
-            variants.push(word[..word.len() - 2].to_string());
-        }
-        if char_count >= 5 {
-            variants.push(word[..word.len() - 1].to_string());
-        }
-    } else if word.ends_with('s') && !word.ends_with("ss") && char_count >= 5 {
-        variants.push(word[..word.len() - 1].to_string());
-    }
-    variants
-}
-
-fn words_matching_name(name: &str, variant_to_word: &HashMap<String, String>) -> HashSet<String> {
-    let segments = split_identifier_segments(name)
-        .into_iter()
-        .collect::<HashSet<_>>();
-    variant_to_word
-        .iter()
-        .filter(|(variant, _)| segments.contains(*variant))
-        .map(|(_, word)| word.clone())
-        .collect()
 }
 
 impl CodeGraph {
@@ -407,26 +286,14 @@ impl CodeGraph {
             project_root.to_string_lossy().to_string(),
             QueryBuilder::new(db.get_db()?),
         );
-        let graph_manager = GraphQueryManager::new(Rc::clone(&queries));
-        let traverser = GraphTraverser::new(Rc::clone(&queries));
-        let context_builder = create_context_builder(
-            project_root.clone(),
-            Rc::clone(&queries),
-            GraphTraverser::new(Rc::clone(&queries)),
-        );
         let file_lock = FileLock::new(lock_path);
         Ok(CodeGraph {
             db: RefCell::new(db),
             queries,
             project_root,
             resolver,
-            graph_manager,
-            traverser,
-            context_builder,
             index_mutex: Mutex::new(()),
             file_lock: RefCell::new(file_lock),
-            watcher: RefCell::new(None),
-            runtime: tokio::runtime::Handle::try_current().ok(),
         })
     }
 
@@ -620,7 +487,6 @@ impl CodeGraph {
 
     /// Close the CodeGraph instance and release resources.
     pub fn close(&self) {
-        self.unwatch();
         // Release file lock if held
         self.file_lock.borrow_mut().release();
         self.db.borrow_mut().close();
@@ -677,24 +543,6 @@ impl CodeGraph {
 
     fn finalize_full_index_metadata(&self, result: &mut IndexResult) {
         if !result.success {
-            let _ = self
-                .queries
-                .set_metadata("index_state", IndexState::Failed.as_str());
-            return;
-        }
-
-        // Rebuild from persisted nodes after the scan. Clearing before the scan
-        // loses vocabulary when unchanged files are skipped or indexing aborts.
-        if let Err(error) = self.queries.rebuild_name_segment_vocab(2_000) {
-            result.success = false;
-            result.errors.push(ExtractionError {
-                message: format!("Failed to rebuild name-segment vocabulary: {error}"),
-                file_path: None,
-                line: None,
-                column: None,
-                severity: Severity::Error,
-                code: Some("vocabulary_rebuild_failed".to_string()),
-            });
             let _ = self
                 .queries
                 .set_metadata("index_state", IndexState::Failed.as_str());
@@ -965,10 +813,6 @@ impl CodeGraph {
     }
 
     async fn sync_locked(&self, options: &IndexOptions<'_>) -> Result<SyncResult> {
-        let vocab_needs_rebuild = !self
-            .queries
-            .is_name_segment_vocab_complete()
-            .unwrap_or(true);
         let orchestrator = self.orchestrator();
         let result = orchestrator.sync(options.on_progress).await?;
 
@@ -994,7 +838,6 @@ impl CodeGraph {
         }
 
         // Resolve references if files were updated
-        let mut remaining: Option<Vec<UnresolvedRef>> = None;
         if result.files_added > 0 || result.files_modified > 0 {
             if result.changed_file_paths.is_some() || result.changed_node_names.is_some() {
                 let by_file = match &result.changed_file_paths {
@@ -1012,11 +855,9 @@ impl CodeGraph {
                 let mut cb = |current: usize, total: usize| {
                     emit_resolving(options.on_progress, current, total);
                 };
-                let resolution = self
-                    .resolver
+                self.resolver
                     .resolve_and_persist(&unresolved_refs, Some(&mut cb))
                     .await?;
-                remaining = Some(resolution.unresolved);
             } else {
                 // No git info — use batched resolution to avoid OOM
                 let unresolved_count = self.queries.get_unresolved_references_count()? as usize;
@@ -1032,187 +873,23 @@ impl CodeGraph {
             }
         }
 
-        if let Some(mode) = options.external.filter(|_| external_resolution_enabled()) {
-            let refs = match &remaining {
-                Some(remaining) => ExternalRefs::These(remaining),
-                None if touched => ExternalRefs::All,
-                None => ExternalRefs::These(&[]),
-            };
-            if let Err(error) = self
-                .resolver
-                .resolve_external(refs, &ExternalOptions::from_env(mode))
-            {
-                crate::error::log_warn(
-                    "External resolution failed",
-                    Some(&serde_json::json!({ "error": error.to_string() })),
-                );
-            }
-        }
-
-        // Migrated databases start with an empty vocabulary, and pre-atomic
-        // rebuilds could leave a partial one. Incremental node writes only
-        // cover changed files, so heal the unchanged bulk here. An empty graph
-        // is marked complete too, so the prompt hook stops requesting heals.
-        if vocab_needs_rebuild {
-            self.queries.rebuild_name_segment_vocab(2_000)?;
-        }
-
         // Refresh planner stats + checkpoint the WAL after bulk writes.
-        if touched || vocab_needs_rebuild {
+        if touched {
             self.db.borrow().run_maintenance();
         }
 
         Ok(result)
     }
 
-    /// The external edges this index's unresolved Rust references would get
-    /// in `reach`, computed with the project's resolution context and
-    /// written nowhere (the second value is false when `budget` cut the
-    /// pass short). Readers use it for graphs the project's own pass does
-    /// not reach, such as the toolchain's `std`.
-    pub fn external_edges_read_only(
-        &self,
-        reach: &crate::resolution::external::Reach,
-        budget: std::time::Duration,
-    ) -> Result<(Vec<crate::db::ExternalEdge>, bool)> {
-        self.resolver.resolve_external_read_only(reach, budget)
-    }
-
-    /// Resolve the references in-project resolution left unresolved into
-    /// the graphs this project reaches — its dependencies' shards and the
-    /// projects the atlas links it to ([`crate::resolution::external`]),
-    /// under the project's write lock. The CLI runs this after an index or
-    /// sync, once the project's lockfiles and links are recorded. `None`
-    /// when another process holds the lock (or `CODEGRAPH_EXTERNAL=0`).
-    pub async fn resolve_external(
-        &self,
-        scope: ExternalScope,
-        options: &ExternalOptions,
-    ) -> Result<Option<ExternalReport>> {
-        if !external_resolution_enabled() {
-            return Ok(None);
-        }
-        let _guard = self.lock_index_mutex().await;
-        if self.file_lock.borrow_mut().acquire().is_err() {
-            return Ok(None);
-        }
-        let report = self.resolve_external_locked(scope, options);
-        self.file_lock.borrow_mut().release();
-        report.map(Some)
-    }
-
-    fn resolve_external_locked(
-        &self,
-        scope: ExternalScope,
-        options: &ExternalOptions,
-    ) -> Result<ExternalReport> {
-        let files: Vec<UnresolvedRef> = match &scope {
-            ExternalScope::Files(paths) => self
-                .queries
-                .get_unresolved_references_by_files(paths)?
-                .into_iter()
-                .filter_map(|row| {
-                    Some(UnresolvedRef {
-                        file_path: row.file_path.filter(|path| !path.is_empty())?,
-                        language: row.language?,
-                        from_node_id: row.from_node_id,
-                        reference_name: row.reference_name,
-                        reference_kind: row.reference_kind,
-                        line: row.line,
-                        column: row.column,
-                        candidates: row.candidates,
-                        metadata: row.metadata,
-                    })
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
-        let refs = match scope {
-            ExternalScope::AllUnresolved => ExternalRefs::All,
-            _ => ExternalRefs::These(&files),
-        };
-        self.resolver.clear_caches();
-        self.resolver.resolve_external(refs, options)
-    }
-
-    /// The compiler layer ([`crate::compiler`]): bring the cached SCIP
-    /// index up to date (when `run`: rust-analyzer, bounded, outside the
-    /// write lock), then apply it to the graph under the write lock. With
-    /// `run` false only the cached index is applied (what the CLI's
-    /// `index`/`sync` do once the layer is on). CLI only — never the MCP
-    /// server, the watcher or the prompt hook.
-    pub async fn compiler_sync(
-        &self,
-        options: &crate::compiler::CompilerOptions,
-        run: bool,
-    ) -> Result<crate::compiler::CompilerOutcome> {
-        use crate::compiler::{self, CompilerOutcome, RunStatus};
-        let rust_files = compiler::rust_files(&self.queries)?;
-        let status = if run {
-            compiler::refresh_index(&self.project_root, &rust_files, options)
-        } else {
-            RunStatus::Cached
-        };
-        let stale = compiler::index_is_stale(&self.project_root, &rust_files);
-        let _guard = self.lock_index_mutex().await;
-        // Another writer (a watcher's sync, a git hook) holds the index
-        // for seconds at most: wait a little, never unboundedly.
-        let mut acquired = self.file_lock.borrow_mut().acquire().is_ok();
-        for _ in 0..COMPILER_LOCK_RETRIES {
-            if acquired {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            acquired = self.file_lock.borrow_mut().acquire().is_ok();
-        }
-        if !acquired {
-            return Ok(CompilerOutcome {
-                run: status,
-                report: None,
-                stale,
-                locked: true,
-            });
-        }
-        let applied = compiler::apply_cached(&self.queries, &self.project_root, options);
-        if run && applied.as_ref().is_ok_and(Option::is_some) {
-            let _ = self.queries.set_metadata(compiler::ENABLED_KEY, "1");
-        }
-        self.file_lock.borrow_mut().release();
-        let mut report = applied?;
-        if let Some(report) = report.as_mut() {
-            report.run = run.then(|| status.clone());
-        }
-        Ok(CompilerOutcome {
-            run: status,
-            report,
-            stale,
-            locked: false,
-        })
-    }
-
-    /// Whether the compiler layer is on for this project.
-    pub fn compiler_layer_enabled(&self) -> bool {
-        crate::compiler::layer_enabled(&self.queries)
-    }
-
-    /// Whether the cached compiler index was made for other sources than
-    /// the project's current ones (hashes the Rust files: CLI only).
-    pub fn compiler_index_stale(&self) -> bool {
-        crate::compiler::rust_files(&self.queries)
-            .map(|files| crate::compiler::index_is_stale(&self.project_root, &files))
-            .unwrap_or(false)
-    }
-
     /// The project's Rust files as the index lists them (project-relative).
     pub fn rust_files(&self) -> Result<Vec<String>> {
-        crate::compiler::rust_files(&self.queries)
-    }
-
-    /// The compiler layer's last pass, when the layer is on.
-    pub fn compiler_layer_summary(&self) -> Option<crate::compiler::LayerSummary> {
-        self.compiler_layer_enabled()
-            .then(|| crate::compiler::LayerSummary::read(&self.queries))
-            .flatten()
+        Ok(self
+            .queries
+            .get_all_files()?
+            .into_iter()
+            .filter(|file| file.language == Language::Rust && file.path.ends_with(".rs"))
+            .map(|file| file.path)
+            .collect())
     }
 
     /// Check if an indexing operation is currently in progress.
@@ -1220,232 +897,11 @@ impl CodeGraph {
         self.index_mutex.try_lock().is_err()
     }
 
-    /// How far the name-segment vocabulary can be trusted. Read-only:
-    /// time-boxed callers such as the prompt hook must not rebuild it (a large
-    /// graph takes far longer than a hook may run); `sync` heals anything
-    /// short of [`SegmentVocabState::Complete`].
-    pub fn segment_vocab_state(&self) -> Result<SegmentVocabState> {
-        if self.queries.is_name_segment_vocab_complete()? {
-            Ok(SegmentVocabState::Complete)
-        } else if self.queries.is_name_segment_vocab_empty()? {
-            Ok(SegmentVocabState::Empty)
-        } else {
-            Ok(SegmentVocabState::Incomplete)
-        }
-    }
-
-    /// Match prompt prose to live symbols through the materialized identifier
-    /// segment vocabulary. Two words on one name are strong evidence; a lone
-    /// word must be both rare and repeated across names in this repository.
-    pub fn get_segment_matches(&self, words: &[String], limit: usize) -> Result<Vec<SegmentMatch>> {
-        const SEGMENT_RARITY_CEILING: usize = 25;
-        if words.is_empty() || limit == 0 {
-            return Ok(Vec::new());
-        }
-
-        let mut variant_to_word = HashMap::new();
-        let mut variants = Vec::new();
-        for word in words {
-            for variant in segment_lookup_variants(word) {
-                if !variant_to_word.contains_key(&variant) {
-                    variant_to_word.insert(variant.clone(), word.clone());
-                    variants.push(variant);
-                }
-            }
-        }
-        let variant_pairs = variants
-            .iter()
-            .map(|variant| (variant.clone(), variant_to_word[variant].clone()))
-            .collect::<Vec<_>>();
-        let mut candidates: Vec<(String, HashSet<String>)> = Vec::new();
-        for (name, _) in self
-            .queries
-            .get_segment_co_occurrence(&variant_pairs, 2, 24)?
-        {
-            let matched = words_matching_name(&name, &variant_to_word);
-            if matched.len() >= 2 {
-                candidates.push((name, matched));
-            }
-        }
-
-        if candidates.is_empty() {
-            let single_variants = variants
-                .iter()
-                .filter(|variant| variant_to_word[*variant].chars().count() >= 5)
-                .cloned()
-                .collect::<Vec<_>>();
-            let counts = self.queries.get_segment_name_counts(&single_variants)?;
-            let mut rare = counts
-                .into_iter()
-                .filter(|(_, count)| *count >= 2 && *count <= SEGMENT_RARITY_CEILING)
-                .collect::<Vec<_>>();
-            rare.sort_by(|(left_name, left_count), (right_name, right_count)| {
-                left_count
-                    .cmp(right_count)
-                    .then_with(|| left_name.cmp(right_name))
-            });
-            for (variant, _) in rare.into_iter().take(2) {
-                let original = variant_to_word[&variant].clone();
-                for name in self.queries.get_names_for_segment(&variant, 12)? {
-                    if split_identifier_segments(&name).len() >= 2 {
-                        candidates.push((name, HashSet::from([original.clone()])));
-                    }
-                }
-            }
-        }
-
-        candidates.sort_by(|(left_name, left_words), (right_name, right_words)| {
-            right_words
-                .len()
-                .cmp(&left_words.len())
-                .then_with(|| left_name.len().cmp(&right_name.len()))
-                .then_with(|| left_name.cmp(right_name))
-        });
-        let mut seen = HashSet::new();
-        let mut output = Vec::new();
-        for (name, matched_words) in candidates {
-            if output.len() >= limit || !seen.insert(name.clone()) {
-                continue;
-            }
-            let Some(node) = self
-                .queries
-                .get_nodes_by_name(&name)?
-                .into_iter()
-                .find(|node| !matches!(node.kind, NodeKind::File | NodeKind::Import))
-            else {
-                continue;
-            };
-            let mut matched_words = matched_words.into_iter().collect::<Vec<_>>();
-            matched_words.sort();
-            output.push(SegmentMatch {
-                name,
-                kind: node.kind,
-                file_path: node.file_path,
-                start_line: node.start_line,
-                matched_words,
-            });
-        }
-        Ok(output)
-    }
-
     // =========================================================================
     // File Watching
     // =========================================================================
 
-    /// Start watching for file changes and auto-syncing.
-    ///
-    /// Uses native OS file events (FSEvents on macOS, inotify on Linux,
-    /// ReadDirectoryChangesW on Windows) with debouncing to avoid thrashing.
-    ///
-    /// Returns `true` if watching started successfully.
-    ///
-    /// Port note: the debounced sync runs on the watcher's worker thread,
-    /// which opens a fresh short-lived `CodeGraph` per sync (this instance is
-    /// `!Send`). The cross-process `FileLock` serializes writes — when this
-    /// instance (or another process) holds it, the worker's sync returns the
-    /// lock-failure zero-shape, surfaced as `LockUnavailableError` so the
-    /// watcher keeps pendingFiles + reschedules instead of clearing them (#449).
-    pub fn watch(&self, options: WatchOptions) -> bool {
-        if let Some(watcher) = self.watcher.borrow().as_ref()
-            && watcher.is_active()
-        {
-            return true;
-        }
-
-        let Some(runtime) = self.runtime.clone() else {
-            return false;
-        };
-        let indexed_files: HashSet<String> = self
-            .get_files()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|file| file.path)
-            .collect();
-        let root = self.project_root.clone();
-        let sync_fn: SyncFn = Arc::new(move || {
-            let cg = CodeGraph::open_sync(&root).map_err(|e| Box::new(e) as SyncError)?;
-            // The watcher's own thread, never a request: what the sync
-            // leaves unresolved may resolve into dependency shards and
-            // linked projects (bounded; no full pass).
-            let result = runtime.block_on(cg.sync(&IndexOptions {
-                external: Some(ExternalMode::Incremental),
-                ..IndexOptions::default()
-            }));
-            cg.close();
-            let result = result.map_err(|e| Box::new(e) as SyncError)?;
-            // sync() returns this exact zero-shape iff it failed to acquire the
-            // file lock (a real empty sync always has filesChecked > 0 because
-            // scanDirectory ran). Surface that to the watcher as a typed error
-            // so it keeps pendingFiles + reschedules instead of clearing them
-            // (#449).
-            if result.files_checked == 0 && result.duration_ms == 0 {
-                return Err(Box::new(LockUnavailableError::new()) as SyncError);
-            }
-            let files_changed = result.files_added + result.files_modified + result.files_removed;
-            Ok(WatchSyncResult {
-                files_changed,
-                duration_ms: result.duration_ms,
-            })
-        });
-
-        let watcher = FileWatcher::new_with_indexed_files(
-            self.project_root.clone(),
-            sync_fn,
-            options,
-            indexed_files,
-        );
-        let started = watcher.start();
-        *self.watcher.borrow_mut() = Some(watcher);
-        started
-    }
-
-    /// Stop watching for file changes.
-    pub fn unwatch(&self) {
-        if let Some(watcher) = self.watcher.borrow_mut().take() {
-            watcher.stop();
-        }
-    }
-
-    /// Check if the file watcher is active.
-    pub fn is_watching(&self) -> bool {
-        self.watcher
-            .borrow()
-            .as_ref()
-            .map(|w| w.is_active())
-            .unwrap_or(false)
-    }
-
-    /// Files seen by the file watcher since the last successful sync —
-    /// the per-file "stale" signal MCP tools attach to responses so an agent
-    /// can fall back to Read for just the affected file without waiting for a
-    /// debounced sync to complete (issue #403).
-    ///
-    /// Returns an empty list when the watcher isn't active, or no events have
-    /// arrived. Each entry includes `first_seen_ms` and `last_seen_ms`
-    /// (wall-clock epoch ms) so callers can render "edited Nms ago", plus an
-    /// `indexing` flag indicating whether the in-flight sync (if any) will
-    /// absorb that file.
-    pub fn get_pending_files(&self) -> Vec<PendingFile> {
-        self.watcher
-            .borrow()
-            .as_ref()
-            .map(|w| w.get_pending_files())
-            .unwrap_or_default()
-    }
-
-    /// Resolves once the file watcher has installed its watch set. Useful for
-    /// tests that need a deterministic boundary before asserting on
-    /// `get_pending_files()`. Returns immediately when no watcher is active.
-    ///
-    /// `timeout_ms: None` uses the watcher default (10 000 ms).
-    pub fn wait_until_watcher_ready(&self, timeout_ms: Option<u64>) -> Result<()> {
-        match self.watcher.borrow().as_ref() {
-            Some(w) => w.wait_until_ready(timeout_ms.unwrap_or(DEFAULT_READY_TIMEOUT_MS)),
-            None => Ok(()),
-        }
-    }
-
-    /// Get files that have changed since last index.
+    /// Files that changed since the last index (what the next `sync` reads).
     pub fn get_changed_files(&self) -> Result<ChangedFiles> {
         self.orchestrator().get_changed_files()
     }
@@ -1596,58 +1052,6 @@ impl CodeGraph {
     // Resolution benchmarking
     // =========================================================================
 
-    /// Run the resolution pass over up to `limit` pending unresolved
-    /// references WITHOUT persisting edges or deleting refs, and return a
-    /// throughput report. Hidden harness behind `codegraph resolve-bench` so
-    /// resolver changes (memoization, parallelism) are measured
-    /// against real project databases instead of microbenchmarks.
-    pub async fn resolve_bench(&self, limit: usize) -> Result<String> {
-        let _guard = self.lock_index_mutex().await;
-
-        // Page refs in stable id order, exactly like the real resolve pass.
-        let mut refs = Vec::new();
-        let mut last_id = 0i64;
-        while refs.len() < limit {
-            let page_size = (limit - refs.len()).min(5000);
-            let page = self
-                .queries
-                .get_unresolved_references_batch_after_id(last_id, page_size)?;
-            if page.refs.is_empty() {
-                break;
-            }
-            last_id = page.last_id;
-            refs.extend(page.refs);
-        }
-        if refs.is_empty() {
-            return Ok("no pending unresolved references in this index".to_string());
-        }
-
-        // Same setup the real pass performs (framework detection + caches).
-        self.resolver.initialize();
-        let load_start = std::time::Instant::now();
-        self.resolver.warm_caches();
-        let warm_ms = load_start.elapsed().as_millis();
-
-        let start = std::time::Instant::now();
-        let result = self.resolver.resolve_all_parallel(&refs, None).await?;
-        let elapsed = start.elapsed();
-
-        let per_ref_us = elapsed.as_micros() as f64 / refs.len() as f64;
-        let mut by_method: Vec<(String, usize)> = result.stats.by_method.into_iter().collect();
-        by_method.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-        Ok(format!(
-            "refs: {} | warm: {} ms | resolve: {:.2} s | {:.1} µs/ref | {:.0} refs/s\nresolved: {} | unresolved: {}\nby_method: {:?}",
-            refs.len(),
-            warm_ms,
-            elapsed.as_secs_f64(),
-            per_ref_us,
-            refs.len() as f64 / elapsed.as_secs_f64(),
-            result.stats.resolved,
-            result.stats.unresolved,
-            by_method
-        ))
-    }
-
     // =========================================================================
     // Node Operations
     // =========================================================================
@@ -1675,44 +1079,11 @@ impl CodeGraph {
         self.queries.get_nodes_by_name(name)
     }
 
-    /// Search nodes by text.
-    pub fn search_nodes(
-        &self,
-        query: &str,
-        options: Option<&SearchOptions>,
-    ) -> Result<Vec<SearchResult>> {
-        let default_options = SearchOptions::default();
-        self.queries
-            .search_nodes(query, options.unwrap_or(&default_options))
-    }
-
-    /// Find the project's "primary route file" — the file with the densest
-    /// concentration of framework-emitted `route` nodes (≥3 routes, ≥30%
-    /// of all non-test routes). Used to inline the routing config in
-    /// `codegraph_explore` responses on small realworld template repos.
-    pub fn get_top_route_file(&self) -> Result<Option<TopRouteFile>> {
-        self.queries.get_top_route_file()
-    }
-
-    /// Build a URL → handler routing manifest from the index. Each entry
-    /// pairs a route node (URL + method) with its handler function/method
-    /// via the `references` edge that framework resolvers emit. Returns
-    /// `None` when fewer than 3 valid (non-test) routes exist.
-    pub fn get_routing_manifest(&self, limit: Option<usize>) -> Result<Option<RoutingManifest>> {
-        self.queries.get_routing_manifest(limit)
-    }
-
     // =========================================================================
     // Edge Operations
     // =========================================================================
 
     /// Get outgoing edges from a node.
-    /// The index's query layer, for in-crate analyses that read it in bulk
-    /// (one join instead of a query per node).
-    pub(crate) fn query_builder(&self) -> &QueryBuilder {
-        &self.queries
-    }
-
     pub fn get_outgoing_edges(&self, node_id: &str) -> Result<Vec<Edge>> {
         self.queries.get_outgoing_edges(node_id, None, None)
     }
@@ -1720,29 +1091,6 @@ impl CodeGraph {
     /// Get incoming edges to a node.
     pub fn get_incoming_edges(&self, node_id: &str) -> Result<Vec<Edge>> {
         self.queries.get_incoming_edges(node_id, None)
-    }
-
-    /// Edges between `file_path` and other files, joined to the far symbol —
-    /// at most `limit` per direction from the file's first `max_local_nodes`
-    /// symbols (see [`QueryBuilder::get_cross_file_links`]).
-    pub fn get_cross_file_links(
-        &self,
-        file_path: &str,
-        limit: usize,
-        max_local_nodes: usize,
-    ) -> Result<Vec<CrossFileLink>> {
-        self.queries
-            .get_cross_file_links(file_path, limit, max_local_nodes)
-    }
-
-    /// A node's non-`contains` in- or out-degree, counted up to `cap`.
-    pub fn count_node_edges_capped(
-        &self,
-        node_id: &str,
-        incoming: bool,
-        cap: usize,
-    ) -> Result<usize> {
-        self.queries.count_node_edges_capped(node_id, incoming, cap)
     }
 
     // =========================================================================
@@ -1782,208 +1130,9 @@ impl CodeGraph {
     // Graph Query Methods
     // =========================================================================
 
-    /// Get the context for a node (ancestors, children, references).
-    ///
-    /// Returns comprehensive context about a node including its containment
-    /// hierarchy, children, incoming/outgoing references, type information,
-    /// and relevant imports.
-    pub fn get_context(&self, node_id: &str) -> Result<Context> {
-        self.graph_manager.get_context(node_id)
-    }
-
-    /// Traverse the graph from a starting node.
-    ///
-    /// Uses breadth-first search. Supports filtering by edge types, node
-    /// types, and traversal direction. `None` options use the defaults.
-    pub fn traverse(&self, start_id: &str, options: Option<&TraversalOptions>) -> Result<Subgraph> {
-        let default_options = TraversalOptions::default();
-        self.traverser
-            .traverse_bfs(start_id, options.unwrap_or(&default_options))
-    }
-
-    /// Get the call graph for a function.
-    ///
-    /// Returns both callers (functions that call this function) and
-    /// callees (functions called by this function) up to the specified depth.
-    /// `depth: None` = 2.
-    pub fn get_call_graph(&self, node_id: &str, depth: Option<u32>) -> Result<Subgraph> {
-        self.traverser.get_call_graph(node_id, depth.unwrap_or(2))
-    }
-
-    /// Get the type hierarchy for a class/interface.
-    ///
-    /// Returns both ancestors (types this extends/implements) and
-    /// descendants (types that extend/implement this).
-    pub fn get_type_hierarchy(&self, node_id: &str) -> Result<Subgraph> {
-        self.traverser.get_type_hierarchy(node_id)
-    }
-
-    /// Find all usages of a symbol.
-    ///
-    /// Returns all nodes that reference the specified symbol through
-    /// any edge type (calls, references, type_of, etc.).
-    pub fn find_usages(&self, node_id: &str) -> Result<Vec<NodeRef>> {
-        self.traverser.find_usages(node_id)
-    }
-
-    /// Get callers of a function/method. `max_depth: None` = 1.
-    pub fn get_callers(&self, node_id: &str, max_depth: Option<u32>) -> Result<Vec<NodeRef>> {
-        self.traverser.get_callers(node_id, max_depth.unwrap_or(1))
-    }
-
-    /// Get callees of a function/method. `max_depth: None` = 1.
-    pub fn get_callees(&self, node_id: &str, max_depth: Option<u32>) -> Result<Vec<NodeRef>> {
-        self.traverser.get_callees(node_id, max_depth.unwrap_or(1))
-    }
-
-    /// The references of `node_ids` resolved into other graphs — dependency
-    /// shards and linked projects ([`crate::resolution::external`]). Their
-    /// targets are not nodes of this index; following them is phase 3.
-    pub fn get_external_edges(&self, node_ids: &[String]) -> Result<Vec<crate::db::ExternalEdge>> {
-        self.queries.get_outgoing_external_edges(node_ids)
-    }
-
-    /// The calls and instantiations inside `node_ids` that resolved to
-    /// nothing — in this project or another graph.
-    pub fn get_unresolved_calls_from(
-        &self,
-        node_ids: &[String],
-    ) -> Result<Vec<UnresolvedReference>> {
-        self.queries.get_unresolved_calls_from(node_ids)
-    }
-
-    /// The unresolved calls and instantiations that call `name` (bare or
-    /// after a receiver/qualifier). Scans the unresolved references once.
-    pub fn get_unresolved_calls_named(&self, name: &str) -> Result<Vec<UnresolvedReference>> {
-        self.queries.get_unresolved_calls_named(name)
-    }
-
-    /// The `import` nodes of a file.
-    pub fn get_imports_in_file(&self, file_path: &str) -> Result<Vec<Node>> {
-        self.queries
-            .get_nodes_by_file_and_kind(file_path, NodeKind::Import)
-    }
-
-    /// Calculate the impact radius of a node.
-    ///
-    /// Returns all nodes that could be affected by changes to this node.
-    /// `max_depth: None` = 3.
-    pub fn get_impact_radius(&self, node_id: &str, max_depth: Option<u32>) -> Result<Subgraph> {
-        self.traverser
-            .get_impact_radius(node_id, max_depth.unwrap_or(3))
-    }
-
-    /// Find the shortest path between two nodes.
-    ///
-    /// `edge_kinds: None` (or empty) considers all edge types.
-    /// Returns `None` if no path exists.
-    pub fn find_path(
-        &self,
-        from_id: &str,
-        to_id: &str,
-        edge_kinds: Option<&[EdgeKind]>,
-    ) -> Result<Option<Vec<PathStep>>> {
-        self.traverser
-            .find_path(from_id, to_id, edge_kinds.unwrap_or(&[]))
-    }
-
-    /// Get ancestors of a node in the containment hierarchy
-    /// (immediate parent to root).
-    pub fn get_ancestors(&self, node_id: &str) -> Result<Vec<Node>> {
-        self.traverser.get_ancestors(node_id)
-    }
-
-    /// Get immediate children of a node.
-    pub fn get_children(&self, node_id: &str) -> Result<Vec<Node>> {
-        self.traverser.get_children(node_id)
-    }
-
-    /// Get dependencies of a file (file paths this file depends on).
-    pub fn get_file_dependencies(&self, file_path: &str) -> Result<Vec<String>> {
-        self.graph_manager.get_file_dependencies(file_path)
-    }
-
-    /// Get dependents of a file (file paths that depend on this file).
-    pub fn get_file_dependents(&self, file_path: &str) -> Result<Vec<String>> {
-        self.graph_manager.get_file_dependents(file_path)
-    }
-
-    /// Find circular dependencies in the codebase.
-    /// Each cycle is an array of file paths.
-    pub fn find_circular_dependencies(&self) -> Result<Vec<Vec<String>>> {
-        self.graph_manager.find_circular_dependencies()
-    }
-
-    /// Find dead code (unreferenced symbols).
-    ///
-    /// `kinds: None` = functions, methods, classes.
-    pub fn find_dead_code(&self, kinds: Option<&[NodeKind]>) -> Result<Vec<Node>> {
-        self.graph_manager.find_dead_code(kinds)
-    }
-
-    /// Get complexity metrics for a node.
-    pub fn get_node_metrics(&self, node_id: &str) -> Result<NodeMetrics> {
-        self.graph_manager.get_node_metrics(node_id)
-    }
-
     // =========================================================================
     // Context Building
     // =========================================================================
-
-    /// Get the source code for a node.
-    ///
-    /// Reads the file and extracts the code between startLine and endLine.
-    /// Returns `None` if the node (or its file) is not found.
-    pub fn get_code(&self, node_id: &str) -> Result<Option<String>> {
-        self.context_builder.get_code(node_id)
-    }
-
-    /// Find relevant subgraph for a query.
-    ///
-    /// Combines semantic search with graph traversal to find the most
-    /// relevant nodes and their relationships for a given query.
-    pub fn find_relevant_context(
-        &self,
-        query: &str,
-        options: Option<&FindRelevantContextOptions>,
-    ) -> Result<Subgraph> {
-        let default_options = FindRelevantContextOptions::default();
-        self.context_builder
-            .find_relevant_context(query, options.unwrap_or(&default_options))
-    }
-
-    /// Build context for a task.
-    ///
-    /// Creates comprehensive context by:
-    /// 1. Running FTS search to find entry points
-    /// 2. Expanding the graph around entry points
-    /// 3. Extracting code blocks for key nodes
-    /// 4. Formatting output for Claude
-    ///
-    /// Returns the formatted string (markdown by default, or JSON via
-    /// `options.format`). Use [`CodeGraph::build_task_context`] for the
-    /// structured `TaskContext`.
-    pub fn build_context(
-        &self,
-        input: &TaskInput,
-        options: Option<&BuildContextOptions>,
-    ) -> Result<String> {
-        let default_options = BuildContextOptions::default();
-        self.context_builder
-            .build_context(input, options.unwrap_or(&default_options))
-    }
-
-    /// Structured variant of [`CodeGraph::build_context`] — returns the
-    /// `TaskContext` object instead of a formatted string.
-    pub fn build_task_context(
-        &self,
-        input: &TaskInput,
-        options: Option<&BuildContextOptions>,
-    ) -> Result<TaskContext> {
-        let default_options = BuildContextOptions::default();
-        self.context_builder
-            .build_task_context(input, options.unwrap_or(&default_options))
-    }
 
     // =========================================================================
     // Database Management
@@ -2025,8 +1174,8 @@ impl std::fmt::Debug for CodeGraph {
 
 impl Drop for CodeGraph {
     fn drop(&mut self) {
-        // Stop the watcher worker and release the file lock for callers that
-        // never call close(). close() is idempotent.
+        // Release the file lock for callers that never call close().
+        // close() is idempotent.
         self.close();
     }
 }
@@ -2034,6 +1183,7 @@ impl Drop for CodeGraph {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::EdgeKind;
 
     #[test]
     fn dedupe_preserves_location_distinct_references() {

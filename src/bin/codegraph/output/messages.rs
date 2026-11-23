@@ -1,9 +1,5 @@
 use super::{blue, get_glyphs, green, red, yellow};
 
-pub(crate) fn success(message: &str) {
-    println!("{} {message}", green(get_glyphs().ok));
-}
-
 /// Print an error message to stderr.
 pub(crate) fn error_msg(message: &str) {
     eprintln!("{} {message}", red(get_glyphs().err));
@@ -12,11 +8,6 @@ pub(crate) fn error_msg(message: &str) {
 /// Print an info message to stdout.
 pub(crate) fn info(message: &str) {
     println!("{} {message}", blue(get_glyphs().info));
-}
-
-/// Print a warning message to stdout.
-pub(crate) fn warn(message: &str) {
-    println!("{} {message}", yellow(get_glyphs().warn));
 }
 
 // =============================================================================

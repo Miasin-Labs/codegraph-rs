@@ -2,8 +2,6 @@ use crate::extraction_test::fixture::*;
 
 // =============================================================================
 // describe('object-literal method extraction')
-// (from __tests__/object-literal-methods.test.ts — the extraction half; the
-// end-to-end resolution describe needs CodeGraph + resolution, deferred)
 // =============================================================================
 
 #[test]

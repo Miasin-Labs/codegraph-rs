@@ -168,10 +168,6 @@ impl ResolutionContext for SnapshotContext {
         self.project_aliases.as_ref()
     }
 
-    fn models(&self) -> Option<&crate::analyze::rules::models::ModelDb> {
-        self.models.as_deref()
-    }
-
     fn get_go_module(&self) -> Option<&GoModule> {
         self.go_module.as_ref()
     }

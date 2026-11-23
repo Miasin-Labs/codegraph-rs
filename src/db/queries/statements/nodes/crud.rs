@@ -97,12 +97,6 @@ impl QueryBuilder {
             "@updatedAt": updated_at,
         })?;
         drop(stmt);
-        if !matches!(
-            node.kind,
-            crate::types::NodeKind::File | crate::types::NodeKind::Import
-        ) {
-            self.insert_name_segments(&node.name)?;
-        }
         Ok(())
     }
 
@@ -206,12 +200,6 @@ impl QueryBuilder {
             "@updatedAt": updated_at,
         })?;
         drop(stmt);
-        if !matches!(
-            node.kind,
-            crate::types::NodeKind::File | crate::types::NodeKind::Import
-        ) {
-            self.insert_name_segments(&node.name)?;
-        }
         Ok(())
     }
 

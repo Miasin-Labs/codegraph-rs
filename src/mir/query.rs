@@ -7,10 +7,9 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::MirOptions;
 use super::probe::{ProbeOutcome, refresh_file};
 use super::store::{BodyRow, Store};
-use crate::compiler::run::hash_file;
+use super::{MirOptions, hash_file};
 
 /// Which body.
 #[derive(Debug, Clone, PartialEq, Eq)]

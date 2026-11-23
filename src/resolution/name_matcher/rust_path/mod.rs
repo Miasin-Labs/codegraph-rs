@@ -50,12 +50,6 @@ use crate::resolution::name_matcher::receiver::project_crate_dir;
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::types::{EdgeKind, Language, Node, NodeKind, Visibility};
 
-/// The module path of a `.rs` file inside its crate (see
-/// [`layout::module_location`]).
-pub(in crate::resolution::name_matcher) fn module_of(file_path: &str) -> Vec<String> {
-    module_location(file_path).module
-}
-
 /// The crate a `.rs` file belongs to (see [`layout::module_location`]).
 pub(in crate::resolution::name_matcher) fn crate_key(file_path: &str) -> String {
     module_location(file_path).crate_key

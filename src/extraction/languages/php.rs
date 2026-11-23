@@ -318,25 +318,13 @@ function f($a, $request) {
     $a->hits++;
     $a->total += $a?->price;
     Cache::$hits = 1;
-    Attribute::make(get: fn () => 1);
-    $a->update($request->all());
 }
 "#;
         let accesses: Vec<_> = extract("src/f.php", source)
             .unresolved_references
             .into_iter()
             .filter(|r| matches!(r.reference_kind, EdgeKind::Reads | EdgeKind::Writes))
-            .map(|r| {
-                let mass = r
-                    .metadata
-                    .is_some_and(|m| m.contains_key(accesses::MASS_ASSIGNMENT));
-                format!(
-                    "{} {}{}",
-                    r.reference_kind,
-                    r.reference_name,
-                    if mass { " mass" } else { "" }
-                )
-            })
+            .map(|r| format!("{} {}", r.reference_kind, r.reference_name))
             .collect();
         assert_eq!(
             accesses,
@@ -347,7 +335,6 @@ function f($a, $request) {
                 "writes a.total",
                 "reads a.price",
                 "writes Cache::$hits",
-                "writes a.update mass",
             ]
         );
     }

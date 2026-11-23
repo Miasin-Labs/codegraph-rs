@@ -15,16 +15,7 @@
 use std::collections::HashMap;
 
 use codegraph::db::{CURRENT_SCHEMA_VERSION, DatabaseConnection, QueryBuilder, ResolvedRefKey};
-use codegraph::types::{
-    Edge,
-    EdgeKind,
-    FileRecord,
-    Language,
-    Node,
-    NodeKind,
-    SearchOptions,
-    UnresolvedReference,
-};
+use codegraph::types::{Edge, EdgeKind, FileRecord, Language, Node, NodeKind, UnresolvedReference};
 use tempfile::tempdir;
 
 fn make_node(id: &str, name: &str) -> Node {
@@ -103,102 +94,6 @@ fn get_nodes_by_ids_chunks_over_param_limit() {
     assert!(out.contains_key("n0"));
     assert!(out.contains_key("n750"));
     assert!(out.contains_key("n1499"));
-}
-
-#[test]
-fn node_writes_populate_name_segment_vocabulary() {
-    let (_dir, _db, q) = setup();
-    let mut state_machine = make_node("state", "OrderStateMachine");
-    let mut checkout = make_node("checkout", "CheckoutService");
-    checkout.kind = NodeKind::Class;
-    let mut file = make_node("file", "checkout_service.ts");
-    file.kind = NodeKind::File;
-    q.insert_nodes(&[state_machine.clone(), checkout, file])
-        .unwrap();
-
-    assert_eq!(
-        q.get_names_for_segment("state", 10).unwrap(),
-        ["OrderStateMachine"]
-    );
-    assert!(
-        q.get_names_for_segment("checkout", 10)
-            .unwrap()
-            .iter()
-            .any(|i: &String| i == "CheckoutService")
-    );
-    assert!(
-        q.get_names_for_segment("ts", 10).unwrap().is_empty(),
-        "file basenames must not contribute vocabulary rows"
-    );
-
-    let matches = q
-        .get_segment_co_occurrence(
-            &[
-                ("state".into(), "state".into()),
-                ("machine".into(), "machine".into()),
-            ],
-            2,
-            10,
-        )
-        .unwrap();
-    assert_eq!(matches, [("OrderStateMachine".to_string(), 2)]);
-
-    state_machine.name = "OrderWorkflow".into();
-    state_machine.qualified_name = "OrderWorkflow".into();
-    q.update_node(&state_machine).unwrap();
-    assert_eq!(
-        q.get_names_for_segment("workflow", 10).unwrap(),
-        ["OrderWorkflow"]
-    );
-}
-
-#[test]
-fn segment_vocabulary_can_be_rebuilt_without_orphans() {
-    let (_dir, _db, q) = setup();
-    let mut node = make_node("n", "BeforeRename");
-    q.insert_node(&node).unwrap();
-    node.name = "AfterRename".into();
-    node.qualified_name = "AfterRename".into();
-    q.update_node(&node).unwrap();
-    assert!(!q.get_names_for_segment("before", 10).unwrap().is_empty());
-
-    q.rebuild_name_segment_vocab(1).unwrap();
-    assert!(q.get_names_for_segment("before", 10).unwrap().is_empty());
-    assert_eq!(
-        q.get_names_for_segment("after", 10).unwrap(),
-        ["AfterRename"]
-    );
-    assert!(!q.is_name_segment_vocab_empty().unwrap());
-}
-
-#[test]
-fn segment_vocabulary_is_incomplete_until_a_rebuild_commits() {
-    let (_dir, _db, q) = setup();
-    // Duplicate names straddle single-name pages; keyset paging must neither
-    // repeat nor skip them.
-    q.insert_nodes(&[
-        make_node("n1", "AlphaRoute"),
-        make_node("n2", "AlphaRoute"),
-        make_node("n3", "BetaRoute"),
-        make_node("n4", "GammaRoute"),
-    ])
-    .unwrap();
-    assert!(!q.is_name_segment_vocab_empty().unwrap());
-    assert!(
-        !q.is_name_segment_vocab_complete().unwrap(),
-        "incremental writes alone must not mark the vocabulary complete"
-    );
-
-    q.rebuild_name_segment_vocab(1).unwrap();
-    assert!(q.is_name_segment_vocab_complete().unwrap());
-    assert_eq!(
-        q.get_names_for_segment("route", 10).unwrap(),
-        ["BetaRoute", "AlphaRoute", "GammaRoute"]
-    );
-    assert_eq!(
-        q.get_distinct_node_names_after("AlphaRoute", 10).unwrap(),
-        ["BetaRoute", "GammaRoute"]
-    );
 }
 
 #[test]
@@ -375,8 +270,8 @@ fn gets_schema_version() {
     let (_dir, db, _q) = setup();
     let version = db.get_schema_version().unwrap();
     assert!(version.is_some());
-    assert_eq!(version.unwrap().version, 11);
-    assert_eq!(CURRENT_SCHEMA_VERSION, 11);
+    assert_eq!(version.unwrap().version, 12);
+    assert_eq!(CURRENT_SCHEMA_VERSION, 12);
 }
 
 #[test]
@@ -532,143 +427,6 @@ fn fts5_module_is_available_in_bundled_sqlite() {
         .unwrap();
     assert_eq!(n, 1);
 }
-
-#[test]
-fn fts5_search_returns_indexed_symbol() {
-    // Read path through nodes_fts (kept in sync by triggers on the write path).
-    let (_dir, _db, q) = setup();
-    let mut node = make_node("auth1", "AuthService");
-    node.file_path = "src/auth/service.ts".to_string();
-    q.insert_node(&node).unwrap();
-
-    let results = q.search_nodes("auth", &SearchOptions::default()).unwrap();
-    assert!(
-        results.iter().any(|r| r.node.name == "AuthService"),
-        "FTS prefix search must find AuthService"
-    );
-}
-
-#[test]
-fn like_fallback_finds_mid_name_substring() {
-    // FTS tokenizes "signInWithGoogle" as one token, so "WithGoogle" can only
-    // be found by the LIKE substring fallback.
-    let (_dir, _db, q) = setup();
-    q.insert_node(&make_node("s1", "signInWithGoogle")).unwrap();
-
-    let results = q
-        .search_nodes("WithGoogle", &SearchOptions::default())
-        .unwrap();
-    assert!(results.iter().any(|r| r.node.name == "signInWithGoogle"));
-}
-
-#[test]
-fn fuzzy_fallback_finds_close_typo() {
-    let (_dir, _db, q) = setup();
-    q.insert_node(&make_node("u1", "getUser")).unwrap();
-
-    let results = q
-        .search_nodes("getUssr", &SearchOptions::default())
-        .unwrap();
-    assert!(
-        results.iter().any(|r| r.node.name == "getUser"),
-        "edit-distance fallback must find getUser for getUssr"
-    );
-}
-
-#[test]
-fn search_supports_kind_and_path_field_filters() {
-    let (_dir, _db, q) = setup();
-    let mut func = make_node("f1", "process");
-    func.file_path = "src/api/process.ts".to_string();
-    q.insert_node(&func).unwrap();
-    let mut class = Node::new(
-        "c1",
-        NodeKind::Class,
-        "process",
-        "process",
-        "src/other/process.ts",
-        Language::Typescript,
-        1,
-        1,
-    );
-    class.file_path = "src/other/process.ts".to_string();
-    q.insert_node(&class).unwrap();
-
-    // kind: filter narrows to functions only
-    let funcs = q
-        .search_nodes("kind:function process", &SearchOptions::default())
-        .unwrap();
-    assert!(!funcs.is_empty());
-    assert!(funcs.iter().all(|r| r.node.kind == NodeKind::Function));
-
-    // path: filter is a hard gate
-    let in_api = q
-        .search_nodes("path:src/api process", &SearchOptions::default())
-        .unwrap();
-    assert!(!in_api.is_empty());
-    assert!(
-        in_api
-            .iter()
-            .all(|r| r.node.file_path.to_lowercase().contains("src/api"))
-    );
-}
-
-#[test]
-fn search_intersects_options_with_query_field_filters() {
-    let (_dir, _db, q) = setup();
-    let func = make_node("f1", "process");
-    let class = Node::new(
-        "c1",
-        NodeKind::Class,
-        "process",
-        "process",
-        "src/other/process.ts",
-        Language::Typescript,
-        1,
-        1,
-    );
-    q.insert_nodes(&[func, class]).unwrap();
-
-    let kind_results = q
-        .search_nodes(
-            "kind:class process",
-            &SearchOptions {
-                kinds: Some(vec![NodeKind::Function]),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    assert!(
-        kind_results.is_empty(),
-        "kind filters from options and query must be intersected"
-    );
-
-    let mut rust_func = make_node("f2", "shared");
-    rust_func.language = Language::Rust;
-    rust_func.file_path = "src/shared.rs".to_string();
-    let mut ts_func = make_node("f3", "shared");
-    ts_func.language = Language::Typescript;
-    ts_func.file_path = "src/shared.ts".to_string();
-    q.insert_nodes(&[rust_func, ts_func]).unwrap();
-
-    let language_results = q
-        .search_nodes(
-            "lang:typescript shared",
-            &SearchOptions {
-                languages: Some(vec![Language::Rust]),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    assert!(
-        language_results.is_empty(),
-        "language filters from options and query must be intersected"
-    );
-}
-
-// =============================================================================
-// iterate-nodes-by-kind.test.ts (#610 streaming)
-// =============================================================================
 
 fn iterate_fixture(q: &QueryBuilder) {
     // Mirrors the TS fixture: two functions, one class with two methods.
@@ -830,7 +588,7 @@ fn open_migrates_legacy_v1_database_to_current() {
     }
 
     let db = DatabaseConnection::open(&db_path).unwrap();
-    assert_eq!(db.get_schema_version().unwrap().unwrap().version, 11);
+    assert_eq!(db.get_schema_version().unwrap().unwrap().version, 12);
 
     let handle = db.get_db().unwrap();
     // Migration 2 added columns + project_metadata
@@ -871,7 +629,7 @@ fn open_migrates_legacy_v1_database_to_current() {
     // History records each applied migration
     let history = codegraph::db::get_migration_history(&handle).unwrap();
     let versions: Vec<u32> = history.iter().map(|h| h.version).collect();
-    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 }
 
 #[test]
@@ -882,12 +640,12 @@ fn open_does_not_rerun_migrations_on_current_database() {
         let _db = DatabaseConnection::initialize(&db_path).unwrap();
     }
     let db = DatabaseConnection::open(&db_path).unwrap();
-    assert_eq!(db.get_schema_version().unwrap().unwrap().version, 11);
+    assert_eq!(db.get_schema_version().unwrap().unwrap().version, 12);
     let handle = db.get_db().unwrap();
     assert!(!codegraph::db::needs_migration(&handle));
     let history = codegraph::db::get_migration_history(&handle).unwrap();
     let versions: Vec<u32> = history.iter().map(|h| h.version).collect();
-    assert_eq!(versions, vec![1, 11]);
+    assert_eq!(versions, vec![1, 12]);
 }
 
 #[test]
@@ -943,7 +701,7 @@ fn open_migrates_v4_database_adding_byte_offset_columns() {
     }
 
     let db = DatabaseConnection::open(&db_path).unwrap();
-    assert_eq!(db.get_schema_version().unwrap().unwrap().version, 11);
+    assert_eq!(db.get_schema_version().unwrap().unwrap().version, 12);
     let handle = db.get_db().unwrap();
 
     // v5 added the nullable byte-offset columns.
@@ -992,7 +750,7 @@ fn open_migrates_v4_database_adding_byte_offset_columns() {
 
     let history = codegraph::db::get_migration_history(&handle).unwrap();
     let versions: Vec<u32> = history.iter().map(|h| h.version).collect();
-    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 }
 
 #[test]
@@ -1048,7 +806,7 @@ fn open_migrates_rust_v7_shape_and_enforces_edge_identity() {
     assert!(!codegraph::db::database_schema_is_current(&db_path));
 
     let db = DatabaseConnection::open(&db_path).unwrap();
-    assert_eq!(db.get_schema_version().unwrap().unwrap().version, 11);
+    assert_eq!(db.get_schema_version().unwrap().unwrap().version, 12);
     assert!(codegraph::db::database_schema_is_current(&db_path));
     let handle = db.get_db().unwrap();
 
@@ -1086,7 +844,7 @@ fn open_migrates_rust_v7_shape_and_enforces_edge_identity() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(vocab_table, 1);
+    assert_eq!(vocab_table, 0, "migration 12 drops the prompt vocabulary");
 
     let inserted = handle
         .conn()
@@ -1150,7 +908,7 @@ fn open_migrates_typescript_v7_shape_without_duplicate_column_failures() {
     }
 
     let db = DatabaseConnection::open(&db_path).unwrap();
-    assert_eq!(db.get_schema_version().unwrap().unwrap().version, 11);
+    assert_eq!(db.get_schema_version().unwrap().unwrap().version, 12);
     let handle = db.get_db().unwrap();
 
     let node_columns: Vec<String> = {
@@ -1271,97 +1029,6 @@ fn open_repairs_a_typescript_v9_database_to_the_shared_superset_shape() {
 // =============================================================================
 // Symbol-lookup helpers (QueryBuilder slice of __tests__/symbol-lookup.test.ts;
 // the matchesSymbol ranking itself lives in the MCP tools layer)
-// =============================================================================
-
-#[test]
-fn name_lookups_exact_lower_and_qualified() {
-    let (_dir, _db, q) = setup();
-    let mut run_a = Node::new(
-        "r1",
-        NodeKind::Function,
-        "run",
-        "src/configurator/stage_apply.rs::run",
-        "src/configurator/stage_apply.rs",
-        Language::Rust,
-        1,
-        3,
-    );
-    run_a.language = Language::Rust;
-    let run_b = Node::new(
-        "r2",
-        NodeKind::Function,
-        "run",
-        "src/configurator/stage_detect.rs::run",
-        "src/configurator/stage_detect.rs",
-        Language::Rust,
-        1,
-        1,
-    );
-    q.insert_nodes(&[run_a, run_b]).unwrap();
-
-    assert_eq!(q.get_nodes_by_name("run").unwrap().len(), 2);
-    assert_eq!(q.get_nodes_by_lower_name("run").unwrap().len(), 2);
-    let exact = q
-        .get_nodes_by_qualified_name_exact("src/configurator/stage_apply.rs::run")
-        .unwrap();
-    assert_eq!(exact.len(), 1);
-    assert_eq!(exact[0].id, "r1");
-    // FTS treats :: as a separator (#173) — a qualified query still finds run
-    let results = q
-        .search_nodes("stage_apply::run", &SearchOptions::default())
-        .unwrap();
-    assert!(results.iter().any(|r| r.node.name == "run"));
-}
-
-#[test]
-fn find_nodes_by_exact_name_boosts_colocated_results() {
-    let (_dir, _db, q) = setup();
-    // "scrapeLoop" is distinctive (1 file); "run" is common.
-    let mut scrape = make_node("s1", "scrapeLoop");
-    scrape.file_path = "scrape/manager.go".to_string();
-    let mut run_close = make_node("run1", "run");
-    run_close.file_path = "scrape/manager.go".to_string();
-    let mut run_far = make_node("run2", "run");
-    run_far.file_path = "web/api.go".to_string();
-    q.insert_nodes(&[scrape, run_close, run_far]).unwrap();
-
-    let results = q
-        .find_nodes_by_exact_name(
-            &["scrapeLoop".to_string(), "run".to_string()],
-            &SearchOptions::default(),
-        )
-        .unwrap();
-    assert!(!results.is_empty());
-    // The co-located "run" (same file as scrapeLoop) must outrank the other.
-    let run_results: Vec<_> = results.iter().filter(|r| r.node.name == "run").collect();
-    assert!(run_results.len() >= 2);
-    assert_eq!(run_results[0].node.file_path, "scrape/manager.go");
-}
-
-#[test]
-fn find_nodes_by_name_substring_orders_by_length() {
-    let (_dir, _db, q) = setup();
-    q.insert_nodes(&[
-        make_node("a", "TransportSearchAction"),
-        make_node("b", "SearchAction"),
-    ])
-    .unwrap();
-    let results = q
-        .find_nodes_by_name_substring("Search", &SearchOptions::default(), false)
-        .unwrap();
-    assert_eq!(results.len(), 2);
-    assert_eq!(results[0].node.name, "SearchAction"); // shorter first
-
-    // exclude_prefix drops names that START with the substring
-    let no_prefix = q
-        .find_nodes_by_name_substring("Search", &SearchOptions::default(), true)
-        .unwrap();
-    assert_eq!(no_prefix.len(), 1);
-    assert_eq!(no_prefix[0].node.name, "TransportSearchAction");
-}
-
-// =============================================================================
-// Files / unresolved refs / stats / metadata round-trips
 // =============================================================================
 
 fn make_file(path: &str) -> FileRecord {
@@ -1603,98 +1270,6 @@ fn edge_queries_filter_by_kind_and_provenance() {
 }
 
 #[test]
-fn dominant_and_route_queries_return_none_on_empty_db() {
-    let (_dir, _db, q) = setup();
-    assert!(q.get_dominant_file().unwrap().is_none());
-    assert!(q.get_top_route_file().unwrap().is_none());
-    assert!(q.get_routing_manifest(None).unwrap().is_none());
-}
-
-#[test]
-fn dominant_file_requires_meaningful_concentration_and_skips_tests() {
-    let (_dir, _db, q) = setup();
-    // 25 in-file edges in src/core.ts (above the >= 20 threshold)…
-    let mut nodes = Vec::new();
-    let mut edges = Vec::new();
-    for i in 0..26 {
-        let mut n = make_node(&format!("core{i}"), &format!("core{i}"));
-        n.file_path = "src/core.ts".to_string();
-        nodes.push(n);
-    }
-    for i in 0..25 {
-        edges.push(Edge::new(
-            format!("core{i}"),
-            format!("core{}", i + 1),
-            EdgeKind::Calls,
-        ));
-    }
-    // …and even MORE edges inside a test file, which must be filtered out.
-    for i in 0..40 {
-        let mut n = make_node(&format!("t{i}"), &format!("t{i}"));
-        n.file_path = "src/__tests__/big.test.ts".to_string();
-        nodes.push(n);
-    }
-    for i in 0..39 {
-        edges.push(Edge::new(
-            format!("t{i}"),
-            format!("t{}", i + 1),
-            EdgeKind::Calls,
-        ));
-    }
-    q.insert_nodes(&nodes).unwrap();
-    q.insert_edges(&edges).unwrap();
-
-    let dominant = q.get_dominant_file().unwrap().unwrap();
-    assert_eq!(dominant.file_path, "src/core.ts");
-    assert_eq!(dominant.edge_count, 25);
-}
-
-#[test]
-fn routing_manifest_joins_routes_to_handlers() {
-    let (_dir, _db, q) = setup();
-    let mut nodes = Vec::new();
-    let mut edges = Vec::new();
-    for i in 0..4 {
-        let mut route = Node::new(
-            format!("route{i}"),
-            NodeKind::Route,
-            format!("GET /things/{i}"),
-            format!("GET /things/{i}"),
-            "src/routes.ts",
-            Language::Typescript,
-            (i + 1) as u32,
-            (i + 1) as u32,
-        );
-        route.file_path = "src/routes.ts".to_string();
-        nodes.push(route);
-        let mut handler = make_node(&format!("handler{i}"), &format!("handler{i}"));
-        handler.file_path = "src/handlers.ts".to_string();
-        nodes.push(handler);
-        edges.push(Edge::new(
-            format!("route{i}"),
-            format!("handler{i}"),
-            EdgeKind::References,
-        ));
-    }
-    q.insert_nodes(&nodes).unwrap();
-    q.insert_edges(&edges).unwrap();
-
-    let manifest = q.get_routing_manifest(None).unwrap().unwrap();
-    assert_eq!(manifest.total_routes, 4);
-    assert_eq!(manifest.entries.len(), 4);
-    assert_eq!(
-        manifest.top_handler_file.as_deref(),
-        Some("src/handlers.ts")
-    );
-    assert_eq!(manifest.top_handler_file_count, 4);
-    assert!(manifest.entries.iter().any(|e| e.url == "GET /things/0"));
-
-    let top_route_file = q.get_top_route_file().unwrap().unwrap();
-    assert_eq!(top_route_file.file_path, "src/routes.ts");
-    assert_eq!(top_route_file.route_count, 4);
-}
-
-#[test]
 fn node_json_roundtrips_optional_fields() {
     // decorators / type_parameters / docstring survive the JSON columns.
     let (_dir, _db, q) = setup();
@@ -1743,213 +1318,34 @@ fn update_and_delete_node() {
 }
 
 #[test]
-fn search_surfaces_camelcase_symbol_via_segment_vocab() {
-    // #1520: FTS unicode61 keeps camelCase identifiers as one opaque token,
-    // so `checkout` never reaches `getShippingMethodIdFromCheckout`. The LIKE
-    // substring fallback would catch it, but ONLY when FTS returns nothing.
-    // Here a plain `checkout` node makes FTS non-empty, so LIKE/fuzzy are both
-    // skipped and only the segment-vocab supplement can surface the camelCase
-    // symbol.
-    let (_dir, _db, q) = setup();
-    let mut camel = make_node("s1", "getShippingMethodIdFromCheckout");
-    camel.file_path = "src/shipping.ts".to_string();
-    let mut plain = make_node("s2", "checkout");
-    plain.file_path = "src/plain.ts".to_string();
-    q.insert_nodes(&[camel, plain]).unwrap();
-    q.insert_node(&make_node("s3", "unrelatedHelper")).unwrap();
-
-    let results = q
-        .search_nodes("checkout", &SearchOptions::default())
-        .unwrap();
-    let names: Vec<&str> = results.iter().map(|r| r.node.name.as_str()).collect();
-    assert!(
-        names.contains(&"getShippingMethodIdFromCheckout"),
-        "query 'checkout' must surface camelCase symbol via segment vocab, got {names:?}"
-    );
-}
-
-// =============================================================================
-// Schema v10 — external edges (cross-graph references)
-// =============================================================================
-
-fn external_edge(source: &str, key: &str, target: &str, line: u32) -> codegraph::db::ExternalEdge {
-    codegraph::db::ExternalEdge {
-        source: source.to_string(),
-        kind: EdgeKind::Calls,
-        target_graph_kind: codegraph::db::ExternalGraphKind::Dependency,
-        target_graph_key: key.to_string(),
-        target_node_id: format!("{key}#{target}"),
-        target_name: target.to_string(),
-        target_qualified_name: target.to_string(),
-        target_kind: NodeKind::Function,
-        target_file_path: "src/lib.rs".to_string(),
-        target_line: Some(3),
-        reference_name: format!("dep::{target}"),
-        line: Some(line),
-        column: Some(4),
-        confidence: 0.95,
-        resolved_by: "qualified-name".to_string(),
-        metadata: None,
-    }
-}
-
-#[test]
-fn migration_10_adds_external_edges_to_a_v9_index_idempotently() {
+fn migration_12_drops_the_tables_of_removed_layers() {
     let dir = tempdir().unwrap();
-    let db_path = dir.path().join("v9.db");
+    let path = dir.path().join("codegraph.db");
     {
-        // A current index, then taken back to v9: no external_edges.
-        let _db = DatabaseConnection::initialize(&db_path).unwrap();
-        let conn = rusqlite::Connection::open(&db_path).unwrap();
-        conn.execute_batch(
-            "DROP TABLE external_edges;
-             DROP TABLE compiler_symbols;
-             UPDATE schema_versions SET version = 9 WHERE version = 11;",
-        )
-        .unwrap();
-    }
-    let table = |db: &DatabaseConnection| -> i64 {
-        db.get_db()
-            .unwrap()
-            .conn()
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'external_edges'",
-                [],
-                |row| row.get(0),
+        let conn = DatabaseConnection::initialize(&path).unwrap();
+        let db = conn.get_db().unwrap();
+        // A v11 index: the three tables are back, the version taken back.
+        db.conn()
+            .execute_batch(
+                "CREATE TABLE name_segment_vocab (segment TEXT, name TEXT);
+                 CREATE TABLE external_edges (id INTEGER PRIMARY KEY);
+                 CREATE TABLE compiler_symbols (node_id TEXT PRIMARY KEY);
+                 UPDATE schema_versions SET version = 11 WHERE version = 12;",
             )
-            .unwrap()
-    };
-    for _ in 0..2 {
-        let db = DatabaseConnection::open(&db_path).unwrap();
-        assert_eq!(db.get_schema_version().unwrap().unwrap().version, 11);
-        assert_eq!(table(&db), 1);
-        let history = codegraph::db::get_migration_history(&db.get_db().unwrap()).unwrap();
-        let versions: Vec<u32> = history.iter().map(|h| h.version).collect();
-        assert_eq!(
-            versions,
-            vec![1, 9, 10, 11],
-            "migration 10 ran exactly once"
-        );
-    }
-    // A fresh index has the table from schema.sql.
-    let (_fresh, db, _q) = setup();
-    assert_eq!(table(&db), 1);
-}
-
-#[test]
-fn migration_11_adds_compiler_symbols_to_a_v10_index_idempotently() {
-    let dir = tempdir().unwrap();
-    let db_path = dir.path().join("v10.db");
-    {
-        // A current index with a node, taken back to v10: no compiler_symbols.
-        let db = DatabaseConnection::initialize(&db_path).unwrap();
-        QueryBuilder::new(db.get_db().unwrap())
-            .insert_nodes(&[make_node("kept", "kept")])
             .unwrap();
-        let conn = rusqlite::Connection::open(&db_path).unwrap();
-        conn.execute_batch(
-            "DROP TABLE compiler_symbols;
-             UPDATE schema_versions SET version = 10 WHERE version = 11;",
-        )
-        .unwrap();
     }
-    for _ in 0..2 {
-        let db = DatabaseConnection::open(&db_path).unwrap();
-        assert_eq!(db.get_schema_version().unwrap().unwrap().version, 11);
-        let history = codegraph::db::get_migration_history(&db.get_db().unwrap()).unwrap();
-        let versions: Vec<u32> = history.iter().map(|h| h.version).collect();
-        assert_eq!(versions, vec![1, 10, 11], "migration 11 ran exactly once");
-        let conn = db.get_db().unwrap();
-        let columns: Vec<String> = conn
-            .conn()
-            .prepare("SELECT name FROM pragma_table_info('compiler_symbols') ORDER BY cid")
-            .unwrap()
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-        assert_eq!(columns, ["node_id", "symbol", "generated"]);
-    }
-    // Rows follow their node: deleting the node deletes its symbol row.
-    let db = DatabaseConnection::open(&db_path).unwrap();
-    let conn = db.get_db().unwrap();
-    conn.conn()
-        .execute(
-            "INSERT INTO compiler_symbols (node_id, symbol, generated) VALUES ('kept', 's', 1)",
-            [],
-        )
-        .unwrap();
-    conn.conn()
-        .execute("DELETE FROM nodes WHERE id = 'kept'", [])
-        .unwrap();
+    let conn = DatabaseConnection::open(&path).unwrap();
+    assert_eq!(conn.get_schema_version().unwrap().unwrap().version, 12);
     let left: i64 = conn
+        .get_db()
+        .unwrap()
         .conn()
-        .query_row("SELECT COUNT(*) FROM compiler_symbols", [], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'
+             AND name IN ('name_segment_vocab', 'external_edges', 'compiler_symbols')",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     assert_eq!(left, 0);
-    // The node table is untouched: readers of v9/v10 shards still read it.
-    const { assert!(codegraph::db::MIN_READABLE_SCHEMA_VERSION <= 10) };
-}
-
-#[test]
-fn external_edges_round_trip_and_restore_to_unresolved_references() {
-    let (_dir, _db, q) = setup();
-    q.insert_nodes(&[make_node("caller", "caller")]).unwrap();
-    let edges = [
-        external_edge("caller", "crates/dep-1.0.0", "from_str", 7),
-        external_edge("caller", "crates/dep-1.0.0", "to_string", 8),
-        external_edge("caller", "/work/linked", "trace", 9),
-        // Its source is not a node of this index: skipped.
-        external_edge("ghost", "crates/dep-1.0.0", "from_str", 1),
-    ];
-    assert_eq!(q.insert_external_edges(&edges).unwrap(), 3);
-    assert_eq!(
-        q.insert_external_edges(&edges).unwrap(),
-        0,
-        "duplicates ignored"
-    );
-
-    let out = q
-        .get_outgoing_external_edges(&["caller".to_string()])
-        .unwrap();
-    assert_eq!(out.len(), 3);
-    assert_eq!(out[0], edges[0]);
-    let into = q
-        .get_external_edges_into("crates/dep-1.0.0", Some("crates/dep-1.0.0#from_str"))
-        .unwrap();
-    assert_eq!(into.len(), 1);
-    let counts = q.count_external_edges().unwrap();
-    assert_eq!(counts[0].graph_key, "crates/dep-1.0.0");
-    assert_eq!(counts[0].edges, 2);
-
-    // The dependency graph went away: its edges become references again.
-    let restored = q
-        .restore_external_edges(&["crates/dep-1.0.0".to_string()])
-        .unwrap();
-    assert_eq!(restored, 2);
-    let names: Vec<String> = q
-        .get_unresolved_references()
-        .unwrap()
-        .into_iter()
-        .map(|r| {
-            format!(
-                "{} {} {}",
-                r.reference_name,
-                r.reference_kind.as_str(),
-                r.line
-            )
-        })
-        .collect();
-    assert_eq!(names.len(), 2);
-    assert!(
-        names.iter().any(|i| i == "dep::from_str calls 7"),
-        "{names:?}"
-    );
-    assert_eq!(q.get_all_external_edges().unwrap().len(), 1);
-
-    // Deleting the source node takes its external edges with it.
-    q.delete_file("a.ts").unwrap();
-    assert!(q.get_all_external_edges().unwrap().is_empty());
 }

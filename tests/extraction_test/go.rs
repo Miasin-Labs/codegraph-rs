@@ -41,7 +41,7 @@ func (s *Service) GetUser(id string) (*User, error) {
 
 // =============================================================================
 // describe('Go const/var extraction (grouped var + isExported)')
-// Ported from __tests__/extraction.test.ts (PR #1521 defects A + B).
+// (PR #1521 defects A + B)
 // =============================================================================
 
 #[test]

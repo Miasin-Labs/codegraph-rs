@@ -28,6 +28,7 @@
 pub mod callers;
 pub(crate) mod cargo;
 pub mod driver;
+mod lock;
 pub mod probe;
 pub mod query;
 pub mod store;
@@ -46,6 +47,14 @@ use crate::sync::background::BackgroundSync;
 const DEFAULT_SYNC_BUDGET: Duration = Duration::from_secs(1800);
 /// Default budget of one file's refresh.
 const DEFAULT_PROBE_BUDGET: Duration = Duration::from_secs(600);
+
+/// A file's content hash as the index computes it (lossy UTF-8, SHA-256).
+pub(crate) fn hash_file(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    Some(crate::utils::sha256_hex(
+        String::from_utf8_lossy(&bytes).as_bytes(),
+    ))
+}
 
 /// `.codegraph/mir/` of a project.
 pub fn mir_dir(project_root: &Path) -> PathBuf {
@@ -148,7 +157,7 @@ pub fn spawn_background_mir_sync(project_root: &Path) -> BackgroundSync {
     if crate::sync::background::background_disabled() {
         return BackgroundSync::Disabled;
     }
-    if crate::deps::store::StoreLock::is_held(&sync::lock_path(project_root)) {
+    if lock::StoreLock::is_held(&sync::lock_path(project_root)) {
         return BackgroundSync::AlreadyRunning;
     }
     let args = [

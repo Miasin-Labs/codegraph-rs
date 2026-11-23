@@ -135,7 +135,12 @@ async fn documents_link_rfcs_sections_and_features() {
             .all(|e| e.kind == EdgeKind::Contains)
     );
     let run = node(&cg, "run", NodeKind::Function);
-    assert!(cg.get_callees(&run.id, None).unwrap().is_empty());
+    assert!(
+        cg.get_outgoing_edges(&run.id)
+            .unwrap()
+            .iter()
+            .all(|e| e.kind != EdgeKind::Calls)
+    );
     cg.close();
 }
 
@@ -195,27 +200,36 @@ fn plain(output: &Output) -> String {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn cli_finds_and_shows_an_rfc_section() {
+async fn query_finds_and_reads_an_rfc_section() {
     let (_temp, root) = fixture().await;
-    let search = run_cli(&root, &["query", "drop check"]);
-    assert!(search.status.success());
-    let text = plain(&search);
-    let first = text
-        .lines()
-        .find(|line| line.starts_with("section") || line.starts_with("function"))
-        .unwrap_or_default();
-    assert!(
-        first.contains("Changes to the Drop-Check Rule"),
-        "first hit should be the section:\n{text}"
+    let found = run_cli(
+        &root,
+        &[
+            "query",
+            "SELECT n.kind, n.name, n.file_path, n.start_line FROM nodes_fts f \
+             JOIN nodes n ON n.rowid = f.rowid WHERE nodes_fts MATCH 'drop check' \
+             AND n.kind = 'section' ORDER BY rank LIMIT 1",
+        ],
     );
-
-    let shown = run_cli(&root, &["node", "Changes to the Drop-Check Rule"]);
-    assert!(shown.status.success());
-    let text = plain(&shown);
+    assert!(found.status.success(), "{}", plain(&found));
+    let text = plain(&found);
     assert!(
-        text.contains("text/1238-nonparametric-dropck.md:10"),
+        text.contains(
+            "section\tChanges to the Drop-Check Rule\ttext/1238-nonparametric-dropck.md\t10"
+        ),
         "{text}"
     );
+
+    let shown = run_cli(
+        &root,
+        &[
+            "query",
+            "SELECT file_text(file_path, start_line, end_line) FROM nodes \
+             WHERE name = 'Changes to the Drop-Check Rule'",
+        ],
+    );
+    assert!(shown.status.success());
+    let text = plain(&shown);
     assert!(
         text.contains("The drop-check rule no longer assumes parametricity."),
         "{text}"

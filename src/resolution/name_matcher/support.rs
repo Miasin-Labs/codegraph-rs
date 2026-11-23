@@ -101,14 +101,7 @@ pub(super) fn word_split_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"[\s._:/\\]+").expect("valid regex"))
 }
 
-/// Uppercase the first character (JS `charAt(0).toUpperCase() + slice(1)`).
-pub(super) fn capitalize_first(s: &str) -> String {
-    let mut chars = s.chars();
-    match chars.next() {
-        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
-        None => String::new(),
-    }
-}
+pub(super) use crate::utils::capitalize_first;
 
 /// Split a camelCase or PascalCase string into words.
 pub(super) fn split_camel_case(s: &str) -> Vec<String> {

@@ -1,10 +1,8 @@
+use codegraph::SyncResult;
 use codegraph::utils::validate_project_path;
-use codegraph::{ExternalScope, IndexResult, SyncResult};
 
 use super::{
-    BufRead,
     CodeGraph,
-    DEFAULT_SYNC_HOOKS,
     DIM,
     IndexOptions,
     IndexProgress,
@@ -27,23 +25,14 @@ use super::{
     info,
     io,
     is_initialized,
-    offer_watch_fallback,
     print_index_result,
     process,
     refuse_foreign_index,
-    remove_git_sync_hook,
     resolve_absolute,
     resolve_index_path,
     resolve_writable_project_path,
     run_index_all,
-    success,
-    warn,
-    yellow,
 };
-
-// =============================================================================
-// Commands
-// =============================================================================
 
 /// codegraph init [path]
 pub(crate) async fn cmd_init(path_arg: Option<&str>, force: bool, verbose: bool) {
@@ -61,10 +50,7 @@ pub(crate) async fn cmd_init(path_arg: Option<&str>, force: bool, verbose: bool)
                 project_path.display()
             ));
             clack_log_info("Use \"codegraph index\" to re-index or \"codegraph sync\" to update");
-            // try { offerWatchFallback } catch { /* non-fatal */ }
-            offer_watch_fallback(&project_path, false);
             clack_outro("");
-            super::super::projects::register_after_write(&project_path, false);
             return Ok(());
         }
 
@@ -77,19 +63,7 @@ pub(crate) async fn cmd_init(path_arg: Option<&str>, force: bool, verbose: bool)
         let totals = cg.get_stats().ok().map(|s| (s.node_count, s.edge_count));
         print_index_result(&result, Some(&project_path), totals);
 
-        // try { offerWatchFallback } catch { /* non-fatal */ }
-        offer_watch_fallback(&project_path, false);
-
-        super::super::projects::register_after_write(&project_path, false);
-        let _ = codegraph::deps::trigger::after_project_indexed(&project_path);
         super::super::mir::after_write(&project_path, true, false, true);
-        super::external::resolve_external_after_write(
-            &cg,
-            ExternalScope::AllUnresolved,
-            false,
-            verbose,
-        )
-        .await;
         cg.close();
         clack_outro("Done");
         Ok::<(), String>(())
@@ -101,85 +75,10 @@ pub(crate) async fn cmd_init(path_arg: Option<&str>, force: bool, verbose: bool)
     }
 }
 
-/// codegraph uninit [path]
-pub(crate) fn cmd_uninit(path_arg: Option<&str>, force: bool) {
-    // Deleting another checkout's index from a worktree nested in it would be
-    // the worst version of the borrowed-index mistake.
-    let project_path =
-        resolve_writable_project_path(path_arg).unwrap_or_else(|m| refuse_foreign_index(&m, false));
-
-    let body = || -> Result<(), String> {
-        if !is_initialized(&project_path) {
-            warn(&format!(
-                "CodeGraph is not initialized in {}",
-                project_path.display()
-            ));
-            return Ok(());
-        }
-
-        if !force {
-            // Confirm with user
-            print!(
-                "{}",
-                yellow(&format!(
-                    "{} This will permanently delete all CodeGraph data. Continue? (y/N) ",
-                    get_glyphs().warn
-                ))
-            );
-            let _ = io::stdout().flush();
-            let mut answer = String::new();
-            let _ = io::stdin().lock().read_line(&mut answer);
-            if answer.trim().to_lowercase() != "y" {
-                info("Cancelled");
-                return Ok(());
-            }
-        }
-
-        let cg = CodeGraph::open_sync(&project_path).map_err(|e| e.to_string())?;
-        cg.uninitialize().map_err(|e| e.to_string())?;
-
-        // Clean up any git sync hooks we installed (no-op if none / not a repo).
-        let removed = remove_git_sync_hook(&project_path, &DEFAULT_SYNC_HOOKS);
-        if !removed.installed.is_empty() {
-            let names: Vec<&str> = removed.installed.iter().map(|h| h.as_str()).collect();
-            info(&format!(
-                "Removed git {} sync hook{}",
-                names.join(", "),
-                if names.len() > 1 { "s" } else { "" }
-            ));
-        }
-
-        success(&format!(
-            "Removed CodeGraph from {}",
-            project_path.display()
-        ));
-        Ok(())
-    };
-
-    if let Err(msg) = body() {
-        error_msg(&format!("Failed to uninitialize: {msg}"));
-        process::exit(1);
-    }
-}
-
 /// codegraph index [path]
-pub(crate) async fn cmd_index(
-    path_arg: Option<&str>,
-    force: bool,
-    quiet: bool,
-    verbose: bool,
-    compiler: bool,
-) {
-    // `index` builds an index at the location the caller named — when a path is
-    // given explicitly it must NOT walk up to an initialized ancestor the way
-    // query commands do. That fallback silently rebuilt some ancestor's index
-    // (potentially a huge, unrelated one many directories up) and reported
-    // success, never saying it had ignored the requested path. Resolve an
-    // explicit path literally and, when it is not initialized, refuse and point
-    // at `init` for that exact path. A bare `index` (no path) keeps the
-    // subdirectory convenience of resolving the nearest initialized project
-    // (upstream #1524) — within this git checkout only: from a worktree nested
-    // in the main checkout it refuses rather than rebuild the main's index.
+pub(crate) async fn cmd_index(path_arg: Option<&str>, force: bool, quiet: bool, verbose: bool) {
+    // An explicit path is indexed where it is, never at an initialized
+    // ancestor; a bare `index` resolves the nearest index of this checkout.
     let project_path =
         resolve_index_path(path_arg).unwrap_or_else(|m| refuse_foreign_index(&m, false));
 
@@ -201,14 +100,12 @@ pub(crate) async fn cmd_index(
 
         let cg =
             CodeGraph::open(&project_path, &OpenOptions::default()).map_err(|e| e.to_string())?;
-        // An index built by an older extractor keeps its old nodes/edges for
-        // every unchanged file (the content hash matches), so extractor fixes
-        // never reach them. Rebuild from scratch, as `--force` would.
+        // An index built by an older extractor keeps its old nodes and edges
+        // for every unchanged file, so rebuild it from scratch.
         let stale = !force && cg.is_index_stale().unwrap_or(false);
         let force = force || stale;
 
         if quiet {
-            // Quiet mode: no UI, just run
             if force {
                 cg.clear().map_err(|e| e.to_string())?;
             }
@@ -222,18 +119,6 @@ pub(crate) async fn cmd_index(
             if !result.success {
                 process::exit(1);
             }
-            super::super::projects::register_after_write(&project_path, true);
-            let _ = codegraph::deps::trigger::after_project_indexed(&project_path);
-            super::external::resolve_external_after_write(&cg, index_scope(&result), true, false)
-                .await;
-            super::super::compiler::after_write(
-                &cg,
-                &project_path,
-                index_write(compiler, &result),
-                true,
-                false,
-            )
-            .await;
             super::super::mir::after_write(&project_path, true, true, false);
             cg.close();
             return Ok(());
@@ -244,7 +129,7 @@ pub(crate) async fn cmd_index(
         if force {
             cg.clear().map_err(|e| e.to_string())?;
             if stale {
-                clack_log_info("Index was built by an older extractor — re-extracting every file");
+                clack_log_info("Index was built by an older extractor; re-reading every file");
             } else {
                 clack_log_info("Cleared existing index");
             }
@@ -261,18 +146,6 @@ pub(crate) async fn cmd_index(
             process::exit(1);
         }
 
-        super::super::projects::register_after_write(&project_path, false);
-        let _ = codegraph::deps::trigger::after_project_indexed(&project_path);
-        super::external::resolve_external_after_write(&cg, index_scope(&result), false, verbose)
-            .await;
-        super::super::compiler::after_write(
-            &cg,
-            &project_path,
-            index_write(compiler, &result),
-            false,
-            verbose,
-        )
-        .await;
         super::super::mir::after_write(&project_path, true, false, verbose);
         cg.close();
         clack_outro("Done");
@@ -315,19 +188,7 @@ pub(crate) async fn cmd_sync(path_arg: Option<&str>, quiet: bool) {
                 })
                 .await
                 .map_err(|e| e.to_string())?;
-            super::super::projects::register_after_write(&project_path, true);
-            let _ = codegraph::deps::trigger::after_project_indexed(&project_path);
-            super::external::resolve_external_after_write(&cg, sync_scope(&result), true, false)
-                .await;
-            super::super::compiler::after_write(
-                &cg,
-                &project_path,
-                sync_write(&result),
-                true,
-                false,
-            )
-            .await;
-            super::super::mir::after_write(&project_path, sync_changed(&result), true, false);
+            after_sync(&project_path, &result);
             cg.close();
             return Ok(());
         }
@@ -352,48 +213,15 @@ pub(crate) async fn cmd_sync(path_arg: Option<&str>, quiet: bool) {
                 signal: None,
                 verbose: false,
                 dependency_scan: true,
-                external: None,
             })
             .await
         };
 
         progress.into_inner().stop();
         let result = result.map_err(|e| e.to_string())?;
+        report_sync(&result);
 
-        let total_changes = result.files_added + result.files_modified + result.files_removed;
-
-        if total_changes == 0 {
-            clack_log_info("Already up to date");
-        } else {
-            clack_log_success(&format!(
-                "Synced {} changed files",
-                format_number(total_changes as u64)
-            ));
-            let mut details: Vec<String> = Vec::new();
-            if result.files_added > 0 {
-                details.push(format!("Added: {}", result.files_added));
-            }
-            if result.files_modified > 0 {
-                details.push(format!("Modified: {}", result.files_modified));
-            }
-            if result.files_removed > 0 {
-                details.push(format!("Removed: {}", result.files_removed));
-            }
-            clack_log_info(&format!(
-                "{} {} {} nodes in {}",
-                details.join(", "),
-                get_glyphs().dash,
-                format_number(result.nodes_updated as u64),
-                format_duration(result.duration_ms)
-            ));
-        }
-
-        super::super::projects::register_after_write(&project_path, false);
-        let _ = codegraph::deps::trigger::after_project_indexed(&project_path);
-        super::external::resolve_external_after_write(&cg, sync_scope(&result), false, false).await;
-        super::super::compiler::after_write(&cg, &project_path, sync_write(&result), false, false)
-            .await;
-        super::super::mir::after_write(&project_path, sync_changed(&result), false, false);
+        super::super::mir::after_write(&project_path, changed(&result), false, false);
         cg.close();
         clack_outro("Done");
         Ok::<(), String>(())
@@ -407,46 +235,40 @@ pub(crate) async fn cmd_sync(path_arg: Option<&str>, quiet: bool) {
     }
 }
 
-/// The compiler layer's part after `index` (`--compiler` runs it).
-fn index_write(compiler: bool, result: &IndexResult) -> super::super::compiler::AfterWrite {
-    use super::super::compiler::AfterWrite;
-    if compiler {
-        AfterWrite::Explicit
-    } else {
-        AfterWrite::Index {
-            reindexed: result.files_indexed > 0,
-        }
+fn report_sync(result: &SyncResult) {
+    let total_changes = result.files_added + result.files_modified + result.files_removed;
+    if total_changes == 0 {
+        clack_log_info("Already up to date");
+        return;
     }
+    clack_log_success(&format!(
+        "Synced {} changed files",
+        format_number(total_changes as u64)
+    ));
+    let mut details: Vec<String> = Vec::new();
+    if result.files_added > 0 {
+        details.push(format!("Added: {}", result.files_added));
+    }
+    if result.files_modified > 0 {
+        details.push(format!("Modified: {}", result.files_modified));
+    }
+    if result.files_removed > 0 {
+        details.push(format!("Removed: {}", result.files_removed));
+    }
+    clack_log_info(&format!(
+        "{} {} {} nodes in {}",
+        details.join(", "),
+        get_glyphs().dash,
+        format_number(result.nodes_updated as u64),
+        format_duration(result.duration_ms)
+    ));
 }
 
-/// The compiler layer's part after `sync`.
-fn sync_write(result: &SyncResult) -> super::super::compiler::AfterWrite {
-    super::super::compiler::AfterWrite::Sync {
-        changed: sync_changed(result),
-    }
-}
-
-fn sync_changed(result: &SyncResult) -> bool {
+fn changed(result: &SyncResult) -> bool {
     result.files_added + result.files_modified + result.files_removed > 0
 }
 
-/// What an external pass after `index` examines: everything when files
-/// were (re)indexed, else only what changed reachable graphs call for.
-fn index_scope(result: &IndexResult) -> ExternalScope {
-    if result.files_indexed > 0 {
-        ExternalScope::AllUnresolved
-    } else {
-        ExternalScope::GraphChangesOnly
-    }
-}
-
-/// What an external pass after `sync` examines: the changed files'
-/// references (all of them when the sync had no list of changed files).
-fn sync_scope(result: &SyncResult) -> ExternalScope {
-    let changed = result.files_added + result.files_modified + result.files_removed;
-    match &result.changed_file_paths {
-        Some(paths) => ExternalScope::Files(paths.clone()),
-        None if changed > 0 => ExternalScope::AllUnresolved,
-        None => ExternalScope::GraphChangesOnly,
-    }
+/// What follows a quiet sync: the MIR layer catches up in the background.
+pub(super) fn after_sync(project_path: &std::path::Path, result: &SyncResult) {
+    super::super::mir::after_write(project_path, changed(result), true, false);
 }

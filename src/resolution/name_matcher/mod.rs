@@ -10,7 +10,6 @@ mod chains;
 mod constructed;
 mod dependency_names;
 mod exact;
-pub(crate) mod external;
 mod file;
 mod fuzzy;
 mod guess;
@@ -57,9 +56,8 @@ pub use rust_path::{
     rust_use_leaves,
 };
 
-use crate::resolution::call_target;
-use crate::resolution::php_classes::{self, StaticCall};
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
+use crate::resolution::{call_target, php_classes};
 
 /// Match all strategies in order of confidence
 pub fn match_reference(
@@ -92,10 +90,7 @@ pub fn match_reference(
     // PHP `Class::m()`: the method of that project class or of what it
     // inherits, never a namesake on another class.
     if let Some(call) = php_classes::static_call(reference, context) {
-        let StaticCall::Method(method) = call else {
-            return None;
-        };
-        return Some(ResolvedRef {
+        return call.map(|method| ResolvedRef {
             original: reference.clone(),
             target_node_id: method.id,
             confidence: 0.95,

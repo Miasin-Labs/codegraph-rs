@@ -1,8 +1,11 @@
 # codegraph-rs
 
-Code-intelligence engine: a tree-sitter symbol/call/type graph over a workspace,
-stored in SQLite, queried through a pipe-based DSL and exposed as an MCP server
-and a `codegraph` CLI.
+A project's code graph, read with SQL: a tree-sitter symbol/call/reference
+graph over a workspace plus rustc's MIR and LLVM IR facts, stored in SQLite
+and answered by `codegraph query "<SQL>"`. The CLI has four commands: `init`,
+`index`, `sync`, `query` (decided 2026-11-23: no MCP server, no other
+subcommands; a new capability is a SQL table, view or function).
+
 
 ## How this file is organized
 
@@ -15,22 +18,18 @@ rule); its evidence in `docs/evidence.md` under the same heading, linked as
 
 ## Workspace layout
 
-Two crates (`[workspace] members = ["analysis"]`):
-
-- **`codegraph-rs`** (root, lib name `codegraph`, edition 2024) — extraction
-  (tree-sitter, 12+ languages), SQLite persistence (`src/db/`), resolution,
-  the MCP server, the CLI, and the bridge to the analysis crate.
-  - bin: `src/bin/codegraph.rs` (CLI and `codegraph serve --mcp`).
-- **`codegraph-analysis`** (`analysis/`, edition 2024) — the pure analysis
-  library: CFG, dataflow, points-to, slicing, dominators, taint, complexity,
-  co-change, the DSL, and the concurrency lint (`analysis/src/concurrency.rs`).
-
-The root crate depends on `codegraph-analysis` (path dep).
+- **`codegraph-rs`** (root, lib name `codegraph`, edition 2024): extraction
+  (tree-sitter, 30+ languages), SQLite persistence (`src/db/`), resolution,
+  the MIR layer (`src/mir/`), flow graphs (`src/flow/`, `src/llvm/`), the
+  SQL surface (`src/sql.rs`) and the CLI (`src/bin/codegraph.rs`).
+- **`codegraph-py`** (`python/`): `codegraph_rs.query(path, sql)`, the same
+  SQL in process (pyo3).
+- `mir-driver/main.rs`: the rustc driver the MIR layer builds per toolchain.
 
 - **One native tree-sitter runtime per workspace** (the crate `links =
-  "tree-sitter"`; `analysis/` pins `=0.26.9`). Grammars needing `~0.20` go
-  through `[patch.crates-io]` → `vendor/tree-sitter-compat-0-20`; a grammar
-  bump must not add a second tree-sitter version.
+  "tree-sitter"`). Grammars needing `~0.20` go through `[patch.crates-io]` →
+  `vendor/tree-sitter-compat-0-20`; a grammar bump must not add a second
+  tree-sitter version.
 
 ## Build / test / lint (these are the CI gates — match them exactly)
 
@@ -45,48 +44,36 @@ cargo test --workspace
 
 - Format with **rustc-master**: `cargo +rustc-master fmt --all` (shaped by repo
   `rustfmt.toml` + global `~/.rustfmt.toml`).
-- For fast local iteration, scope to a crate: `cargo test -p codegraph-analysis`,
-  `cargo test -p codegraph-rs --lib`, `cargo build --bin codegraph`.
+- For fast local iteration: `cargo test -p codegraph-rs --lib`,
+  `cargo test --test <file>`, `cargo build --bin codegraph`.
 - Tests use real files (`tempfile`), real SQLite and spawned binaries; no
   mocks. Tests that mutate process env or cwd join their binary's lock
-  (`tests/installer_targets_test/support.rs::ENV_MUTEX`,
-  `tests/sync_test.rs::ENV_LOCK`: env writers write, watcher tests read).
+  (`tests/sync_test.rs::ENV_LOCK`).
 
 ## Architecture seams
 
-- **`src/analysis_bridge/`** materializes a `codegraph_analysis::graph::CodeGraph`
-  from the SQLite index (`build_analysis_graph(&QueryBuilder)`), mapping node
-  kinds → 6 analysis kinds (`mapping.rs::map_node_kind`; fields only with
-  `include_fields`) and the edge kinds. Snapshotted under `.codegraph/analysis/`
-  keyed by an index fingerprint. Every `codegraph analyze` subcommand goes
-  through it; the IR reports (`complexity|cfg|dataflow`, value-level
-  `slice|taint`) also re-parse files (`analyze_ir::parse_source`). Detail:
-  docs/architecture/analysis-bridge.md.
-- **MCP engine** (`src/mcp/`) holds an `Rc<crate::codegraph::CodeGraph>` (the
-  DB-backed graph). Note there are TWO `CodeGraph` types: `crate::codegraph::CodeGraph`
-  (root, SQLite-backed) and `codegraph_analysis::graph::CodeGraph` (in-memory,
-  analysis); the bridge converts the former to the latter.
+- **Build, then read.** `CodeGraph` (`src/codegraph.rs`) builds and syncs the
+  index (`init`/`index_all`/`sync`); `crate::sql::query` reads it on its own
+  read-only connection. Nothing reads through a `CodeGraph` instance.
+- **The SQL surface is the API** (`src/sql.rs`): table and column names,
+  the views (`calls`, `mir_bodies`, `mir_calls`) and the functions
+  (`file_text`, `flow`, `mir_graph`) are what agents write queries against;
+  renaming one breaks them. `--json` output (`SqlRows`) is camelCase.
 
 ## General invariants (all code)
 
-- **Time-boxed callers must never do unbounded work.** The prompt hook checks
-  the schema read-only (`db::database_schema_is_current`) and the vocabulary
-  state (`CodeGraph::segment_vocab_state`); MCP `get_code_graph` checks the
-  schema before opening a `projectPath` index. Anything short of
-  current/complete goes to `sync::background::spawn_background_sync` (a
-  detached `codegraph sync`; it only ever launches the `codegraph` CLI binary,
-  never the current test/server executable, and
-  `CODEGRAPH_NO_BACKGROUND_SYNC=1` keeps work inline). Per-open schema repair
-  (`repair_shared_schema_v9`) must stay cheap for the same reason, and
-  `rebuild_name_segment_vocab` must stay one transaction that ends by marking
-  the vocabulary complete. Evidence: docs/evidence.md#time-boxed-callers.
-- **Every `git` subprocess goes through `codegraph_analysis::git_env::git()`**
-  (`crate::git_env::git()` in the analysis crate), never `Command::new("git")`
-  — production code and tests alike. The helper drops git's own `git rev-parse
-  --local-env-vars` list; check with the suite run under `GIT_DIR=<decoy>/.git
-  GIT_INDEX_FILE=… GIT_WORK_TREE=…`. Evidence:
+- **A read never writes.** `crate::sql` opens the index read-only through
+  `db::ro` (`mode=ro` beside a live writer, else `immutable=1`; a plain
+  read-only open of a WAL database creates side files), accepts one statement
+  SQLite reports read-only, allows no further `ATTACH`, and interrupts the
+  statement at its deadline. Every write (index, sync, the MIR store) holds
+  the `.codegraph` file lock.
+- **Every `git` subprocess goes through `crate::git_env::git()`**, never
+  `Command::new("git")`: production code and tests alike. The helper drops
+  git's own `git rev-parse --local-env-vars` list; check with the suite run
+  under `GIT_DIR=<decoy>/.git GIT_INDEX_FILE=… GIT_WORK_TREE=…`. Evidence:
   docs/evidence.md#git-subprocesses.
-- **Runtime model**: both bins own one multi-thread Tokio runtime; parse and
+- **Runtime model**: the CLI owns one multi-thread Tokio runtime; parse and
   resolve run CPU kernels in bounded `spawn_blocking` `JoinSet`s and restore
   input order; SQLite writes stay on the owning thread; worker threads borrow
   the process runtime (`Handle::current()`) — never build a nested runtime.
@@ -94,16 +81,11 @@ cargo test --workspace
   `crate::codegraph::CodeGraph` are `!Send`): one per thread; background work
   opens its own instance. Writes across instances and processes are
   serialized by the `.codegraph` file lock, not Rust locks.
-- **The node cache is per instance** (`db/queries/statements/nodes/lookup.rs`):
-  only that instance's writes clear it, so a long-lived instance (MCP engine)
-  can serve a node the watcher changed in place; SQL-backed reads are fresh.
 - **`Db::transaction` is not panic-safe** (`db/connection.rs`): nested levels
   are `SAVEPOINT`s and an `Err` rolls back its level; a panic leaves it open.
-- **JSON output is API**: `src/types.rs` types serialize camelCase; agents
-  parse MCP and `--json` output, so a field rename is a breaking change.
-- **Reports state their own precision**: an analysis lacking data returns a
-  one-line capability note, never a silent empty result (`analyze_ir`
-  `granularity`, `analysis/src/partial.rs`).
+- **JSON output is API**: `codegraph query --json` (`SqlRows`, camelCase)
+  and `flow()`'s graph JSON are read by agents, so a field rename is a
+  breaking change.
 - **Recursive AST/graph walkers call `ensure_sufficient_stack`** at the
   recursion head — depth is bounded by input; a deep input otherwise aborts.
 - **Work run per declaration, reference, node or match must not be O(file).**
@@ -118,81 +100,40 @@ cargo test --workspace
   children, so never call it per child. Check a change with an old-vs-new
   index of a real corpus: the graph tables must stay byte-identical. Evidence:
   docs/evidence.md#per-item-work.
-- **Per-language behavior lives in static rules tables** (`cfg_rules.rs`,
-  `dataflow_rules.rs`, `concurrency_rules.rs`, `for_language(lang)`): add a
-  language there, not by branching in the walkers.
 - **No TypeScript parity.** Behaviour is Rust's own: no JS-semantics emulation
   (truthiness, UTF-16 lengths, `parseInt`/`toFixed`, `indexOf` offsets), no
   fields or shims kept "for parity", no "Ported from x.ts"/"TS:" comments. A
   comment explains the Rust code; numeric CLI args are typed clap args
   (garbage is a usage error, out-of-range values clamp).
 - **Shared helpers, not copies.** Epoch ms: `crate::utils::now_ms()`.
-  Installer targets with a JSON `mcpServers` object go through
-  `targets/shared.rs`; a target file holds only its paths, entry shape,
-  detection and leftovers. `tests/installer_targets_test/golden.txt` pins
-  every target's output (`CODEGRAPH_UPDATE_GOLDEN=1`).
-- **Tests that spawn the `codegraph` or MCP binary set `CODEGRAPH_HOME`**
-  (under `CARGO_TARGET_TMPDIR`) so they never touch the developer's atlas;
-  lib tests use explicit atlas paths.
+- **Tests that spawn the `codegraph` binary set `CODEGRAPH_HOME`** (under
+  `CARGO_TARGET_TMPDIR`) so the MIR driver builds and other per-user state
+  never touch the developer's home.
 
 ## Storage (SQLite)
 
 - **SQLite schema is versioned** (`src/db/schema.sql` +
-  `src/db/migrations.rs`, currently through v11: `compiler_symbols`). A schema
-  change must bump `schema_versions`, add an idempotent migration, treat new
-  columns as nullable (backfill on re-index), and update count/size pin tests
-  (`tests/db_test.rs`, `cli_tools_test`, `mcp_server_test`, atlas fixtures).
-  Readers of *another* graph (shards, linked indexes) accept
-  `MIN_READABLE_SCHEMA_VERSION..=CURRENT` (9..=11): a bump that only adds
-  project-side tables must not make every shard unreadable or rebuilt.
-- **Never write another project's `.codegraph/`.** Open other indexes through
-  `atlas::ro` (`mode=ro` only when `-wal`/`-shm` exist, else `immutable=1`; a
-  plain read-only open of a WAL DB creates them). Shards open
-  `mode=ro&immutable=1` (`ShardHandle`, `deps::shard_for`) and create no file.
+  `src/db/migrations.rs`). A schema change must bump `schema_versions`, add an
+  idempotent migration, treat new columns as nullable (backfill on re-index),
+  and update the count/size pin tests (`tests/db_test.rs`).
+- **Never write another checkout's `.codegraph/`.** A nested worktree finds
+  the main checkout's index walking up; `sync` and a bare `index` refuse it
+  (`path::resolve_writable_project_path`), `query` reads it without syncing.
 
-## MCP server
+## Query (`codegraph query`)
 
-Detail: docs/architecture/mcp-tools.md. History: docs/evidence.md#mcp-tools.
+- **One read-only statement per call** (`src/sql.rs`): SQLite decides
+  (`prepare` rejects a second statement, `Statement::readonly`), never a text
+  check of the SQL. Rows stop at `--limit` (`truncated`) or the deadline
+  (`timedOut`, with the rows read so far); a watchdog interrupts the statement.
+- **The CLI syncs before it reads** (`index/query.rs::sync_first`) when the
+  checkout owns the index; `--no-sync` reads it as it is.
+- **MIR rows say whether they are current**: the views compare the MIR store's
+  file hash with the index's (`current`); `flow()` answers a changed Rust
+  file by recompiling it (CLI) or from the syntax graph (`compile: false`, the
+  Python binding).
 
-- **12 tools by default** (`DEFAULT_MCP_TOOLS`, `registry/filters.rs`), on
-  every project; `arch, xref, paths, recall, projects, rules` are opt-in via
-  `CODEGRAPH_MCP_TOOLS`. Keep `server_instructions.rs` naming exactly the
-  default set. `diagnostics` and `rules` are the only non-read-only tools.
-- **No tool blocks unboundedly.** Long work (diagnostics, `rules score`) runs
-  detached; a call waits at most `wait` seconds and a later call picks it up;
-  `grep` has a deadline + byte budget and resumes with `nextCursor`.
-- **Source-emitting tools join `LEDGER_TOOLS`** (`service/execution.rs`),
-  honour the per-connection ledger (`explore_session`) and are understood by
-  `explore_session::emissions`; grep records apart
-  (`explore_session/grep.rs`) and never writes into the source ranges.
-- **Wire shape** (`ToolResult::into_mcp_projection`): a tool with an output
-  schema sends `structuredContent` + the same payload as compact JSON text.
-  The payload IS the token cost — no request echoes, ids or derivable fields.
-  Every field is declared in the schema (`additionalProperties: false`); a
-  miss is `notFound: true`; notices go in the payload (`output/notices.rs`).
-- **Every result is bounded** by `format::mcp_output_budget()` (24K chars;
-  `CODEGRAPH_MAX_OUTPUT_CHARS`): tools shape their own payloads (whole rows,
-  `truncated`, `nextCursor`); `cap_structured_content` is a last resort. The
-  CLI prints the unbounded human `text()`.
-- **Adding a tool**: route in `handlers.rs`, handler in its domain module,
-  schema in `registry/`, keep `tool_definition_json_has_stable_key_order`
-  green, functional test in `tests/mcp_tools_test.rs`
-  (docs/architecture/mcp-tools.md#adding-a-tool).
-- **Daemon and proxy** (docs/architecture/mcp-daemon.md): rmcp is the only
-  MCP implementation — direct stdio, daemon and fallback all serve one
-  `CodeGraphService` per connection; the Unix proxy only checks the hello
-  and forwards bytes, so protocol behaviour belongs in the service. A
-  checkout without its own `.codegraph/` runs direct (`resolve_daemon_root`).
-- **`UnixStream::from_std` runs inside `runtime.block_on`**
-  (`server/daemon.rs::serve_connection`); outside it panics and leaks the
-  client refcount. A cancelled call is never recorded in the session ledger.
-- **`tools/list` can change mid-session** (`refresh_tools` sends
-  `notify_tool_list_changed`): a project-dependent tool definition must
-  serialize identically when nothing changed.
-- The inference vulnerability engine (`vuln`/`verify_roles`, `analyze vuln`)
-  was deleted: recover it from git history, don't re-gate it.
-
-## Indexing, watcher and sync
+## Indexing and sync
 
 Detail: docs/architecture/sync.md.
 
@@ -200,16 +141,9 @@ Detail: docs/architecture/sync.md.
   read-and-parse stage on the blocking pool never touches the orchestrator; memory is
   bounded by `(PARSE_PIPELINE_DEPTH + 1) × FILE_IO_BATCH_SIZE` files. No
   default file-size cap (`DEFAULT_MAX_FILE_SIZE = 0`; `CODEGRAPH_MAX_FILE_SIZE`).
-- **Linux watches one non-recursive inotify per directory** from our own
-  ignore-aware walk (`sync/watcher.rs::watch_tree`, ≤`DEFAULT_MAX_DIR_WATCHES`);
-  notify's recursive mode would enter `node_modules`.
-- **The lock-busy `SyncResult` is load-bearing**
-  (`codegraph.rs::lock_failure_sync_result`, all zeros): the watcher reads it
-  as lock-unavailable and reschedules, so a real sync keeps
-  `files_checked > 0`. Pending-file pruning prefers a false "stale".
 - **A file is indexed once, at its real path**
   (`file_selection::is_indexable_existing_file`): a path through a symlink (dir
-  or file) is never indexed, in walk, git and watcher alike; the target is
+  or file) is never indexed, in walk and git alike; the target is
   indexed where it lives, or not at all if ignored. Evidence: docs/evidence.md#symlinks.
 
 ## Extraction
@@ -235,10 +169,8 @@ Detail: docs/architecture/extraction.md.
   `~const`, let-else, GATs, `gen` blocks etc. parse fine. Others: C/C++
   macro-confused `namespace`/`switch` "functions", Kotlin `fun interface`.
 - **Macro expansion is out of scope**: symbols a `macro_rules!` invocation
-  generates are never extracted (only the def and the call site; the compiler
-  layer adds them).
-- **`NodeKind` has 27 variants**; `Macro` and `Section` (Markdown heading)
-  map to `None` in `map_node_kind` — neither is callable analysis code.
+  generates are never extracted (only the def and the call site; rustc's MIR in `mir_bodies` has the
+  expanded code).
 - **Language additions pin sizes with count tests** (nodes/edges a fixture yields).
 - **Changing what extraction records bumps `EXTRACTION_VERSION`**
   (`src/extraction/extraction_version.rs`), e.g. Rust's compact `receiver`
@@ -253,11 +185,10 @@ Detail: docs/architecture/extraction.md.
 
 Detail: docs/architecture/resolution.md.
 
-- **Call rows say how sure they are** (`resolution/unresolved_calls.rs`,
-  `EdgeNote`): `confidence` + `resolvedBy` only on a guess (`Edge::guess`,
-  below `SURE_CONFIDENCE` 0.9); callees list `unresolved_refs` as written,
-  `external` vs `unknown`. Query time only.
-  Evidence: docs/evidence.md#call-confidence.
+- **Call edges say how sure they are**: `confidence` + `resolvedBy` in
+  `edges.metadata` only on a guess (`Edge::guess`, below `SURE_CONFIDENCE`
+  0.9; the `calls` view surfaces both); a reference that resolved nowhere
+  stays in `unresolved_refs` as written. Evidence: docs/evidence.md#call-confidence.
 - **A call lands only on what it can run** (`resolution/call_target.rs`):
   never an `import`/`export` binding, a field/constant/variable only from the
   caller's file or the import resolver (never PHP/Java), never another
@@ -285,9 +216,9 @@ Detail: docs/architecture/resolution.md.
   deterministic. Evidence: docs/evidence.md#nondeterministic-init.
 - **Synthesized edges have a fixed shape** (`callback_synthesizer/
   synthesizer.rs`): `Calls`, `provenance: Heuristic`, metadata `synthesizedBy`,
-  `via`, `registeredAt = "file:line"` — matched as strings in context, MCP
-  output and the compiler layer; rename all together. Synthesis is best
-  effort: an error is counted, never fails indexing (`resolver/persist.rs`).
+  `via`, `registeredAt = "file:line"` (the `calls` view's `synthesized_by`).
+  Synthesis is best effort: an error is counted, never fails indexing
+  (`resolver/persist.rs`).
 - **Python `super().m()` runs a base's `m`, never the caller's**
   (`resolution/python_super.rs`): bases depth first through project classes; a
   non-project base leaves it unresolved. Evidence: docs/evidence.md#python-super.
@@ -323,16 +254,14 @@ Detail: docs/architecture/resolution.md#rust-bare-names and following.
 - **Trait objects and bounded generics resolve to the trait declaration**
   (`resolvedBy: "trait-dispatch"`), never an implementation; implementations
   hang off it as `interface-impl` edges, ≤`MAX_RUST_IMPLEMENTATIONS` (64).
-  There is no third representation (the compiler layer judges the same edges).
+  There is no third representation.
 - **Receiver inference runs per reference**: anything it reads per file comes
   from per-file caches (`get_rust_use_leaves`, `get_rust_fn_local_uses`,
   `line_index.rs`). Evidence: docs/evidence.md#per-item-work.
 - **Dependency method names** (`src/resolution/rust_deps/`): built only with
-  `IndexOptions::dependency_scan` (CLI `init/index/sync`), never by MCP or
-  the hook; resolution only reads them. Bump the scanner version in
-  `rust_deps/store.rs` when `scan.rs` changes what it records; touch only
-  `.api` files in `deps/crates/`. `CODEGRAPH_RUST_DEPS=0` turns it off.
-
+  `IndexOptions::dependency_scan` (`init`/`index`/`sync`); resolution only
+  reads them. Bump the scanner version in `rust_deps/store.rs` when `scan.rs`
+  changes what it records. `CODEGRAPH_RUST_DEPS=0` turns it off.
 ## Resolution: PHP and Laravel
 
 Detail: docs/architecture/resolution.md#php-static-calls and following.
@@ -344,16 +273,6 @@ Detail: docs/architecture/resolution.md#php-static-calls and following.
   (`resolution/php_functions.rs`, refs marked `phpFunction`). A class or
   function the project doesn't define resolves to nothing in-project.
   Evidence: docs/evidence.md#php-receiver-types.
-- **Framework facts are model data, logic is separate**: Eloquent's facts
-  (`extends`/`method`/`forward`/`relation`/`factory`/`alias` rows) live in
-  `analyze/rules/models/data/php-laravel.tsv`, generated by `codegraph models
-  import-laravel <checkout>` (rules in `models/laravel/mod.rs`, never
-  hand-edited lists); `eloquent.rs` reads them via `ResolutionContext::models()`.
-  Forwarded calls are `calls` edges to the model with `dispatch: eloquent`.
-  Models load in layers: vendored (or `CODEGRAPH_MODELS_DIR`) →
-  `~/.codegraph/models/` → `.codegraph/models/`; a later row replaces one with
-  the same (role, namespace, type, name, arity, input, output).
-  `CODEGRAPH_MODELS=0` turns Eloquent off too. Evidence: docs/evidence.md#php-models-data.
 - **PHP type facts come from one parse per file** (`get_file_derived`
   "php-type-facts"); per reference only lookups.
 - **Laravel routes are read from the syntax tree**
@@ -361,92 +280,20 @@ Detail: docs/architecture/resolution.md#php-static-calls and following.
   ids hold the URI as written, so mounts never change them.
 - **A Laravel route's decorators are what runs around its action**: its
   middleware, then (`laravel/routes/actions.rs`, `post_extract`) the
-  controller's middleware (constructor, `authorizeResource`, `HasMiddleware`),
+  controller's middleware (constructor, `authorizeResource`, `HasMiddleware`) and
   `authorize:Request` (a FormRequest whose `authorize()` checks more than a
-  login) and `bind:$param` (implicit model binding from the whole table). Rules
-  read them through `entry-not`/`entry-binds`. Evidence: docs/evidence.md#laravel-idor-rule.
+  login). Implicit model binding is not recorded: it needs to know which
+  classes are Eloquent models.
 - **PHP member access is `reads`/`writes`, resolved only by the receiver's type**
-  (`languages/php/accesses.rs`, `name_matcher/receiver/php/access.rs`): a
-  lineage `field`, then on a model a relation method or the migration column
-  `table::col`; untyped → nothing. Eloquent attributes (`$fillable`/`$guarded`/
-  `$hidden`/`$casts`, `@property`, accessors) and promoted ctor params are
-  `field` nodes; mass assignment writes per array-literal key, else the model
-  with `massAssignment: true`. `Auth::user()`/`auth()->user()`/`$request->user()`
-  are the `config/auth.php` user model. Evidence: docs/evidence.md#php-property-access.
-
-## Analysis crate (CFG, IR, dataflow)
-
-Detail: docs/architecture/analysis-ir.md.
-
-- **Every CFG passes `FunctionCfg::validate()`** (`analysis/src/cfg/validate.rs`;
-  `build_cfg` debug-asserts it). Check builder changes on real corpora, not
-  just fixtures. Evidence: docs/evidence.md#cfg-validation.
-- **IR: `IrFunction.params` and a method call's `args` exclude the
-  receiver** (it lives in `receiver` fields); every op has a span
-  (`IrFunction.spans`, the index's call-edge key).
-- **Points-to binds a call only when exactly one same-named target fits**
-  (`points_to/binding.rs`); unknown syntax becomes a synthetic
-  `<kind>(children…)` call, never dropped.
-- **The DSL planner hoists filters only past `Callers`/`Callees`/`Depth`**
-  (`analysis/src/dsl/plan.rs::can_swap_filter_with`); label-constrained
-  expansions such as `ReachableVia` stay off that list.
-- **Interprocedural taint summaries** (`taint_flow/program.rs`): rule-free
-  summaries are shared only where a rule has no marks; several targets are a
-  union flagged `guessed`.
-
-## Dependencies (shards, toolchain, rustdoc)
-
-Detail: docs/architecture/dependencies.md.
-
-- **One read-only shard per dependency version** under
-  `codegraph_home()/deps/<ecosystem>/<name>-<version>/`; built in a `.tmp-`
-  sibling and renamed into place, one `flock` per shard. `gc` removes only
-  directories holding a `meta.json`; never touch other passes' files there.
-- **Only the CLI builds** (`index`/`init`/`sync` → one detached `deps build
-  --background`); never MCP or the prompt hook; never the network.
-  `CODEGRAPH_DEPS=0`, `CODEGRAPH_NO_BACKGROUND_SYNC=1`.
-  Evidence: docs/evidence.md#dependency-graphs.
-- **The toolchain shard is the ONE representation of std/core/alloc**
-  (`deps/toolchain.rs`), used by the external pass, taint and beliefs alike.
-- **rustdoc API indexes fail closed**: only `SUPPORTED_FORMAT_VERSIONS` are
-  read; a failing crate's `error` is recorded so it is not retried.
-- **Version stamps**: bump `SUMMARY_VERSION` (dependency taint summaries)
-  when lowering, engine or stored facts change; std gets no summaries (raw
-  pointers/intrinsics) — it stays a library call.
-- **A transitive Composer package the project reaches is direct**: one it names
-  (imports, `\A\B`), or one holding an ancestor/trait of such a class, read from
-  `vendor/` class heads (`deps::project::mark_imported_composer_packages`).
-  Evidence: docs/evidence.md#composer-ancestors.
-
-## Cross-graph (atlas, external resolution, federation)
-
-Detail: docs/architecture/federated-graph.md; evidence: docs/evidence.md#cross-graph.
-
-- **The atlas** (`src/atlas/`, `atlas.db`) is written only by CLI
-  `init`/`index`/`sync`/`projects` in one `BEGIN IMMEDIATE` transaction
-  (contention skipped, never waited out). MCP never writes it.
-- **The external pass only reads `unresolved_refs`** and writes
-  `external_edges`; in-project edges and results stay untouched
-  (`ResolutionContext::foreign_types()` is `None` in-project). Exactly one
-  target or nothing. Never from MCP or the hook. `CODEGRAPH_EXTERNAL=0`.
-- **A graph with a rustdoc API index answers from it alone**
-  (`external/rust/api.rs`); bump `EXTERNAL_RESOLUTION_VERSION` when what the
-  pass produces changes.
-- **Federation never resolves** (`src/federation/`): one `GraphSet` per call
-  opens other graphs read-only under one `Deadline`; an unavailable target is
-  shown, never an error. Tests inject `ToolHandler::set_federation_options`
-  instead of env.
-
-## Compiler layer (rust-analyzer SCIP)
-
-Detail: docs/architecture/compiler-layer.md; evidence: docs/evidence.md#compiler-layer.
-
-- **Opt-in and CLI-only** (`src/compiler/`, `compiler-sync`, `index
-  --compiler`): never MCP, the watcher or the hook. Output replaced only by a
-  successful run; a document applies only while its file is unchanged.
-- **The compiler wins**: confirmed/corrected/refuted edges keep the
-  tree-sitter target in metadata; `compilerOnly` edges are dropped on
-  re-extraction. `CODEGRAPH_COMPILER=0` turns it off.
+  (`languages/php/accesses.rs`, `name_matcher/receiver/php/access.rs`): the
+  `field` the class lineage declares; untyped or undeclared → nothing. Eloquent
+  attributes (`$fillable`/`$guarded`/`$hidden`/`$casts`, `@property`,
+  accessors) and promoted ctor params are `field` nodes.
+  `Auth::user()`/`auth()->user()`/`$request->user()` are the
+  `config/auth.php` user model. Evidence: docs/evidence.md#php-property-access.
+- **No Eloquent semantics**: a call a class does not declare (`Model::where`,
+  `$query->active()` of `scopeActive`, relations, factories, mass assignment)
+  resolves to nothing; there are no library models or type facts.
 
 ## MIR layer (rustc control-flow graphs)
 
@@ -459,10 +306,9 @@ Detail: docs/architecture/mir-layer.md; evidence: docs/evidence.md#mir-layer.
   target` and `probe-target`, never the project's `target/`; it is built from
   `mir-driver/main.rs` (no dependencies) per toolchain stamp (the
   `librustc_driver` file, not `rustc -vV`).
-- **On for every cargo project, CLI-only**: `init`/`index`/`sync` start a
-  detached `codegraph mir sync` (`mir::layer_enabled`); never MCP, the
-  watcher or the hook. `codegraph mir off` (`.codegraph/mir.off`) or
-  `CODEGRAPH_MIR=0` turns it off.
+- **On for every cargo project**: `init`/`index`/`sync` (and the sync before a
+  `query`) start a detached hidden `codegraph mir sync` (`mir::layer_enabled`).
+  A `.codegraph/mir.off` file or `CODEGRAPH_MIR=0` turns it off.
 
 - **The driver states what the source view needs** (`mir-driver/main.rs`,
   `facts: 1`): drop-flag switches, desugarings (`?`, `for`, `.await`), a
@@ -470,75 +316,29 @@ Detail: docs/architecture/mir-layer.md; evidence: docs/evidence.md#mir-layer.
   environment (else the trait method plus `impls`). `flow/tidy.rs` reads
   these; text heuristics only where a graph lacks them. A file in no cargo
   target is compiled on its own (`mir/probe.rs::standalone`).
-- **Callers from the compiler** (`mir/callers.rs`, store `calls` rows written
-  with each body): a dispatched call counts for every implementation, marked;
-  rows from a changed file are never answered, only named. Bump
+- **Calls from the compiler** (store `calls` rows written with each body,
+  the `mir_calls` view): a dispatched call counts for every implementation,
+  marked `dyn`/`generic`; rows of a changed file carry `current = 0`. Bump
   `STORE_VERSION` when a row's meaning changes.
 
-## Control-flow graphs (`codegraph flow`)
+## Control-flow graphs (`flow()`)
 
 Detail: docs/architecture/flow.md; evidence: docs/evidence.md#control-flow-graphs.
 
 - **One graph type and one source view for every compiler** (`flow/graph.rs`,
   `flow/tidy.rs`): MIR (Rust), LLVM IR (C/C++), else the syntax graph
-  (`flow/syntax/`), whose `source` names why. The JSON is what codeflow
-  renders: a field change is an API change for it.
+  (`flow/syntax/`), whose `source` names why. The JSON is what agents read
+  through `flow()`: a field change is an API change.
 - **An ambiguous name is an error listing every candidate**, never a pick
   (`FlowError::Ambiguous`); a Rust name rustc does not match is retried by
   its definition line from the index.
 
-## LLVM IR (C/C++ graphs, recursion)
+## LLVM IR (C/C++ graphs)
 
 Detail: docs/architecture/llvm.md; evidence: docs/evidence.md#llvm-ir-cc-graphs-recursion.
 
 - **A C/C++ graph is the file compiled as its build compiles it**
   (`llvm/compile.rs`): its `compile_commands.json` argv minus launchers
   (`sccache c++` → `c++`), outputs, `-O`/`-g`/`-W`, then clang `-O0 -g`, the
-  raw graph from the IR (`llvm/ir.rs`); CLI-only, every subprocess bounded.
-
-## Bug finding (`codegraph analyze`)
-
-Detail: docs/architecture/analyze.md (and compiler-detector.md).
-
-- **Findings are leads, not proofs**; confidence is a measured precision or
-  a belief's strength. A finding is dropped by `codegraph: ignore <rule-id>`
-  on its line or the line above (`bugs::suppressed_at`).
-- **Rules are kept only if they discriminate**: measured with
-  `tools/bugbench/` (fire near a RustSec fix, not in fixed code; Juliet/OWASP
-  precision). Evidence: docs/evidence.md#rules-engine.
-- **Every YAML rule carries `examples: {bad, good}`**, run by `--check` with
-  no index; built-ins (`rules/builtin/*.yaml`) are tested by
-  `rules_builtin_examples_pass`. Skill: `.claude/skills/rule-author/SKILL.md`.
-- **Verdicts outlive sweeps** (`rules/verdicts/`): a finding's id hashes rule +
-  file + enclosing function + the reported code without whitespace (never the
-  line); `findings judge <id> tp|fp|wontfix` stores it in
-  `~/.codegraph/findings.db` keyed by git remote; sweeps hide fp/wontfix unless
-  `--all`; precision comes from `findings stats`, never from rule YAML (rules
-  carry `provenance` only). Evidence: docs/evidence.md#finding-verdicts.
-- **`entry-binds: CAPTURE`** counts only routes of the function itself with a
-  `bind:<capture>` decorator; framework semantics stay in extractors, never in
-  the engine.
-- **Unresolved or unknown = NOT reached** (`bugs/reach.rs`); `resolves-to`
-  sees an unresolved call as `<unresolved>`.
-- **Taint sweeps are bounded** (`BugsOptions::taint_budget`: ops, steps,
-  source bytes, a deadline); spent → partial results + a `skipped` note.
-- **External tools stay opt-in**: Miri and CodeQL are CLI-only (never MCP or
-  the hook); the compiler detector is never in the default set (it builds).
-  Every run is a bounded subprocess (process group killed at a deadline); an
-  inconclusive Miri run is never clean. Tests never run cargo-fuzz.
-- **CodeQL license**: only on open-source code, for research, or to
-  test/demonstrate it — never on the user's private repos
-  (`~/RustProjects/tools/*` etc.).
-- **Bump `OBSERVE_VERSION`** (ecosystem beliefs) when observation changes.
-
-## Tool history and cross-session memory
-
-Detail: docs/architecture/history.md.
-
-- **A separate, global, redacted DB** (`~/.codegraph/history.db`, 0600),
-  never the per-project schema. `ToolEvent::from_raw` is the only way to
-  build a row and redacts before deriving anything. It stores no prompts,
-  outputs or file contents.
-- **The hook and MCP only read**; ingest is a detached, budgeted
-  `history ingest --incremental`. Every read path opens through `atlas::ro`
-  and creates no file. `CODEGRAPH_HISTORY=0` turns it off.
+  raw graph from the IR (`llvm/ir.rs`); only when `flow()` may compile (the
+  CLI), every subprocess bounded.

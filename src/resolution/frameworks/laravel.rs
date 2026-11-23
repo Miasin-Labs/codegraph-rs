@@ -1,17 +1,10 @@
 //! Laravel Framework Resolver
 //!
 //! Handles Laravel-specific patterns for reference resolution.
-//! Ported from `src/resolution/frameworks/laravel.ts`.
 
 pub(crate) mod auth;
-pub(crate) mod eloquent;
 mod routes;
 
-use std::sync::LazyLock;
-
-use regex::Regex;
-
-use crate::resolution::php_classes::{self, StaticCall};
 use crate::resolution::types::{
     FrameworkExtractionResult,
     FrameworkResolver,
@@ -21,16 +14,12 @@ use crate::resolution::types::{
 };
 use crate::types::{Language, Node};
 
-static MODEL_CALL_CLAIM_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:self|static|parent|\\?[A-Za-z_]\w*(?:\\[A-Za-z_]\w*)+)::\w+$").unwrap()
-});
-
 const LARAVEL_HELPERS: &[&str] = &[
     "route", "view", "config", "env", "app", "abort", "redirect", "response", "request", "session",
     "url", "asset", "mix",
 ];
 
-/// Laravel framework resolver (TS `laravelResolver`).
+/// Laravel framework resolver.
 pub struct LaravelResolver;
 
 impl FrameworkResolver for LaravelResolver {
@@ -48,14 +37,10 @@ impl FrameworkResolver for LaravelResolver {
     }
 
     /// `Class@method` route refs name no declared symbol, so resolveOne's
-    /// pre-filter would drop them before resolve() runs (Pattern 3). Claim them —
-    /// same hook the django ORM / Rails routing work needed. So does an
-    /// Eloquent call whose class the pre-filter can't read as a name
-    /// (`static::where`, `\App\Models\User::find`).
-    /// So does an instance call, which may be Eloquent's on a typed receiver
-    /// (`$contact->tasks()->findOrFail`, `$query->active()` of `scopeActive`).
+    /// pre-filter would drop them before resolve() runs (Pattern 2). Claim them —
+    /// same hook the django ORM / Rails routing work needed.
     fn claims_reference(&self, name: &str) -> bool {
-        routes::is_handler_ref(name) || MODEL_CALL_CLAIM_RE.is_match(name) || name.contains('.')
+        routes::is_handler_ref(name)
     }
 
     fn resolve(
@@ -65,20 +50,13 @@ impl FrameworkResolver for LaravelResolver {
     ) -> Option<ResolvedRef> {
         let name = reference.reference_name.as_str();
 
-        // Pattern 1: Model::method() - Eloquent static calls
-        if let Some(StaticCall::Undeclared(lineage)) = php_classes::static_call(reference, context)
-        {
-            let (_, method) = name.rsplit_once("::")?;
-            return eloquent::resolve_model_call(reference, method, &lineage, context);
-        }
-
-        // Pattern 2: Helper function calls - route(), view(), config()
+        // Pattern 1: Helper function calls - route(), view(), config()
         if LARAVEL_HELPERS.contains(&name) {
             // These are Laravel helpers - external
             return None;
         }
 
-        // Pattern 3: route handlers
+        // Pattern 2: route handlers
         routes::resolve_handler(reference, context)
     }
 

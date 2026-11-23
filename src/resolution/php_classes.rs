@@ -9,11 +9,9 @@ use std::sync::{Arc, LazyLock};
 
 use regex::Regex;
 
-use super::import_resolver::extract_import_mappings;
 use super::line_index::LineStarts;
 use super::strip_comments::{CommentLang, strip_comments_for_regex};
 use super::types::{ImportMapping, ResolutionContext, UnresolvedRef};
-use crate::analyze::rules::models::ModelLanguage;
 use crate::types::{EdgeKind, Language, Node, NodeKind};
 
 static NAMESPACE_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -41,23 +39,10 @@ pub(crate) enum ClassName {
 /// A class with what it inherits from inside the project, in method
 /// lookup order: the class, the traits it uses (and theirs), then its
 /// parent and the parent's traits, and so on. `external_parent` is the
-/// first ancestor the project does not define; `external_traits` the
-/// traits members use that the project does not define, in lookup order.
+/// first ancestor the project does not define.
 pub(crate) struct Lineage {
     pub(crate) members: Vec<Node>,
     pub(crate) external_parent: Option<String>,
-    pub(crate) external_traits: Vec<String>,
-}
-
-/// What a PHP `Scope::m()` call runs.
-pub(crate) enum StaticCall {
-    Method(Box<Node>),
-    /// `m` is not declared on the project class or what it inherits from
-    /// in the project.
-    Undeclared(Lineage),
-    /// The class is not a project class, or not known at all
-    /// (`$class::m()`).
-    Unknown,
 }
 
 #[derive(Default)]
@@ -215,29 +200,12 @@ pub(crate) fn resolve_class_name(
         matches.retain(|node| node.file_path == file);
     }
     match matches.len() {
-        0 => Some(ClassName::External(
-            global_alias(&qualified, context).unwrap_or(qualified),
-        )),
+        0 => Some(ClassName::External(qualified)),
         1 => matches
             .pop()
             .map(|class| ClassName::Project(Box::new(class))),
         _ => None,
     }
-}
-
-/// The class a global name no class answers is an alias of (Laravel's
-/// `AliasLoader`: `DB`, `Log` in a file with no namespace or import), by the
-/// loaded models' `alias` facts.
-fn global_alias(qualified: &str, context: &dyn ResolutionContext) -> Option<String> {
-    if qualified.contains('\\') {
-        return None;
-    }
-    context
-        .models()?
-        .language(ModelLanguage::Php)?
-        .facts
-        .alias(qualified)
-        .map(str::to_string)
 }
 
 /// The fully qualified name `written` denotes in `file` at `line`: `\A\B`
@@ -282,49 +250,11 @@ fn qualify(
     }
 }
 
-/// The parent class and the traits that the declaration of the class or
-/// trait `name` in the PHP `source` names, fully qualified — read from the
-/// text alone (a vendor file outside any index).
-pub(crate) fn declared_ancestors(source: &str, name: &str) -> Vec<String> {
-    static DECLARATION_RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\b(?:class|trait)\s+([A-Za-z_]\w*)").expect("valid declaration regex")
-    });
-    let source = strip_comments_for_regex(source, CommentLang::Php);
-    let Some(at) = DECLARATION_RE
-        .captures_iter(&source)
-        .find(|captures| captures[1].eq_ignore_ascii_case(name))
-        .and_then(|captures| captures.get(0))
-    else {
-        return Vec::new();
-    };
-    let declaration = &source[at.start()..];
-    let (header, body) = declaration.split_once('{').unwrap_or((declaration, ""));
-    let imports = extract_import_mappings("", &source[..at.start()], Language::Php);
-    let namespace = || {
-        NAMESPACE_RE
-            .captures(&source)
-            .map(|captures| captures[1].to_string())
-    };
-    EXTENDS_RE
-        .captures(header)
-        .map(|captures| captures[1].to_string())
-        .into_iter()
-        .chain(TRAIT_USE_RE.captures_iter(body).flat_map(|captures| {
-            captures[1]
-                .split(',')
-                .map(|name| name.trim().to_string())
-                .collect::<Vec<_>>()
-        }))
-        .map(|written| qualify(&written, &imports, namespace))
-        .collect()
-}
-
 /// `class` and what it inherits from in the project; see [`Lineage`].
 pub(crate) fn lineage(class: Node, context: &dyn ResolutionContext) -> Lineage {
     let mut lineage = Lineage {
         members: Vec::new(),
         external_parent: None,
-        external_traits: Vec::new(),
     };
     let mut seen = HashSet::new();
     let mut next = Some(class);
@@ -357,15 +287,8 @@ fn add_traits(
     lineage: &mut Lineage,
 ) {
     for name in traits {
-        let used = match resolve_class_name(name, file, line, context) {
-            Some(ClassName::Project(used)) => used,
-            Some(ClassName::External(used)) => {
-                if !lineage.external_traits.contains(&used) {
-                    lineage.external_traits.push(used);
-                }
-                continue;
-            }
-            None => continue,
+        let Some(ClassName::Project(used)) = resolve_class_name(name, file, line, context) else {
+            continue;
         };
         if !seen.insert(used.id.clone()) {
             continue;
@@ -479,12 +402,13 @@ pub(crate) fn find_declared(
 }
 
 /// A PHP `Scope::m()` call (`None` for any other reference, a chain
-/// `A::b().c` included): what it runs. `self::`/`static::` name the
+/// `A::b().c` included): the project method it runs (`Some(None)`: none,
+/// or the class is not a project class). `self::`/`static::` name the
 /// enclosing class, `parent::` its parent; `$class::m()` is unknown.
 pub(crate) fn static_call(
     reference: &UnresolvedRef,
     context: &dyn ResolutionContext,
-) -> Option<StaticCall> {
+) -> Option<Option<Node>> {
     if reference.language != Language::Php || reference.reference_kind != EdgeKind::Calls {
         return None;
     }
@@ -503,13 +427,9 @@ pub(crate) fn static_call(
         _ => return None,
     };
     let Some(ClassName::Project(class)) = class else {
-        return Some(StaticCall::Unknown);
+        return Some(None);
     };
-    let lineage = lineage(*class, context);
-    Some(match find_method(&lineage, method, context) {
-        Some(method) => StaticCall::Method(Box::new(method)),
-        None => StaticCall::Undeclared(lineage),
-    })
+    Some(find_method(&lineage(*class, context), method, context))
 }
 
 fn is_identifier(text: &str) -> bool {

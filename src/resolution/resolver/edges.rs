@@ -20,16 +20,7 @@ impl ReferenceResolver {
                 {
                     kind = EdgeKind::Implements;
                 }
-                // A call that names how it dispatches (Eloquent forwarding
-                // `Model::find()` to the model's query) runs on the class
-                // rather than constructing it.
-                let dispatched = resolved_ref
-                    .original
-                    .metadata
-                    .as_ref()
-                    .is_some_and(|metadata| metadata.contains_key("dispatch"));
                 if kind == EdgeKind::Calls
-                    && !dispatched
                     && let Some(target_node) = self.get_node_by_id(&resolved_ref.target_node_id)
                     && (target_node.kind == NodeKind::Class
                         || target_node.kind == NodeKind::Struct

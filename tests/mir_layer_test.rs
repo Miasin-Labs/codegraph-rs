@@ -261,7 +261,7 @@ fn a_sync_stores_every_body_and_an_edited_file_is_recompiled_alone() {
 }
 
 #[test]
-fn the_cli_syncs_and_shows_a_body_as_json() {
+fn the_cli_syncs_and_query_reads_the_graphs() {
     let Some(_) = options() else { return };
     let project = fixture();
     let root = project.path();
@@ -280,38 +280,25 @@ fn the_cli_syncs_and_shows_a_body_as_json() {
         );
         String::from_utf8(output.stdout).unwrap()
     };
+    let rows = |sql: &str| {
+        let answer: serde_json::Value =
+            serde_json::from_str(&run(&["query", "--no-sync", "--json", sql])).unwrap();
+        answer["rows"].clone()
+    };
     run(&["init", "."]);
     let outcome: serde_json::Value =
         serde_json::from_str(&run(&["mir", "sync", "--json", "."])).unwrap();
     assert_eq!(outcome["status"]["status"], "ran", "{outcome}");
-    let graph: serde_json::Value =
-        serde_json::from_str(&run(&["mir", "show", "helper", "--json"])).unwrap();
+
+    let graph = rows("SELECT flow('src/other.rs', 'helper')");
+    let graph: serde_json::Value = serde_json::from_str(graph[0][0].as_str().unwrap()).unwrap();
     assert_eq!(graph["function"], "mirfix::other::helper");
     assert_eq!(graph["line"], 1);
-    assert!(
-        graph["blocks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|block| block["id"].is_u64())
+    assert!(!graph["blocks"].as_array().unwrap().is_empty());
+    assert_eq!(
+        rows("SELECT count(DISTINCT path), sum(current = 0) FROM mir_bodies"),
+        serde_json::json!([[2, 0]])
     );
-    let status: serde_json::Value =
-        serde_json::from_str(&run(&["mir", "status", "--json"])).unwrap();
-    assert_eq!(status["files"], 2);
-    assert_eq!(status["filesChanged"], 0);
-
-    // `mir off` removes the store and keeps the layer off until a sync.
-    run(&["mir", "off", "."]);
-    assert!(!root.join(".codegraph/mir").exists());
-    let status: serde_json::Value =
-        serde_json::from_str(&run(&["mir", "status", "--json"])).unwrap();
-    assert_eq!(status["enabled"], false);
-    let outcome: serde_json::Value =
-        serde_json::from_str(&run(&["mir", "sync", "--json", "."])).unwrap();
-    assert_eq!(outcome["status"]["status"], "ran", "{outcome}");
-    let status: serde_json::Value =
-        serde_json::from_str(&run(&["mir", "status", "--json"])).unwrap();
-    assert_eq!(status["enabled"], true);
 }
 
 #[test]

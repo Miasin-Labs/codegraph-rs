@@ -1,7 +1,7 @@
 //! Read-only SQL over a project's index: one query surface for agents.
 //!
 //! A statement runs on its own read-only connection to `.codegraph/codegraph.db`
-//! ([`crate::atlas::ro`]: it creates no file), with the MIR store attached as
+//! ([`crate::db::ro`]: it creates no file), with the MIR store attached as
 //! `mir` when the project has one. Temporary views name what agents ask for
 //! most ([`VIEWS`]); SQL functions read what the tables only point at
 //! (`file_text`, `flow`, `mir_graph`). A statement must be one read-only
@@ -285,13 +285,13 @@ fn open(project_root: &Path, compile: bool) -> Result<Connection, SqlFailure> {
     let busy = Duration::from_secs(2);
     let setup =
         |error: SqlError| SqlFailure::Sql(format!("opening the index: {}", message(&error)));
-    let conn = crate::atlas::ro::open_read_only(&index, busy).map_err(setup)?;
+    let conn = crate::db::ro::open_read_only(&index, busy).map_err(setup)?;
     register_functions(&conn, project_root, compile).map_err(setup)?;
     conn.execute_batch(VIEWS).map_err(setup)?;
     let mir = crate::mir::store::db_path(project_root);
     let mut attached = 0;
     if mir.is_file() {
-        crate::atlas::ro::attach_read_only(&conn, &mir, "mir").map_err(setup)?;
+        crate::db::ro::attach_read_only(&conn, &mir, "mir").map_err(setup)?;
         conn.execute_batch(MIR_VIEWS).map_err(setup)?;
         attached = 1;
     }

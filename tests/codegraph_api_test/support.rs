@@ -2,14 +2,7 @@ pub(crate) use std::fs;
 pub(crate) use std::path::Path;
 pub(crate) use std::time::{Duration, Instant};
 
-pub(crate) use codegraph::{
-    CodeGraph,
-    IndexOptions,
-    NodeKind,
-    SearchOptions,
-    Severity,
-    WatchOptions,
-};
+pub(crate) use codegraph::{CodeGraph, IndexOptions, NodeKind, Severity};
 pub(crate) use tempfile::TempDir;
 
 pub(crate) fn write(path: &Path, content: &str) {
@@ -30,7 +23,7 @@ pub(crate) async fn setup_indexed(root: &Path) -> CodeGraph {
 }
 
 pub(crate) fn git(cwd: &Path, args: &[&str]) {
-    let status = codegraph_analysis::git_env::git()
+    let status = codegraph::git_env::git()
         .args([
             "-c",
             "core.hooksPath=/dev/null",
@@ -50,7 +43,7 @@ pub(crate) fn git(cwd: &Path, args: &[&str]) {
 }
 
 pub(crate) fn git_stdout(cwd: &Path, args: &[&str]) -> String {
-    let out = codegraph_analysis::git_env::git()
+    let out = codegraph::git_env::git()
         .args(args)
         .current_dir(cwd)
         .output()
@@ -75,19 +68,29 @@ pub(crate) async fn setup_git_indexed(root: &Path) -> CodeGraph {
     cg
 }
 
-pub(crate) fn search_count(cg: &CodeGraph, query: &str) -> usize {
-    cg.search_nodes(query, None).unwrap().len()
+/// The nodes whose `calls` edges reach `id`.
+pub(crate) fn callers(cg: &CodeGraph, id: &str) -> Vec<codegraph::Node> {
+    cg.get_incoming_edges(id)
+        .unwrap()
+        .into_iter()
+        .filter(|edge| edge.kind == codegraph::EdgeKind::Calls)
+        .filter_map(|edge| cg.get_node(&edge.source).unwrap())
+        .collect()
 }
 
-pub(crate) fn wait_for(mut predicate: impl FnMut() -> bool, timeout: Duration, what: &str) {
-    let start = Instant::now();
-    while start.elapsed() < timeout {
-        if predicate() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    panic!("timed out waiting for: {what}");
+/// The nodes `id`'s `calls` edges reach.
+pub(crate) fn callees(cg: &CodeGraph, id: &str) -> Vec<codegraph::Node> {
+    cg.get_outgoing_edges(id)
+        .unwrap()
+        .into_iter()
+        .filter(|edge| edge.kind == codegraph::EdgeKind::Calls)
+        .filter_map(|edge| cg.get_node(&edge.target).unwrap())
+        .collect()
+}
+
+/// How many nodes are named `name`.
+pub(crate) fn search_count(cg: &CodeGraph, name: &str) -> usize {
+    cg.get_nodes_by_name(name).unwrap().len()
 }
 
 #[cfg(target_os = "linux")]

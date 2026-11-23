@@ -1,11 +1,11 @@
 [workspace]
-members = ["analysis", "python"]
+members = ["python"]
 
 [package]
 name = "codegraph-rs"
 version = "1.3.1"
 edition = "2024"
-description = "Supercharge Claude Code with semantic code intelligence. 94% fewer tool calls • 77% faster exploration • 100% local."
+description = "A project's code graph (symbols, calls, references, rustc MIR, LLVM IR), read with SQL."
 license = "MIT"
 authors = ["Cole Leavitt <cole@unwrap.rs>"]
 default-run = "codegraph"
@@ -19,18 +19,16 @@ name = "codegraph"
 path = "src/bin/codegraph.rs"
 
 [dependencies]
-anyhow = "1"
-codegraph-analysis = { path = "analysis" }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 rusqlite = { version = "0.40", features = ["bundled", "backup", "functions", "limits"] }
 clap = { version = "4", features = ["derive"] }
-notify = "8"
 ignore = "0.4"
 globset = "0.4"
 walkdir = "2"
 sha2 = "0.10"
+stacker = "0.1"
 # The MIR layer's graphs are stored deflated (`src/mir/store.rs`).
 miniz_oxide = "0.9"
 regex = "1"
@@ -87,8 +85,6 @@ tree-sitter-luau = "1.2"
 tree-sitter-sfapex = "3"
 tree-sitter-bash = "0.25"
 cpp_demangle = "0.5.1"
-rmcp = { version = "3.1.3", default-features = false, features = ["server", "transport-io"] }
-serde_yaml_ng = "0.10"
 
 [dev-dependencies]
 tempfile = "3"

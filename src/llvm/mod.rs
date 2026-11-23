@@ -4,13 +4,11 @@
 //! `compile_commands.json` entry) by clang at `-O0 -g`, and one function's
 //! IR becomes a raw [`FlowGraph`]: macros expanded, a call to a `noreturn`
 //! function ends its path, landing pads that only run destructors are
-//! marked cleanup. [`recursion`] reads a Rust crate's IR for cycles in its
-//! call graph that no guard function breaks. CLI-only (`codegraph llvm`);
-//! every subprocess is bounded. Detail: docs/architecture/llvm.md.
+//! marked cleanup. CLI-only (`codegraph query`'s `flow()`); every
+//! subprocess is bounded. Detail: docs/architecture/llvm.md.
 
 mod compile;
 mod ir;
-pub mod recursion;
 
 use std::collections::HashMap;
 use std::fmt;

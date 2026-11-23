@@ -11,7 +11,7 @@
 //! The route node is named `METHOD /full/path`; its `decorators` are the
 //! route's middleware as written, outermost group first, then what Laravel
 //! adds around its controller action ([`actions`]: the controller's
-//! middleware, `authorize:` FormRequests, `bind:$param` model bindings). Each route
+//! middleware, `authorize:` FormRequests). Each route
 //! references its handler as `Class@method` (`Class` as written, or
 //! `\Namespace\Class` under a group namespace), which [`resolve_handler`]
 //! resolves through the route file's imports.
@@ -59,8 +59,6 @@ pub(super) struct Group {
     name: String,
     controller: Option<String>,
     namespace: Option<String>,
-    /// `scopeBindings()` (`true`) or `withoutScopedBindings()` (`false`).
-    scope_bindings: Option<bool>,
 }
 
 impl Group {
@@ -76,7 +74,6 @@ impl Group {
                 (Some(outer), Some(inner)) => Some(format!("{outer}\\{inner}")),
                 (outer, inner) => inner.clone().or_else(|| outer.clone()),
             },
-            scope_bindings: inner.scope_bindings.or(self.scope_bindings),
         }
     }
 
@@ -102,7 +99,6 @@ struct Route {
     name: Option<String>,
     middleware: Vec<String>,
     handler: Option<String>,
-    scope_bindings: Option<bool>,
     start: tree_sitter::Point,
     end: tree_sitter::Point,
     start_byte: usize,
@@ -469,8 +465,6 @@ impl<'s> Scanner<'s> {
                 }
                 "controller" => attributes.controller = first.and_then(|value| self.class(value)),
                 "namespace" => attributes.namespace = first.map(|value| self.string(value)),
-                "scopeBindings" => attributes.scope_bindings = Some(true),
-                "withoutScopedBindings" => attributes.scope_bindings = Some(false),
                 "group" => {
                     let mut group = outer.nest(&attributes);
                     if let [options, _, ..] = link.args.as_slice() {
@@ -531,9 +525,6 @@ impl<'s> Scanner<'s> {
                 Some("as") => group.name = self.string(value),
                 Some("controller") => group.controller = self.class(value),
                 Some("namespace") => group.namespace = Some(self.string(value)),
-                Some("scope_bindings") => {
-                    group.scope_bindings = Some(self.text(value).eq_ignore_ascii_case("true"));
-                }
                 _ => {}
             }
         }
@@ -586,13 +577,8 @@ impl<'s> Scanner<'s> {
             }
         }
         let mut without = Vec::new();
-        let mut scope_bindings = group.scope_bindings;
         for link in modifiers {
-            match link.name.as_str() {
-                "scopeBindings" => scope_bindings = Some(true),
-                "withoutScopedBindings" => scope_bindings = Some(false),
-                _ => self.route_modifier(link, &mut name, &mut middleware, &mut without),
-            }
+            self.route_modifier(link, &mut name, &mut middleware, &mut without);
         }
         self.scan.routes.push(Route {
             methods,
@@ -601,7 +587,6 @@ impl<'s> Scanner<'s> {
             name: name.map(|name| format!("{}{name}", group.name)),
             middleware: finish_middleware(middleware, &without),
             handler,
-            scope_bindings,
             start: statement.start_position(),
             end: statement.end_position(),
             start_byte: statement.start_byte(),
@@ -667,7 +652,6 @@ impl<'s> Scanner<'s> {
         let mut names: HashMap<String, String> = HashMap::new();
         let mut names_base = None;
         let mut parameters: HashMap<String, String> = HashMap::new();
-        let mut scope_bindings = group.scope_bindings;
         let options = link.args.get(2).map(|options| {
             self.elements(options.value)
                 .into_iter()
@@ -734,7 +718,6 @@ impl<'s> Scanner<'s> {
                         }
                     }
                 }
-                "scoped" => scope_bindings = Some(true),
                 _ => {}
             }
         }
@@ -775,7 +758,6 @@ impl<'s> Scanner<'s> {
                 name: Some(format!("{}{name}", group.name)),
                 middleware: middleware.clone(),
                 handler: Some(format!("{controller}@{action}")),
-                scope_bindings,
                 start: statement.start_position(),
                 end: statement.end_position(),
                 start_byte: statement.start_byte(),

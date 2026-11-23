@@ -7,6 +7,7 @@
 pub mod connection;
 pub mod migrations;
 pub mod queries;
+pub(crate) mod ro;
 
 pub use connection::{
     DATABASE_FILENAME,
@@ -21,7 +22,6 @@ pub use connection::{
 };
 pub use migrations::{
     CURRENT_SCHEMA_VERSION,
-    MIN_READABLE_SCHEMA_VERSION,
     Migration,
     MigrationRecord,
     database_schema_is_current,
@@ -32,16 +32,8 @@ pub use migrations::{
     run_migrations,
 };
 pub use queries::{
-    CompilerChanges,
     CrossFileLink,
     DominantFile,
-    EdgeRow,
-    EdgeUpdate,
-    ExternalEdge,
-    ExternalEdgeCount,
-    ExternalEdgeRow,
-    ExternalGraphKind,
-    ExternalTarget,
     NodeEdgeCount,
     QueryBuilder,
     ResolvedRefKey,
@@ -49,5 +41,4 @@ pub use queries::{
     RoutingManifestEntry,
     TopRouteFile,
     UnresolvedBatch,
-    UnresolvedRow,
 };

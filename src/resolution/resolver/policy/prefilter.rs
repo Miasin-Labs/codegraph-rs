@@ -1,14 +1,6 @@
 use std::collections::HashSet;
 
-/// JS `charAt(0).toUpperCase() + slice(1)` (scalar-based; differs from
-/// UTF-16 slicing only for astral-plane first chars).
-pub(in crate::resolution::resolver) fn capitalize_first(s: &str) -> String {
-    let mut chars = s.chars();
-    match chars.next() {
-        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
-        None => String::new(),
-    }
-}
+pub(in crate::resolution::resolver) use crate::utils::capitalize_first;
 
 pub(in crate::resolution::resolver) fn has_any_possible_match_in(
     known: &HashSet<String>,

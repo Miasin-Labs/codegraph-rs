@@ -19,16 +19,54 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+use super::lock::StoreLock;
 use super::store::{Body, FileBodies, Store};
-use super::{MirOptions, cargo, driver, mir_dir};
-use crate::compiler::run::{hash_file, hash_inputs};
-use crate::deps::store::StoreLock;
+use super::{MirOptions, cargo, driver, hash_file, mir_dir};
+use crate::utils::sha256_hex;
 
 /// Store meta key: when the last workspace sync finished (epoch ms).
 pub const SYNCED_AT_KEY: &str = "synced_at";
 /// Store meta key: when the cargo run whose units were last stored ended
 /// (epoch ms); unit files older than that are stored already.
 const INGESTED_AT_KEY: &str = "ingested_at";
+
+/// The project's Rust files' content hashes and a fingerprint of them, the
+/// manifests and `tool`: what a sync's graphs were built from.
+struct Inputs {
+    fingerprint: String,
+    files: BTreeMap<String, String>,
+}
+
+/// Hash `rust_files` (project-relative) and every manifest above them, with
+/// `tool` (the driver's stamp).
+fn hash_inputs(project_root: &Path, rust_files: &[String], tool: &str) -> Inputs {
+    let files: BTreeMap<String, String> = rust_files
+        .iter()
+        .filter_map(|path| Some((path.clone(), hash_file(&project_root.join(path))?)))
+        .collect();
+    let mut manifests: Vec<String> = vec!["Cargo.toml".into(), "Cargo.lock".into()];
+    for path in rust_files {
+        // Each crate's manifest sits above its `src/`.
+        if let Some((crate_dir, _)) = path.split_once("/src/") {
+            manifests.push(format!("{crate_dir}/Cargo.toml"));
+        }
+    }
+    manifests.sort();
+    manifests.dedup();
+    let mut summary = format!("{tool}\n");
+    for (path, hash) in &files {
+        summary.push_str(&format!("{path}\0{hash}\n"));
+    }
+    for manifest in &manifests {
+        if let Some(hash) = hash_file(&project_root.join(manifest)) {
+            summary.push_str(&format!("{manifest}\0{hash}\n"));
+        }
+    }
+    Inputs {
+        fingerprint: sha256_hex(summary.as_bytes()),
+        files,
+    }
+}
 
 pub(crate) fn lock_path(project_root: &Path) -> PathBuf {
     mir_dir(project_root).join("sync.lock")

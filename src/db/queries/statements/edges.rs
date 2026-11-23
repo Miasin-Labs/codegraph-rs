@@ -4,8 +4,7 @@ use rusqlite::params_from_iter;
 use rusqlite::types::Value;
 
 use super::QueryBuilder;
-use super::rows::edge_from_row;
-use super::search::push_edge_kind_filter;
+use super::rows::{edge_from_row, placeholders};
 use crate::error::Result;
 use crate::types::{Edge, EdgeKind};
 
@@ -197,5 +196,16 @@ impl QueryBuilder {
         let mut stmt = self.db.conn().prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(params), edge_from_row)?;
         rows.map(|r| r.map_err(Into::into)).collect()
+    }
+}
+
+fn push_edge_kind_filter(sql: &mut String, params: &mut Vec<Value>, kinds: Option<&[EdgeKind]>) {
+    if let Some(kinds) = kinds
+        && !kinds.is_empty()
+    {
+        sql.push_str(&format!(" AND kind IN ({})", placeholders(kinds.len())));
+        for k in kinds {
+            params.push(Value::Text(k.as_str().to_string()));
+        }
     }
 }

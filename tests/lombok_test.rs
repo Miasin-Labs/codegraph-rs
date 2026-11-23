@@ -121,10 +121,14 @@ class UserService {
         ("builder", "make"),
     ] {
         let target = lombok_node(&graph, target).unwrap();
-        let callers = graph.get_callers(&target.id, Some(1)).unwrap();
-        assert!(callers.iter().any(|node_ref| {
-            node_ref.node.name == caller && node_ref.edge.kind == EdgeKind::Calls
-        }));
+        let calls_from_caller = graph
+            .get_incoming_edges(&target.id)
+            .unwrap()
+            .into_iter()
+            .filter(|edge| edge.kind == EdgeKind::Calls)
+            .filter_map(|edge| graph.get_node(&edge.source).unwrap())
+            .any(|node| node.name == caller);
+        assert!(calls_from_caller, "{caller} -> {}", target.name);
     }
 }
 

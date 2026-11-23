@@ -49,7 +49,7 @@ mod variants;
 use bindings::{Binding, binding_in_line};
 pub(in crate::resolution::name_matcher) use crates::project_crate_dir;
 use expr::{Head, Tail, parse_initializer, scrutinee_end, statement_end, tuple_expression};
-pub(in crate::resolution::name_matcher) use fields::{declared_type, self_field_receiver_type};
+pub(in crate::resolution::name_matcher) use fields::self_field_receiver_type;
 use locals::caller_fn;
 pub(in crate::resolution::name_matcher) use locals::is_local_at_call;
 use lookup::resolve_named;
@@ -60,10 +60,9 @@ pub(in crate::resolution::name_matcher) use lookup::{
     file_is_module,
     fn_local_uses,
     generic_param,
-    prelude_type,
     resolve_type,
 };
-pub(in crate::resolution::name_matcher) use types::{is_deref_wrapper, signature_return};
+pub(in crate::resolution::name_matcher) use types::is_deref_wrapper;
 use types::{named_type, signature_params, split_top_level, unwrapped};
 
 use crate::resolution::line_index::{LineSpan, Lines};

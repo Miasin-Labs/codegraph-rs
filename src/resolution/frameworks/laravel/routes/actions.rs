@@ -8,13 +8,7 @@
 //!   (`'auth'`, `new Middleware('can:..', only: [..])`);
 //! - `authorize:Request` for a parameter typed with a project `FormRequest`
 //!   whose `authorize()` does more than `return true;` — Laravel calls it
-//!   before the action and answers 403 when it fails;
-//! - `bind:$param` for a parameter Laravel binds implicitly to a record it
-//!   loads by the path's key from the whole table: typed with a project
-//!   Eloquent model and named like a path placeholder (`{contact}`, or the
-//!   snake case of the name), neither resolved through the placeholder
-//!   before it (`scopeBindings()`, or a `{child:field}` key) nor by the
-//!   model's own `resolveRouteBinding`.
+//!   before the action and answers 403 when it fails.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -24,7 +18,6 @@ use tree_sitter::{Node as Syntax, Tree};
 
 use super::{Route, Scan, Scanner};
 use crate::extraction::grammars::create_parser;
-use crate::resolution::frameworks::laravel::eloquent;
 use crate::resolution::php_classes::{self, ClassName, Lineage};
 use crate::resolution::types::ResolutionContext;
 use crate::types::{Language, Node};
@@ -49,9 +42,6 @@ static LOGGED_IN_RE: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("valid logged-in regex")
 });
-
-static PLACEHOLDER_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\{(\w+)(:\w+)?\??\}").expect("valid placeholder regex"));
 
 /// Middleware a controller applies to some of its actions.
 struct Applied {
@@ -98,7 +88,7 @@ impl<'c> Actions<'c> {
             .filter(|applied| applied.applies_to(&method.name))
             .map(|applied| applied.middleware)
             .collect();
-        added.extend(self.parameters(&method, route));
+        added.extend(self.form_requests(&method));
         added
     }
 
@@ -168,19 +158,13 @@ impl<'c> Actions<'c> {
         applied
     }
 
-    /// `authorize:` and `bind:` decorators for the parameters of `method`.
-    fn parameters(&mut self, method: &Node, route: &Route) -> Vec<String> {
+    /// `authorize:` decorators for the parameters of `method`.
+    fn form_requests(&mut self, method: &Node) -> Vec<String> {
         let typed = self
-            .declaration(method, "method_declaration", |scanner, declaration| {
-                typed_parameters(scanner, declaration)
-            })
+            .declaration(method, "method_declaration", typed_parameters)
             .unwrap_or_default();
-        let placeholders: Vec<(String, bool)> = PLACEHOLDER_RE
-            .captures_iter(&route.path)
-            .map(|found| (found[1].to_string(), found.get(2).is_some()))
-            .collect();
         let mut added = Vec::new();
-        for (written, param) in typed {
+        for written in typed {
             let Some(ClassName::Project(class)) = php_classes::resolve_class_name(
                 &written,
                 &method.file_path,
@@ -190,38 +174,18 @@ impl<'c> Actions<'c> {
                 continue;
             };
             let lineage = php_classes::lineage(*class, self.context);
-            if is_form_request(&lineage) {
-                if let Some(authorize) =
-                    php_classes::find_method(&lineage, "authorize", self.context)
-                {
-                    let trivial = self
-                        .declaration(&authorize, "method_declaration", returns_only_true)
-                        .unwrap_or(false);
-                    if !trivial {
-                        added.push(format!("authorize:{written}"));
-                    }
-                }
-            } else if eloquent::Eloquent::of(self.context).is_model(&lineage) {
-                let name = param.trim_start_matches('$');
-                let snake = snake_case(name);
-                let Some(at) = placeholders
-                    .iter()
-                    .position(|(placeholder, _)| *placeholder == name || *placeholder == snake)
-                else {
-                    continue;
-                };
-                let keyed = placeholders[at].1;
-                let scoped = at > 0
-                    && route.scope_bindings != Some(false)
-                    && (route.scope_bindings == Some(true) || keyed);
-                let custom = ["resolveRouteBinding", "resolveRouteBindingQuery"]
-                    .iter()
-                    .any(|resolver| {
-                        php_classes::find_method(&lineage, resolver, self.context).is_some()
-                    });
-                if !scoped && !custom {
-                    added.push(format!("bind:{param}"));
-                }
+            if !is_form_request(&lineage) {
+                continue;
+            }
+            let Some(authorize) = php_classes::find_method(&lineage, "authorize", self.context)
+            else {
+                continue;
+            };
+            let trivial = self
+                .declaration(&authorize, "method_declaration", returns_only_true)
+                .unwrap_or(false);
+            if !trivial {
+                added.push(format!("authorize:{written}"));
             }
         }
         added
@@ -466,8 +430,8 @@ fn everywhere(middleware: String) -> Applied {
     }
 }
 
-/// `(type as written, $name)` of each parameter with a class type.
-fn typed_parameters(scanner: &Scanner<'_>, method: Syntax<'_>) -> Vec<(String, String)> {
+/// The type as written of each parameter with a class type.
+fn typed_parameters(scanner: &Scanner<'_>, method: Syntax<'_>) -> Vec<String> {
     let Some(parameters) = method.child_by_field_name("parameters") else {
         return Vec::new();
     };
@@ -480,9 +444,7 @@ fn typed_parameters(scanner: &Scanner<'_>, method: Syntax<'_>) -> Vec<(String, S
             if ty.kind() == "optional_type" {
                 ty = ty.named_child(0)?;
             }
-            (ty.kind() == "named_type").then_some(())?;
-            let name = parameter.child_by_field_name("name")?;
-            Some((scanner.text(ty).to_string(), scanner.text(name).to_string()))
+            (ty.kind() == "named_type").then(|| scanner.text(ty).to_string())
         })
         .collect()
 }

@@ -38,18 +38,9 @@ pub(in crate::resolution::name_matcher) fn infer_java_field_receiver_type(
     let signature = field.signature.as_deref().filter(|s| !s.is_empty())?;
 
     // Signature shape: "<TypeName> <fieldName>" (extractField). Pull the type,
-    // strip generics + dotted package, drop array/varargs markers.
-    // (JS `lastIndexOf` returning -1 made `slice(0, -1)` drop the last char;
-    // mirror that defensive edge.)
-    let before_name = match signature.rfind(&field.name) {
-        Some(i) => &signature[..i],
-        None => {
-            let mut chars = signature.chars();
-            chars.next_back();
-            chars.as_str()
-        }
-    };
-    let type_raw = before_name.trim();
+    // strip generics + dotted package, drop array/varargs markers. A signature
+    // that doesn't name the field gives no type.
+    let type_raw = signature[..signature.rfind(&field.name)?].trim();
     if type_raw.is_empty() {
         return None;
     }

@@ -97,7 +97,7 @@ pub(crate) fn open_graph(dir: &Path) -> (DatabaseConnection, QueryBuilder) {
 }
 
 pub(crate) fn git(cwd: &Path, args: &[&str]) {
-    let status = codegraph_analysis::git_env::git()
+    let status = codegraph::git_env::git()
         .args([
             "-c",
             "core.hooksPath=/dev/null",

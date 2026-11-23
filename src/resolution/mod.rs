@@ -7,7 +7,6 @@
 pub mod alias_binding;
 mod call_target;
 pub mod callback_synthesizer;
-pub mod external;
 pub mod foreign;
 pub mod frameworks;
 pub mod go_module;
@@ -25,7 +24,6 @@ pub mod rust_deps;
 pub mod strip_comments;
 pub mod swift_objc_bridge;
 pub mod types;
-pub mod unresolved_calls;
 pub mod workspace_packages;
 
 pub use foreign::{ForeignText, ForeignTypes};
