@@ -20,6 +20,7 @@ pub mod directory;
 pub mod error;
 pub mod extraction;
 pub mod federation;
+pub mod flow;
 pub mod graph;
 pub mod history;
 pub mod installer;
