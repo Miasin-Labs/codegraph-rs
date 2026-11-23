@@ -218,7 +218,7 @@ pub fn crate_json(request: &CrateRequest<'_>) -> Result<PathBuf, String> {
     std::fs::write(probe.join("Cargo.toml"), manifest).map_err(|e| format!("probe: {e}"))?;
     std::fs::write(probe.join("src/lib.rs"), "").map_err(|e| format!("probe: {e}"))?;
     let toolchain =
-        std::env::var("CODEGRAPH_RUSTDOC_TOOLCHAIN").unwrap_or_else(|_| "nightly".into());
+        std::env::var("CODEGRAPH_RUSTDOC_TOOLCHAIN").unwrap_or_else(|_| "rustc-master".into());
     let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     if !toolchain.is_empty() {
         command.arg(format!("+{toolchain}"));

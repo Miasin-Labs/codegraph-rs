@@ -109,10 +109,10 @@ with `codegraph analyze fuzz-run --target <name>`."
     )]
     FuzzHarness(AnalyzeFuzzHarnessArgs),
     /// Run a cargo-fuzz target for a bounded time and map a crash back to
-    /// the indexed function (needs cargo-fuzz and a nightly toolchain)
+    /// the indexed function (needs cargo-fuzz and the rustc-master toolchain)
     #[command(
         name = "fuzz-run",
-        after_help = "Wraps `cargo +nightly fuzz run <target> --debug-assertions -- \
+        after_help = "Wraps `cargo +rustc-master fuzz run <target> --debug-assertions -- \
 -max_total_time=N`, with the build and the run each killed at a wall-clock deadline. \
 Reports crash/timeout/oom with the reproducer path, the panic message or sanitizer error, \
 and the project function at the first project frame. `--input <file>` replays one input \
@@ -142,13 +142,13 @@ academic research, or to test or demonstrate the software — not on other priva
     Codeql(AnalyzeCodeqlArgs),
     /// Run Miri on the tests that reach unsafe code (or a finding) and map
     /// any Undefined Behavior back to the indexed functions (needs
-    /// `cargo +nightly miri`)
+    /// `cargo +rustc-master miri`)
     #[command(
         after_help = "Aims at --finding FILE:LINE, --function NAME or (the default) --all-unsafe, \
 picks the project's #[test]s that reach those functions through the call graph (nearest \
 first), and generates a harness (fixed inputs: empty, one byte, unaligned, ...) under \
 .codegraph/miri/harness/ for functions no test reaches. Each test binary is built once and each \
-test runs alone under `cargo +nightly miri test --offline`, killed at the deadline. UB and \
+test runs alone under `cargo +rustc-master miri test --offline`, killed at the deadline. UB and \
 leaks become findings (rule miri::<kind>, confidence 1.0) with Miri's backtrace; code Miri \
 cannot run (FFI, inline asm, isolated syscalls) is reported as unsupported, never clean. Static \
 findings in a function Miri proved UB in are listed as confirmed, and `analyze review` shows \

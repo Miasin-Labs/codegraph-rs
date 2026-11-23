@@ -85,7 +85,7 @@ the shard's toolchain, else of any other rustup toolchain — a
 same-commit sibling's; used only when its `crate_version` names the shard's
 release+commit; `CODEGRAPH_RUSTDOC_JSON_DIR` overrides), pruned to items in
 the shard's crate dirs (plus every type/trait); a dependency's JSON from
-`cargo +nightly rustdoc --output-format json` only with
+`cargo +rustc-master rustdoc --output-format json` only with
 `CODEGRAPH_DEPS_RUSTDOC=1` (CLI shard builds only: a probe package depending
 on the crate by path — the source is only read — `--offline`, process group
 killed at `CODEGRAPH_DEPS_RUSTDOC_MS`, 180 s, capped by the shard's time

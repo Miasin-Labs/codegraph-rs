@@ -1,4 +1,4 @@
-//! `codegraph analyze fuzz-run`: a bounded `cargo +nightly fuzz run`, its
+//! `codegraph analyze fuzz-run`: a bounded `cargo +rustc-master fuzz run`, its
 //! outcome read back from libFuzzer's output and mapped to the indexed
 //! function that failed.
 //!
@@ -205,13 +205,13 @@ pub fn status_of(parsed: &ParsedRun, success: bool) -> RunStatus {
 }
 
 /// How to get cargo-fuzz, for when it is missing.
-pub const INSTALL_HINT: &str = "cargo-fuzz is not installed (or no nightly toolchain): \
-    `cargo install cargo-fuzz` and `rustup toolchain install nightly`";
+pub const INSTALL_HINT: &str = "cargo-fuzz is not installed (or no rustc-master toolchain): \
+    `cargo install cargo-fuzz` and `rustc-master-update --force`";
 
-/// `cargo +nightly fuzz --version` works.
+/// `cargo +rustc-master fuzz --version` works.
 pub fn cargo_fuzz_available() -> bool {
     Command::new("cargo")
-        .args(["+nightly", "fuzz", "--version"])
+        .args(["+rustc-master", "fuzz", "--version"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -411,7 +411,7 @@ pub fn run(options: &RunOptions) -> Result<RunOutcome, String> {
         let mut command = Command::new("cargo");
         command
             .current_dir(workdir)
-            .args(["+nightly", "fuzz", subcommand, "--fuzz-dir"])
+            .args(["+rustc-master", "fuzz", subcommand, "--fuzz-dir"])
             .arg(fuzz_dir)
             .arg("--debug-assertions");
         if let Some(sanitizer) = &options.sanitizer {
@@ -436,7 +436,7 @@ pub fn run(options: &RunOptions) -> Result<RunOutcome, String> {
                 RunStatus::BuildFailed
             },
             target: options.target.clone(),
-            command: format!("cargo +nightly fuzz build {}", options.target),
+            command: format!("cargo +rustc-master fuzz build {}", options.target),
             elapsed_secs: started.elapsed().as_secs_f64(),
             parsed: ParsedRun::default(),
             log: build_log.to_string_lossy().to_string(),
@@ -462,7 +462,7 @@ pub fn run(options: &RunOptions) -> Result<RunOutcome, String> {
             .arg("-max_len=65536");
     }
     let rendered = format!(
-        "cargo +nightly fuzz run --debug-assertions {}{} -- {}",
+        "cargo +rustc-master fuzz run --debug-assertions {}{} -- {}",
         options.target,
         options
             .input

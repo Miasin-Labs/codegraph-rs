@@ -65,7 +65,7 @@ mod tests {
 
 fn miri_available() -> bool {
     std::process::Command::new("cargo")
-        .args(["+nightly", "miri", "--version"])
+        .args(["+rustc-master", "miri", "--version"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -139,7 +139,7 @@ fn analyze_miri_plans_reaching_tests_and_harnesses_without_running() {
 #[test]
 fn analyze_miri_runs_miri_and_maps_ub_back_to_the_graph() {
     if !miri_available() {
-        eprintln!("skipping: `cargo +nightly miri` is not available");
+        eprintln!("skipping: `cargo +rustc-master miri` is not available");
         return;
     }
     let (_dir, root) = temp_project();

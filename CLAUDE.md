@@ -17,7 +17,7 @@ rule); its evidence in `docs/evidence.md` under the same heading, linked as
 
 Two crates (`[workspace] members = ["analysis"]`):
 
-- **`codegraph-rs`** (root, lib name `codegraph`, edition 2021) — extraction
+- **`codegraph-rs`** (root, lib name `codegraph`, edition 2024) — extraction
   (tree-sitter, 12+ languages), SQLite persistence (`src/db/`), resolution,
   the MCP server, the CLI, and the bridge to the analysis crate.
   - bin: `src/bin/codegraph.rs` (CLI and `codegraph serve --mcp`).
@@ -43,7 +43,7 @@ cargo build --workspace
 cargo test --workspace
 ```
 
-- Format with **nightly**: `cargo +nightly fmt --all` (shaped by repo
+- Format with **rustc-master**: `cargo +rustc-master fmt --all` (shaped by repo
   `rustfmt.toml` + global `~/.rustfmt.toml`).
 - For fast local iteration, scope to a crate: `cargo test -p codegraph-analysis`,
   `cargo test -p codegraph-rs --lib`, `cargo build --bin codegraph`.

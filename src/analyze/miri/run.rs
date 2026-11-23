@@ -1,4 +1,4 @@
-//! Running the real Miri: `cargo +nightly miri test`, bounded.
+//! Running the real Miri: `cargo +rustc-master miri test`, bounded.
 //!
 //! Miri is built on `rustc_private` and pinned to one nightly, so it is a
 //! tool to run, never a library to link. Each test binary is built once
@@ -171,13 +171,13 @@ pub fn status_of(parsed: &ParsedOutput, success: bool, killed: bool, capped: boo
 }
 
 /// How to get Miri, for when it is missing.
-pub const INSTALL_HINT: &str = "Miri is not installed (or no nightly toolchain): \
-    `rustup toolchain install nightly --component miri rust-src`";
+pub const INSTALL_HINT: &str = "Miri is not installed (or no rustc-master toolchain): \
+    `rustc-master-update --force` (its COMPONENTS include miri and rust-src)";
 
-/// `cargo +nightly miri --version` works.
+/// `cargo +rustc-master miri --version` works.
 pub fn miri_available() -> bool {
     Command::new("cargo")
-        .args(["+nightly", "miri", "--version"])
+        .args(["+rustc-master", "miri", "--version"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -214,7 +214,7 @@ pub struct Invocation {
 fn base_command(binary: &Binary, options: &MiriOptions) -> Command {
     let mut command = Command::new("cargo");
     command
-        .args(["+nightly", "miri", "test"])
+        .args(["+rustc-master", "miri", "test"])
         .arg("--manifest-path")
         .arg(&binary.manifest)
         .args(binary.target.cargo_args())
@@ -235,7 +235,7 @@ fn base_command(binary: &Binary, options: &MiriOptions) -> Command {
 
 fn render(binary: &Binary, options: &MiriOptions, tail: &str) -> String {
     format!(
-        "MIRIFLAGS=\"{}\" cargo +nightly miri test --manifest-path {} {}{}{}",
+        "MIRIFLAGS=\"{}\" cargo +rustc-master miri test --manifest-path {} {}{}{}",
         options.miriflags(),
         binary.manifest.display(),
         binary.target.cargo_args().join(" "),

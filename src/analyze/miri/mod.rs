@@ -11,7 +11,7 @@
 //!    none does, **generate a harness** ([`harness`]): the function — or the
 //!    nearest public function reaching it — called the way `fuzz-harness`
 //!    calls it, on fixed edge-case inputs, one test per input.
-//! 3. **Run** ([`run`]) `cargo +nightly miri test` per test binary (built
+//! 3. **Run** ([`run`]) `cargo +rustc-master miri test` per test binary (built
 //!    once) and per test, each under a wall-clock deadline that kills the
 //!    process group, with a capped log and the `MIRIFLAGS` asked for
 //!    (strict provenance by default; stacked or tree borrows; isolation on

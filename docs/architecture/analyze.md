@@ -303,7 +303,7 @@ past an 8-aligned address, a pattern; text likewise; scalar/collection edge
 values), in `.codegraph/miri/harness/<package>/` with the project's
 `Cargo.lock`.
 
-`run.rs`: `cargo +nightly miri test --offline`, each binary `--no-run` built
+`run.rs`: `cargo +rustc-master miri test --offline`, each binary `--no-run` built
 once, each test alone (UB aborts the interpreted binary), both killed at
 wall-clock deadlines, logs capped in `.codegraph/miri/logs/`; MIRIFLAGS strict
 provenance by default, `--borrows stacked|tree|none`, isolation unless
@@ -323,7 +323,7 @@ Static findings (detectors + built-in rules) in a fn Miri proved UB in are
 `analyze review` ranks them first and lists them in every packet of that
 function (`confirmedBy`; `--detector miri`). Exit 4 when UB is proven. Samples
 in `miri/samples/` (real output + Miri UI stderr); the CLI test runs Miri only
-when `cargo +nightly miri` exists.
+when `cargo +rustc-master miri` exists.
 
 ## CodeQL adapter
 

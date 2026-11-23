@@ -8,7 +8,7 @@ area you change before you change it.
 
 ## Layout
 
-- **`codegraph-rs`** (repo root, lib name `codegraph`, edition 2021):
+- **`codegraph-rs`** (repo root, lib name `codegraph`, edition 2024):
   extraction, SQLite storage (`src/db/`), resolution, the MCP server
   (`src/mcp/`), and the CLI (`src/bin/codegraph.rs`).
 - **`codegraph-analysis`** (`analysis/`, edition 2024): CFG, dataflow,
@@ -28,7 +28,7 @@ cargo build --workspace
 cargo test --workspace
 ```
 
-- Format with nightly: `cargo +nightly fmt --all`.
+- Format with rustc-master: `cargo +rustc-master fmt --all`.
 - Faster local loops: `cargo test -p codegraph-rs --lib`,
   `cargo test -p codegraph-analysis`, `cargo build --bin codegraph`.
 - Tests use real files (`tempfile`), real SQLite and spawned binaries. Do not

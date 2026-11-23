@@ -203,7 +203,7 @@ of its crate — rustdoc JSON, indexed at build time into `api/<crate>.json`
 (`external/rust/api.rs`) and the heuristics above are the fallback for
 graphs without one. The toolchain's index comes from rustup's
 `rust-docs-json` component of the same toolchain as its `rust-src` (release
-and commit must match); a dependency's from `cargo +nightly rustdoc
+and commit must match); a dependency's from `cargo +rustc-master rustdoc
 --output-format json`, opt-in (`CODEGRAPH_DEPS_RUSTDOC=1`), offline and
 bounded, in the CLI's shard builds only. Unknown `format_version`s are
 refused: the shard is built as before.
