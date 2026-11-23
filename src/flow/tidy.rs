@@ -224,12 +224,14 @@ fn place_macro_conditions(blocks: &mut Blocks, entry: BlockId) {
     let preds = predecessors(blocks, &live);
     for &n in &live {
         let b = blocks.block(n);
-        if b.kind == "switch" && b.lines.is_none() && b.succ.len() > 1 {
-            if let Some(line) = line_before(blocks, &preds, n) {
-                let b = blocks.block_mut(n);
-                b.lines = Some([line, line]);
-                b.macro_condition = true;
-            }
+        if b.kind == "switch"
+            && b.lines.is_none()
+            && b.succ.len() > 1
+            && let Some(line) = line_before(blocks, &preds, n)
+        {
+            let b = blocks.block_mut(n);
+            b.lines = Some([line, line]);
+            b.macro_condition = true;
         }
     }
 }
@@ -433,10 +435,12 @@ fn finish(
     let ids: Vec<BlockId> = kept.iter().map(|b| b.id).collect();
     let kept_preds = predecessors(&by_id, &ids);
     for b in &mut kept {
-        if b.lines.is_none() && !b.label.is_empty() && b.kind != "exit" {
-            if let Some(line) = line_before(&by_id, &kept_preds, b.id) {
-                b.lines = Some([line, line]);
-            }
+        if b.lines.is_none()
+            && !b.label.is_empty()
+            && b.kind != "exit"
+            && let Some(line) = line_before(&by_id, &kept_preds, b.id)
+        {
+            b.lines = Some([line, line]);
         }
     }
     for b in &mut kept {
