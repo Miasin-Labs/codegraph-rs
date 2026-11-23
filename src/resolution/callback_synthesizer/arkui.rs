@@ -85,11 +85,11 @@ fn contains_reactive_mutation(source: &str, property_names: &[String]) -> bool {
         r"this\.(?:{properties})\s*(=|\+\+|--|[+\-*/%&|^]=|\.(?:{ARKUI_ARRAY_MUTATORS})\s*\()"
     );
     let mutation_re = Regex::new(&pattern).expect("escaped property names produce valid regex");
-    let found = mutation_re.captures_iter(source).any(|capture| {
+
+    mutation_re.captures_iter(source).any(|capture| {
         let operator = capture.get(1).expect("operator capture");
         operator.as_str() != "=" || source.as_bytes().get(operator.end()).copied() != Some(b'=')
-    });
-    found
+    })
 }
 
 /// Link a method that mutates a reactive ArkUI property to its component's

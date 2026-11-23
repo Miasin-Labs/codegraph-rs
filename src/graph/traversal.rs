@@ -518,13 +518,13 @@ impl GraphTraverser {
         let parents = self.queries.get_nodes_by_ids(&target_ids)?;
 
         for edge in outgoing_edges {
-            if let Some(parent_node) = parents.get(&edge.target) {
-                if !nodes.contains_key(&parent_node.id) {
-                    let parent_id = parent_node.id.clone();
-                    nodes.insert(parent_id.clone(), parent_node.clone());
-                    edges.push(edge);
-                    self.get_type_ancestors(&parent_id, nodes, edges, visited)?;
-                }
+            if let Some(parent_node) = parents.get(&edge.target)
+                && !nodes.contains_key(&parent_node.id)
+            {
+                let parent_id = parent_node.id.clone();
+                nodes.insert(parent_id.clone(), parent_node.clone());
+                edges.push(edge);
+                self.get_type_ancestors(&parent_id, nodes, edges, visited)?;
             }
         }
         Ok(())
@@ -566,13 +566,13 @@ impl GraphTraverser {
         let children = self.queries.get_nodes_by_ids(&source_ids)?;
 
         for edge in incoming_edges {
-            if let Some(child_node) = children.get(&edge.source) {
-                if !nodes.contains_key(&child_node.id) {
-                    let child_id = child_node.id.clone();
-                    nodes.insert(child_id.clone(), child_node.clone());
-                    edges.push(edge);
-                    self.get_type_descendants(&child_id, nodes, edges, visited)?;
-                }
+            if let Some(child_node) = children.get(&edge.source)
+                && !nodes.contains_key(&child_node.id)
+            {
+                let child_id = child_node.id.clone();
+                nodes.insert(child_id.clone(), child_node.clone());
+                edges.push(edge);
+                self.get_type_descendants(&child_id, nodes, edges, visited)?;
             }
         }
         Ok(())
@@ -669,14 +669,14 @@ impl GraphTraverser {
                         contains_edges.iter().map(|e| e.target.clone()).collect();
                     let children = self.queries.get_nodes_by_ids(&child_ids)?;
                     for edge in contains_edges {
-                        if let Some(child) = children.get(&edge.target) {
-                            if reach(&mut best, &child.id, depth) {
-                                if !nodes.contains_key(&child.id) {
-                                    nodes.insert(child.id.clone(), child.clone());
-                                    edges.push(edge);
-                                }
-                                queue.push_front((child.id.clone(), depth));
+                        if let Some(child) = children.get(&edge.target)
+                            && reach(&mut best, &child.id, depth)
+                        {
+                            if !nodes.contains_key(&child.id) {
+                                nodes.insert(child.id.clone(), child.clone());
+                                edges.push(edge);
                             }
+                            queue.push_front((child.id.clone(), depth));
                         }
                     }
                 }
@@ -699,14 +699,14 @@ impl GraphTraverser {
             let source_ids: Vec<String> = incoming_edges.iter().map(|e| e.source.clone()).collect();
             let sources = self.queries.get_nodes_by_ids(&source_ids)?;
             for edge in incoming_edges {
-                if let Some(source) = sources.get(&edge.source) {
-                    if reach(&mut best, &source.id, depth + 1) {
-                        if !nodes.contains_key(&source.id) {
-                            nodes.insert(source.id.clone(), source.clone());
-                            edges.push(edge);
-                        }
-                        queue.push_back((source.id.clone(), depth + 1));
+                if let Some(source) = sources.get(&edge.source)
+                    && reach(&mut best, &source.id, depth + 1)
+                {
+                    if !nodes.contains_key(&source.id) {
+                        nodes.insert(source.id.clone(), source.clone());
+                        edges.push(edge);
                     }
+                    queue.push_back((source.id.clone(), depth + 1));
                 }
             }
         }

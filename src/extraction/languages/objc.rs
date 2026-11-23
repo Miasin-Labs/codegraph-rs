@@ -227,13 +227,12 @@ impl LanguageExtractor for ObjcExtractor {
         if let Some(string_literal) = named_children(node)
             .into_iter()
             .find(|c| c.kind() == "string_literal")
+            && let Some(string_content) = find_named_child(string_literal, "string_content")
         {
-            if let Some(string_content) = find_named_child(string_literal, "string_content") {
-                return ImportOutcome::Info(ImportInfo::new(
-                    get_node_text(string_content, source),
-                    import_text,
-                ));
-            }
+            return ImportOutcome::Info(ImportInfo::new(
+                get_node_text(string_content, source),
+                import_text,
+            ));
         }
         ImportOutcome::Declined
     }

@@ -133,10 +133,10 @@ pub fn match_reference(
 
     // 1. Qualified name match (highest confidence). A Rust `Type::m` whose
     // `Type` is another crate's never names a same-named project type's.
-    if reference.language == crate::types::Language::Rust {
-        if let Some(decided) = rust_method::match_foreign_type_path(reference, context) {
-            return decided;
-        }
+    if reference.language == crate::types::Language::Rust
+        && let Some(decided) = rust_method::match_foreign_type_path(reference, context)
+    {
+        return decided;
     }
     if let Some(result) = admitted(qualified_name(reference, context)) {
         return Some(result);
@@ -155,10 +155,10 @@ pub fn match_reference(
     }
 
     // 2. Method call pattern
-    if let Some(result) = admitted(match_method_call(reference, context)) {
-        if !rust_call::guessed_self_recursion(reference, &result) {
-            return Some(result);
-        }
+    if let Some(result) = admitted(match_method_call(reference, context))
+        && !rust_call::guessed_self_recursion(reference, &result)
+    {
+        return Some(result);
     }
 
     // 3. Exact name match

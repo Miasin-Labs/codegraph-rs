@@ -64,10 +64,10 @@ pub(super) fn result_matches<'t>(
                 }
             }
         } else if rules.blocks.contains(&kind) || rules.returns.contains(&kind) {
-            if let Value::Expr(value) = syntax::resolve(rules, node) {
-                if value != node {
-                    result_matches(rules, source, value, out);
-                }
+            if let Value::Expr(value) = syntax::resolve(rules, node)
+                && value != node
+            {
+                result_matches(rules, source, value, out);
             }
         } else if rules.conditionals.contains(&kind) {
             for field in ["consequence", "alternative"] {
@@ -195,12 +195,11 @@ fn classify_value(scan: &FileScan<'_>, node: Node<'_>) -> Yield {
         }
         // A method chained on a project call's result (`self.load(x)?.len()`)
         // still reports it.
-        if rules.calls.contains(&node.kind()) {
-            if let Some(receiver) = syntax::receiver(rules, node) {
-                if let Yield::Work(site) = classify_value(scan, receiver) {
-                    return Yield::Work(site);
-                }
-            }
+        if rules.calls.contains(&node.kind())
+            && let Some(receiver) = syntax::receiver(rules, node)
+            && let Yield::Work(site) = classify_value(scan, receiver)
+        {
+            return Yield::Work(site);
         }
         Yield::Other
     })

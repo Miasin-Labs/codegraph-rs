@@ -74,11 +74,11 @@ impl DepsHome {
     /// Create the store (owner-only on unix; its parent too when that is
     /// the CodeGraph home).
     pub fn ensure(&self) -> io::Result<()> {
-        if let Some(parent) = self.root.parent() {
-            if parent == crate::directory::codegraph_home() {
-                crate::directory::ensure_codegraph_home()
-                    .map_err(|e| io::Error::other(e.to_string()))?;
-            }
+        if let Some(parent) = self.root.parent()
+            && parent == crate::directory::codegraph_home()
+        {
+            crate::directory::ensure_codegraph_home()
+                .map_err(|e| io::Error::other(e.to_string()))?;
         }
         fs::create_dir_all(&self.root)?;
         #[cfg(unix)]

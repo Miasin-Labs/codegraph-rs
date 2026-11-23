@@ -95,10 +95,10 @@ pub(super) fn field_type_from(node: &Node) -> String {
     };
     let sig = sig.trim();
     let name = node.name.as_str();
-    if let Some(rest) = sig.strip_prefix(name) {
-        if let Some(ty) = rest.trim_start().strip_prefix(':') {
-            return sanitize_field_type(ty.trim());
-        }
+    if let Some(rest) = sig.strip_prefix(name)
+        && let Some(ty) = rest.trim_start().strip_prefix(':')
+    {
+        return sanitize_field_type(ty.trim());
     }
     if let Some(prefix) = sig.strip_suffix(name) {
         let prefix = prefix.trim_end().trim_end_matches('$').trim_end();

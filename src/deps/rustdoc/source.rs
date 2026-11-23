@@ -295,10 +295,10 @@ pub fn span_file(root: &Path, filename: &str) -> Option<String> {
         }
         return Some(format!("@abs:{normalized}"));
     }
-    if let Some(library) = toolchain_relative(&normalized) {
-        if !root.join(&normalized).exists() {
-            return Some(format!("@toolchain:{library}"));
-        }
+    if let Some(library) = toolchain_relative(&normalized)
+        && !root.join(&normalized).exists()
+    {
+        return Some(format!("@toolchain:{library}"));
     }
     Some(normalized)
 }

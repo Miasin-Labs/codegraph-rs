@@ -80,19 +80,19 @@ impl ToolHandler {
             .map(str::trim)
             .unwrap_or_default();
 
-        if symbol_raw.is_empty() {
-            if let Some(file) = file_hint.as_deref() {
-                return self.handle_file_view(
-                    &cg,
-                    FileViewRequest {
-                        file,
-                        offset: positive("offset"),
-                        limit: positive("limit"),
-                        symbols_only: args.get("symbolsOnly") == Some(&Value::Bool(true)),
-                        prior: prior.as_ref(),
-                    },
-                );
-            }
+        if symbol_raw.is_empty()
+            && let Some(file) = file_hint.as_deref()
+        {
+            return self.handle_file_view(
+                &cg,
+                FileViewRequest {
+                    file,
+                    offset: positive("offset"),
+                    limit: positive("limit"),
+                    symbols_only: args.get("symbolsOnly") == Some(&Value::Bool(true)),
+                    prior: prior.as_ref(),
+                },
+            );
         }
 
         let symbol = match self.validate_string(args.get("symbol"), "symbol") {
@@ -477,26 +477,26 @@ fn narrow_matches(
             narrowed = by_file;
         }
     }
-    if let Some(lh) = line_hint {
-        if narrowed.len() > 1 {
-            let containing: Vec<Node> = narrowed
-                .iter()
-                .filter(|n| (n.start_line as f64) <= lh && (n.end_line as f64) >= lh)
-                .cloned()
-                .collect();
-            narrowed = if !containing.is_empty() {
-                containing
-            } else {
-                let mut sorted = narrowed.clone();
-                sorted.sort_by(|a, b| {
-                    let da = (a.start_line as f64 - lh).abs();
-                    let db = (b.start_line as f64 - lh).abs();
-                    da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-                });
-                sorted.truncate(1);
-                sorted
-            };
-        }
+    if let Some(lh) = line_hint
+        && narrowed.len() > 1
+    {
+        let containing: Vec<Node> = narrowed
+            .iter()
+            .filter(|n| (n.start_line as f64) <= lh && (n.end_line as f64) >= lh)
+            .cloned()
+            .collect();
+        narrowed = if !containing.is_empty() {
+            containing
+        } else {
+            let mut sorted = narrowed.clone();
+            sorted.sort_by(|a, b| {
+                let da = (a.start_line as f64 - lh).abs();
+                let db = (b.start_line as f64 - lh).abs();
+                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+            });
+            sorted.truncate(1);
+            sorted
+        };
     }
     if narrowed.is_empty() {
         matches

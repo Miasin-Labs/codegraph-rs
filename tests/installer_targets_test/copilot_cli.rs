@@ -37,7 +37,8 @@ fn copilot_cli_is_global_only_with_clear_local_semantics() {
 fn copilot_cli_honors_copilot_home_for_full_lifecycle() {
     let env = TestEnv::new();
     let custom = env.home().join("copilot-custom");
-    env::set_var("COPILOT_HOME", &custom);
+    // SAFETY: TestEnv holds ENV_MUTEX, which every test of this binary that touches the environment holds.
+    unsafe { env::set_var("COPILOT_HOME", &custom) };
     let result = target().install(Location::Global, &auto_allow());
     assert_eq!(result.files[0].path, custom.join("mcp-config.json"));
     assert!(target().detect(Location::Global).already_configured);
@@ -108,13 +109,16 @@ fn copilot_cli_detection_ignores_ide_only_directory_and_print_matches_install() 
     let ide = env.home().join(".copilot/ide");
     write(&ide.join("some-uuid.lock"), "{}");
     let previous = env::var_os("PATH");
-    env::set_var("PATH", &ide);
+    // SAFETY: TestEnv holds ENV_MUTEX, which every test of this binary that touches the environment holds.
+    unsafe { env::set_var("PATH", &ide) };
     assert!(!target().detect(Location::Global).installed);
     fs::remove_dir_all(&ide).unwrap();
     assert!(!target().detect(Location::Global).installed);
     match previous {
-        Some(value) => env::set_var("PATH", value),
-        None => env::remove_var("PATH"),
+        // SAFETY: TestEnv holds ENV_MUTEX, which every test of this binary that touches the environment holds.
+        Some(value) => unsafe { env::set_var("PATH", value) },
+        // SAFETY: TestEnv holds ENV_MUTEX, which every test of this binary that touches the environment holds.
+        None => unsafe { env::remove_var("PATH") },
     }
 
     let output = target().print_config(Location::Global);

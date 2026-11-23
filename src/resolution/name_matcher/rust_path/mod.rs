@@ -538,10 +538,11 @@ fn resolve_in_target(
             return Some(resolved(reference, node, 0.8));
         }
     }
-    if *guess == Guess::Project && same_crate.is_empty() {
-        if let Some(node) = unique(&shape) {
-            return Some(resolved(reference, node, 0.7));
-        }
+    if *guess == Guess::Project
+        && same_crate.is_empty()
+        && let Some(node) = unique(&shape)
+    {
+        return Some(resolved(reference, node, 0.7));
     }
     None
 }

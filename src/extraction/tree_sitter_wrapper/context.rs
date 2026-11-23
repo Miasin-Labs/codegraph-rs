@@ -51,10 +51,10 @@ pub(super) fn extract_name(
     source: &str,
     extractor: &dyn LanguageExtractor,
 ) -> String {
-    if let Some(hook_name) = extractor.resolve_name(node, source) {
-        if !hook_name.is_empty() {
-            return hook_name;
-        }
+    if let Some(hook_name) = extractor.resolve_name(node, source)
+        && !hook_name.is_empty()
+    {
+        return hook_name;
     }
 
     // Try field name first
@@ -81,15 +81,15 @@ pub(super) fn extract_name(
         // Lua: `function t.f()` / `function t:m()` — the name node is a dot/method
         // index expression; the simple name is the trailing field/method (the table
         // receiver is captured separately via get_receiver_type).
-        if resolved.kind() == "dot_index_expression" {
-            if let Some(field) = get_child_by_field(resolved, "field") {
-                return get_node_text(field, source).to_string();
-            }
+        if resolved.kind() == "dot_index_expression"
+            && let Some(field) = get_child_by_field(resolved, "field")
+        {
+            return get_node_text(field, source).to_string();
         }
-        if resolved.kind() == "method_index_expression" {
-            if let Some(method) = get_child_by_field(resolved, "method") {
-                return get_node_text(method, source).to_string();
-            }
+        if resolved.kind() == "method_index_expression"
+            && let Some(method) = get_child_by_field(resolved, "method")
+        {
+            return get_node_text(method, source).to_string();
         }
         return get_node_text(resolved, source).to_string();
     }

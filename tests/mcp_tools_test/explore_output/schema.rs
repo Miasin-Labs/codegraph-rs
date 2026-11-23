@@ -5,16 +5,14 @@ fn schema_matches(schema: &serde_json::Value, value: &serde_json::Value) -> bool
     if let Some(branches) = schema.get("oneOf").and_then(|v| v.as_array()) {
         return branches.iter().any(|b| schema_matches(b, value));
     }
-    if let Some(allowed) = schema.get("enum").and_then(|v| v.as_array()) {
-        if !allowed.iter().any(|a| a == value) {
+    if let Some(allowed) = schema.get("enum").and_then(|v| v.as_array())
+        && !allowed.iter().any(|a| a == value) {
             return false;
         }
-    }
-    if let Some(constant) = schema.get("const") {
-        if constant != value {
+    if let Some(constant) = schema.get("const")
+        && constant != value {
             return false;
         }
-    }
     if let Some(ty) = schema.get("type").and_then(|v| v.as_str()) {
         let ok = match ty {
             "object" => value.is_object(),
@@ -36,13 +34,11 @@ fn schema_matches(schema: &serde_json::Value, value: &serde_json::Value) -> bool
             .get("additionalProperties")
             .and_then(|v| v.as_bool())
             .unwrap_or(true);
-        if !additional_allowed {
-            if let Some(props) = properties {
-                if obj.keys().any(|key| !props.contains_key(key)) {
+        if !additional_allowed
+            && let Some(props) = properties
+                && obj.keys().any(|key| !props.contains_key(key)) {
                     return false;
                 }
-            }
-        }
         if let Some(required) = schema.get("required").and_then(|v| v.as_array()) {
             for req in required.iter().filter_map(|r| r.as_str()) {
                 if !obj.contains_key(req) {
@@ -52,11 +48,10 @@ fn schema_matches(schema: &serde_json::Value, value: &serde_json::Value) -> bool
         }
         if let Some(props) = properties {
             for (key, subschema) in props {
-                if let Some(child) = obj.get(key) {
-                    if !schema_matches(subschema, child) {
+                if let Some(child) = obj.get(key)
+                    && !schema_matches(subschema, child) {
                         return false;
                     }
-                }
             }
         }
         // A map (e.g. `files`: name → count) types its values through an
@@ -75,13 +70,11 @@ fn schema_matches(schema: &serde_json::Value, value: &serde_json::Value) -> bool
             }
         }
     }
-    if let Some(arr) = value.as_array() {
-        if let Some(items) = schema.get("items") {
-            if arr.iter().any(|item| !schema_matches(items, item)) {
+    if let Some(arr) = value.as_array()
+        && let Some(items) = schema.get("items")
+            && arr.iter().any(|item| !schema_matches(items, item)) {
                 return false;
             }
-        }
-    }
     true
 }
 

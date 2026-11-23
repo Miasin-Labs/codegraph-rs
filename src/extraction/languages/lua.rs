@@ -110,20 +110,20 @@ fn emit_require(call_node: SyntaxNode<'_>, ctx: &mut dyn ExtractorContext) {
             ..Default::default()
         },
     );
-    if imp.is_some() {
-        if let Some(parent_id) = ctx.node_stack().last().cloned() {
-            ctx.add_unresolved_reference(UnresolvedReference {
-                from_node_id: parent_id,
-                reference_name: module,
-                reference_kind: EdgeKind::Imports,
-                line: call_node.start_position().row as u32 + 1,
-                column: call_node.start_position().column as u32,
-                file_path: None,
-                language: None,
-                candidates: None,
-                metadata: None,
-            });
-        }
+    if imp.is_some()
+        && let Some(parent_id) = ctx.node_stack().last().cloned()
+    {
+        ctx.add_unresolved_reference(UnresolvedReference {
+            from_node_id: parent_id,
+            reference_name: module,
+            reference_kind: EdgeKind::Imports,
+            line: call_node.start_position().row as u32 + 1,
+            column: call_node.start_position().column as u32,
+            file_path: None,
+            language: None,
+            candidates: None,
+            metadata: None,
+        });
     }
 }
 
@@ -190,10 +190,10 @@ impl LanguageExtractor for LuaExtractor {
     /// functions. (For `a.b.c`, the receiver is the nested `a.b`.)
     fn get_receiver_type(&self, node: SyntaxNode<'_>, source: &str) -> Option<String> {
         let name = get_child_by_field(node, "name")?;
-        if name.kind() == "dot_index_expression" || name.kind() == "method_index_expression" {
-            if let Some(table) = get_child_by_field(name, "table") {
-                return Some(get_node_text(table, source).to_string());
-            }
+        if (name.kind() == "dot_index_expression" || name.kind() == "method_index_expression")
+            && let Some(table) = get_child_by_field(name, "table")
+        {
+            return Some(get_node_text(table, source).to_string());
         }
         None
     }

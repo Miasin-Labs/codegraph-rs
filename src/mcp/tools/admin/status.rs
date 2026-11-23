@@ -26,13 +26,11 @@ impl ToolHandler {
         let mut cg = self.get_code_graph(project_path)?;
         // Same trick as with_staleness_notice — prefer the default instance
         // when an explicit projectPath resolves to the same project.
-        if let Some(default_cg) = &*self.cg.borrow() {
-            if !Rc::ptr_eq(default_cg, &cg)
-                && resolve_path(default_cg.get_project_root())
-                    == resolve_path(cg.get_project_root())
-            {
-                cg = Rc::clone(default_cg);
-            }
+        if let Some(default_cg) = &*self.cg.borrow()
+            && !Rc::ptr_eq(default_cg, &cg)
+            && resolve_path(default_cg.get_project_root()) == resolve_path(cg.get_project_root())
+        {
+            cg = Rc::clone(default_cg);
         }
         let stats = cg.get_stats()?;
 

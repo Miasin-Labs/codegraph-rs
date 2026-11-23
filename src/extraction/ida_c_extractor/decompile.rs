@@ -584,11 +584,11 @@ fn strip_template_args(s: &str) -> String {
     let mut i = 0;
     while i < s.len() {
         let ch = s[i..].chars().next().expect("char boundary");
-        if ch == '<' {
-            if let Some(close) = matching_angle(s, i) {
-                i = close + 1; // skip the whole balanced <…>
-                continue;
-            }
+        if ch == '<'
+            && let Some(close) = matching_angle(s, i)
+        {
+            i = close + 1; // skip the whole balanced <…>
+            continue;
         }
         out.push(ch);
         i += ch.len_utf8();
@@ -816,27 +816,27 @@ impl<'a> IdaCExtractor<'a> {
             // call. Emit an `Aliases` edge and suppress the body's forwarding
             // `target(…)` call so hot library functions aren't credited with a
             // caller per thunk.
-            if let Some(target) = self.match_line_value(&RESOLVED_TARGET_VALUE_RE) {
-                if target != "<no type info>" {
-                    // Demangle the (often mangled) target so it resolves to the
-                    // target node, which also lives in demangled space.
-                    let target = demangle_name(&target).unwrap_or(target);
-                    let line = self
-                        .line_of_comment_value(&RESOLVED_TARGET_HEAD_RE)
-                        .unwrap_or(1);
-                    self.unresolved_references.push(UnresolvedReference {
-                        from_node_id: func_node_id.clone(),
-                        reference_name: target.clone(),
-                        reference_kind: EdgeKind::Aliases,
-                        line,
-                        column: 0,
-                        file_path: None,
-                        language: None,
-                        candidates: None,
-                        metadata: None,
-                    });
-                    self_names.insert(target);
-                }
+            if let Some(target) = self.match_line_value(&RESOLVED_TARGET_VALUE_RE)
+                && target != "<no type info>"
+            {
+                // Demangle the (often mangled) target so it resolves to the
+                // target node, which also lives in demangled space.
+                let target = demangle_name(&target).unwrap_or(target);
+                let line = self
+                    .line_of_comment_value(&RESOLVED_TARGET_HEAD_RE)
+                    .unwrap_or(1);
+                self.unresolved_references.push(UnresolvedReference {
+                    from_node_id: func_node_id.clone(),
+                    reference_name: target.clone(),
+                    reference_kind: EdgeKind::Aliases,
+                    line,
+                    column: 0,
+                    file_path: None,
+                    language: None,
+                    candidates: None,
+                    metadata: None,
+                });
+                self_names.insert(target);
             }
 
             self.extract_calls(&func_node_id, &self_names);

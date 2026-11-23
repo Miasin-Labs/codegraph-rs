@@ -714,12 +714,11 @@ impl<'a> FnPtrSynthesis<'a> {
             return;
         };
         let mut body = expand_macro_calls(body, environment).trim().to_string();
-        if body.starts_with('{') {
-            if let Some(close) = match_brace(&body, 0) {
-                if body[close + 1..].trim().is_empty() {
-                    body = body[1..close].to_string();
-                }
-            }
+        if body.starts_with('{')
+            && let Some(close) = match_brace(&body, 0)
+            && body[close + 1..].trim().is_empty()
+        {
+            body = body[1..close].to_string();
         }
 
         let mut position = 0usize;
@@ -731,21 +730,19 @@ impl<'a> FnPtrSynthesis<'a> {
             if let Some(designated) = DESIGNATED_FIELD_RE.captures(item) {
                 let field = &designated[1];
                 let function_name = &designated[2];
-                if self.is_fn_ptr_field(struct_name, field) {
-                    if let Some(function) = self.resolve_function(function_name, file) {
-                        self.add_registration(struct_name, field, &function);
-                    }
+                if self.is_fn_ptr_field(struct_name, field)
+                    && let Some(function) = self.resolve_function(function_name, file)
+                {
+                    self.add_registration(struct_name, field, &function);
                 }
                 continue;
             }
-            if let Some(field) = layout.iter().find(|field| field.index == position) {
-                if field.is_fn_ptr {
-                    if let Some(identifier) = IDENT_VALUE_RE.captures(item) {
-                        if let Some(function) = self.resolve_function(&identifier[1], file) {
-                            self.add_registration(struct_name, &field.name, &function);
-                        }
-                    }
-                }
+            if let Some(field) = layout.iter().find(|field| field.index == position)
+                && field.is_fn_ptr
+                && let Some(identifier) = IDENT_VALUE_RE.captures(item)
+                && let Some(function) = self.resolve_function(&identifier[1], file)
+            {
+                self.add_registration(struct_name, &field.name, &function);
             }
             position += 1;
         }
@@ -1050,28 +1047,24 @@ impl<'a> FnPtrSynthesis<'a> {
     }
 
     fn receiver_type_in(&self, source: &str, receiver: &str) -> Option<String> {
-        let resolved = self
-            .declaration_re(receiver)
+        self.declaration_re(receiver)
             .captures_iter(source)
             .find_map(|captures| {
                 let type_name = captures[1].to_string();
                 self.struct_layout
                     .contains_key(&type_name)
                     .then_some(type_name)
-            });
-        resolved
+            })
     }
 
     fn variable_type_in(&self, source: &str, variable: &str) -> Option<String> {
-        let resolved = self
-            .declaration_re(variable)
+        self.declaration_re(variable)
             .captures_iter(source)
             .find_map(|captures| {
                 let type_name = captures[1].to_string();
                 (!is_c_type_keyword(&type_name)).then_some(type_name)
             })
-            .or_else(|| self.global_var_type.get(variable).cloned());
-        resolved
+            .or_else(|| self.global_var_type.get(variable).cloned())
     }
 
     fn resolve_chain_type(&self, source: &str, chain: &str) -> Option<String> {

@@ -46,12 +46,11 @@ pub fn resolve_via_import(
     // `pkga.FuncX` and the import `github.com/example/myproject/pkga`
     // maps to a *package directory* containing one or more .go files.
     // The generic file-based lookup below can't follow that — issue #388.
-    if reference.language == Language::Go {
-        if let Some(go_result) =
+    if reference.language == Language::Go
+        && let Some(go_result) =
             go::resolve_go_cross_package_reference(reference, &imports, context)
-        {
-            return Some(go_result);
-        }
+    {
+        return Some(go_result);
     }
 
     // Java / Kotlin: imports are FQNs (`import com.example.Foo;`) — no
@@ -60,18 +59,17 @@ pub fn resolve_via_import(
     // matches the imported FQN. This is the disambiguation signal that
     // breaks the same-name class collision the path-proximity matcher
     // can't resolve (issue #314).
-    if reference.language == Language::Java || reference.language == Language::Kotlin {
-        if let Some(java_result) =
+    if (reference.language == Language::Java || reference.language == Language::Kotlin)
+        && let Some(java_result) =
             imports::resolve_java_imported_reference(reference, &imports, context)
-        {
-            return Some(java_result);
-        }
+    {
+        return Some(java_result);
     }
 
-    if reference.language == Language::Python {
-        if let Some(python_result) = python::resolve_python_receiver(reference, &imports, context) {
-            return Some(python_result);
-        }
+    if reference.language == Language::Python
+        && let Some(python_result) = python::resolve_python_receiver(reference, &imports, context)
+    {
+        return Some(python_result);
     }
 
     path_imports::resolve_path_import_reference(reference, &imports, context)

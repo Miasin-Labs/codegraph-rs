@@ -72,10 +72,10 @@ pub(crate) fn print_file_tree(
         include_metadata: bool,
         max_depth: Option<i64>,
     ) {
-        if let Some(max) = max_depth {
-            if depth > max {
-                return;
-            }
+        if let Some(max) = max_depth
+            && depth > max
+        {
+            return;
         }
 
         let glyphs = get_glyphs();
@@ -88,10 +88,8 @@ pub(crate) fn print_file_tree(
 
         if !node.name.is_empty() {
             let mut line = format!("{prefix}{connector}{}", node.name);
-            if include_metadata {
-                if let Some((language, node_count)) = &node.file {
-                    line.push_str(&dim(&format!(" ({language}, {node_count} symbols)")));
-                }
+            if include_metadata && let Some((language, node_count)) = &node.file {
+                line.push_str(&dim(&format!(" ({language}, {node_count} symbols)")));
             }
             println!("{line}");
         }

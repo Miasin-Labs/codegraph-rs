@@ -547,10 +547,10 @@ fn terminal_path(terminal: &[Token]) -> Result<String, String> {
             .iter()
             .any(|t| matches!(t.name, "Member" | "AnyMember"))
     };
-    if let Some(i) = later_call {
-        if member_before(i) {
-            return Err("reached through another call's result (API-graph chain)".into());
-        }
+    if let Some(i) = later_call
+        && member_before(i)
+    {
+        return Err("reached through another call's result (API-graph chain)".into());
     }
     Ok(terminal
         .iter()

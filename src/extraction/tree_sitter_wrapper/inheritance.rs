@@ -145,11 +145,11 @@ impl<'a> TreeSitterExtractor<'a> {
 
             // Go interface embedding: `type Querier interface { LabelQuerier; ... }`
             // constraint_elem wraps the embedded interface type identifier
-            if child.kind() == "constraint_elem" {
-                if let Some(type_id) = find_named_child(child, "type_identifier") {
-                    let name = get_node_text(type_id, self.source).to_string();
-                    self.push_ref(class_id, name, EdgeKind::Extends, type_id);
-                }
+            if child.kind() == "constraint_elem"
+                && let Some(type_id) = find_named_child(child, "type_identifier")
+            {
+                let name = get_node_text(type_id, self.source).to_string();
+                self.push_ref(class_id, name, EdgeKind::Extends, type_id);
             }
 
             // Go struct embedding: field_declaration without field_identifier
@@ -158,11 +158,11 @@ impl<'a> TreeSitterExtractor<'a> {
                 let has_field_identifier = named_children(child)
                     .into_iter()
                     .any(|c| c.kind() == "field_identifier");
-                if !has_field_identifier {
-                    if let Some(type_id) = find_named_child(child, "type_identifier") {
-                        let name = get_node_text(type_id, self.source).to_string();
-                        self.push_ref(class_id, name, EdgeKind::Extends, type_id);
-                    }
+                if !has_field_identifier
+                    && let Some(type_id) = find_named_child(child, "type_identifier")
+                {
+                    let name = get_node_text(type_id, self.source).to_string();
+                    self.push_ref(class_id, name, EdgeKind::Extends, type_id);
                 }
             }
 

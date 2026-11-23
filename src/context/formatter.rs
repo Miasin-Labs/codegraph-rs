@@ -29,10 +29,10 @@ fn ordered_subgraph_nodes(context: &TaskContext) -> Vec<&Node> {
     let mut out: Vec<&Node> = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();
     for ep in &context.entry_points {
-        if let Some(n) = context.subgraph.nodes.get(&ep.id) {
-            if seen.insert(n.id.as_str()) {
-                out.push(n);
-            }
+        if let Some(n) = context.subgraph.nodes.get(&ep.id)
+            && seen.insert(n.id.as_str())
+        {
+            out.push(n);
         }
     }
     let mut rest: Vec<&Node> = context
@@ -88,10 +88,10 @@ pub fn format_context_as_markdown(context: &TaskContext) -> String {
                 "- **{}** ({}) - {}{}",
                 node.name, node.kind, node.file_path, location
             ));
-            if let Some(sig) = node.signature.as_deref() {
-                if !sig.is_empty() {
-                    lines.push(format!("  `{sig}`"));
-                }
+            if let Some(sig) = node.signature.as_deref()
+                && !sig.is_empty()
+            {
+                lines.push(format!("  `{sig}`"));
             }
         }
         lines.push(String::new());
@@ -454,18 +454,18 @@ fn format_node_tree(
     // Recurse for directly connected nodes (limited depth)
     if depth < 1 {
         for edge in significant_edges.iter().take(3) {
-            if let Some(target) = subgraph.nodes.get(&edge.target) {
-                if !printed.contains(&target.id) {
-                    format_node_tree(
-                        target,
-                        subgraph,
-                        outgoing,
-                        printed,
-                        lines,
-                        depth + 1,
-                        &new_prefix,
-                    );
-                }
+            if let Some(target) = subgraph.nodes.get(&edge.target)
+                && !printed.contains(&target.id)
+            {
+                format_node_tree(
+                    target,
+                    subgraph,
+                    outgoing,
+                    printed,
+                    lines,
+                    depth + 1,
+                    &new_prefix,
+                );
             }
         }
     }

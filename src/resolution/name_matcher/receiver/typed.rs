@@ -38,26 +38,26 @@ pub(crate) fn resolve_method_on_type(
         return None;
     }
 
-    if matches.len() > 1 {
-        if let Some(fqn) = preferred_fqn {
-            let ext = if reference.language == Language::Kotlin {
-                ".kt"
-            } else {
-                ".java"
-            };
-            let fqn_path = format!("{}{}", fqn.replace('.', "/"), ext);
-            let chosen = matches.iter().find(|m| {
-                let fp = m.file_path.replace('\\', "/");
-                fp.ends_with(&fqn_path) || fp.ends_with(&format!("/{fqn_path}"))
+    if matches.len() > 1
+        && let Some(fqn) = preferred_fqn
+    {
+        let ext = if reference.language == Language::Kotlin {
+            ".kt"
+        } else {
+            ".java"
+        };
+        let fqn_path = format!("{}{}", fqn.replace('.', "/"), ext);
+        let chosen = matches.iter().find(|m| {
+            let fp = m.file_path.replace('\\', "/");
+            fp.ends_with(&fqn_path) || fp.ends_with(&format!("/{fqn_path}"))
+        });
+        if let Some(chosen) = chosen {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: chosen.id.clone(),
+                confidence,
+                resolved_by,
             });
-            if let Some(chosen) = chosen {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: chosen.id.clone(),
-                    confidence,
-                    resolved_by,
-                });
-            }
         }
     }
 

@@ -60,10 +60,10 @@ impl ToolHandler {
         let mut about = About::parse(args.get("about").and_then(Value::as_str).unwrap_or("last"));
         // A codegraph project nested in the repository names paths relative
         // to itself; the memory keys them relative to the repository.
-        if let Some(repo) = repo_root_of(&root) {
-            if let Ok(base) = root.strip_prefix(&repo) {
-                about = about.under(&base.to_string_lossy());
-            }
+        if let Some(repo) = repo_root_of(&root)
+            && let Ok(base) = root.strip_prefix(&repo)
+        {
+            about = about.under(&base.to_string_lossy());
         }
         let db = default_history_path();
         let request = RecallRequest {

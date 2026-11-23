@@ -21,15 +21,15 @@ pub(super) fn describe(
     if let Some(neighbour) = neighbour {
         reasons.extend(graph_reason(neighbour, is_test, spread));
     }
-    if let Some(entry) = cochange {
-        if let Some(seed) = seeds.get(entry.seed_rank) {
-            let commits = entry.commits;
-            reasons.push(format!(
-                "co-changed with {} in {commits} commit{}",
-                file_name(seed),
-                if commits == 1 { "" } else { "s" }
-            ));
-        }
+    if let Some(entry) = cochange
+        && let Some(seed) = seeds.get(entry.seed_rank)
+    {
+        let commits = entry.commits;
+        reasons.push(format!(
+            "co-changed with {} in {commits} commit{}",
+            file_name(seed),
+            if commits == 1 { "" } else { "s" }
+        ));
     }
     if reasons.is_empty() && same_directory {
         reasons.push("same directory as a result".to_string());

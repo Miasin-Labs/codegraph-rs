@@ -218,12 +218,11 @@ fn package_name(manifest: &str) -> Option<String> {
             in_package = line == "[package]";
             continue;
         }
-        if in_package {
-            if let Some((key, value)) = line.split_once('=') {
-                if key.trim() == "name" {
-                    return Some(unquote(value));
-                }
-            }
+        if in_package
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "name"
+        {
+            return Some(unquote(value));
         }
     }
     None
@@ -246,13 +245,12 @@ fn member_patterns(manifest: &str) -> Vec<String> {
             in_workspace = line == "[workspace]";
             continue;
         }
-        if in_workspace {
-            if let Some((key, value)) = line.split_once('=') {
-                if key.trim() == "members" {
-                    collect_quoted(value, &mut out);
-                    collecting = value.contains('[') && !value.contains(']');
-                }
-            }
+        if in_workspace
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "members"
+        {
+            collect_quoted(value, &mut out);
+            collecting = value.contains('[') && !value.contains(']');
         }
     }
     out

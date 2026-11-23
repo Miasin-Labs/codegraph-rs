@@ -386,8 +386,8 @@ fn scope_of(function: Node<'_>, rules: &Rules, source: &str) -> Scope {
 
 pub(super) fn has_child_kind(node: Node<'_>, kind: &str) -> bool {
     let mut cursor = node.walk();
-    let found = node.children(&mut cursor).any(|child| child.kind() == kind);
-    found
+
+    node.children(&mut cursor).any(|child| child.kind() == kind)
 }
 
 /// 1-based line and 0-based column of `node`.

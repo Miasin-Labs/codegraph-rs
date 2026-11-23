@@ -168,10 +168,10 @@ impl SyntaxSemantics<'_> {
     fn targets(&self, text: String, name: String) -> Vec<String> {
         let mut targets = Vec::with_capacity(4);
         for key in [&text, &name] {
-            if let Some(mapped) = self.resolves.get(key.as_str()) {
-                if !targets.contains(mapped) {
-                    targets.push(mapped.clone());
-                }
+            if let Some(mapped) = self.resolves.get(key.as_str())
+                && !targets.contains(mapped)
+            {
+                targets.push(mapped.clone());
             }
         }
         if !name.is_empty() && !targets.contains(&name) {

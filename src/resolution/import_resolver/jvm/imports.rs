@@ -82,17 +82,15 @@ pub(super) fn resolve_java_imported_reference(
             continue;
         }
 
-        if matches_bare {
-            if let Some(qualified_name) = qualified_name_from_fqn(&imp.source) {
-                for node in context.get_nodes_by_qualified_name(&qualified_name) {
-                    if node.language == reference.language {
-                        return Some(ResolvedRef {
-                            original: reference.clone(),
-                            target_node_id: node.id.clone(),
-                            confidence: 0.95,
-                            resolved_by: ResolvedBy::Import,
-                        });
-                    }
+        if matches_bare && let Some(qualified_name) = qualified_name_from_fqn(&imp.source) {
+            for node in context.get_nodes_by_qualified_name(&qualified_name) {
+                if node.language == reference.language {
+                    return Some(ResolvedRef {
+                        original: reference.clone(),
+                        target_node_id: node.id.clone(),
+                        confidence: 0.95,
+                        resolved_by: ResolvedBy::Import,
+                    });
                 }
             }
         }
@@ -130,25 +128,24 @@ pub(super) fn resolve_java_imported_reference(
         // member name, the part before is the owner class. Look up the
         // member named `<imp.localName>` (e.g. `bar`) and prefer the
         // candidate whose file matches the parent FQN's path.
-        if matches_bare {
-            if let Some(dot) = imp.source.rfind('.') {
-                if dot > 0 {
-                    let owner_fqn = &imp.source[..dot];
-                    let owner_path = format!("{}{ext}", owner_fqn.replace('.', "/"));
-                    for node in &candidates {
-                        if node.language != reference.language {
-                            continue;
-                        }
-                        let fp = node.file_path.replace('\\', "/");
-                        if fp.ends_with(&owner_path) || fp.ends_with(&format!("/{owner_path}")) {
-                            return Some(ResolvedRef {
-                                original: reference.clone(),
-                                target_node_id: node.id.clone(),
-                                confidence: 0.9,
-                                resolved_by: ResolvedBy::Import,
-                            });
-                        }
-                    }
+        if matches_bare
+            && let Some(dot) = imp.source.rfind('.')
+            && dot > 0
+        {
+            let owner_fqn = &imp.source[..dot];
+            let owner_path = format!("{}{ext}", owner_fqn.replace('.', "/"));
+            for node in &candidates {
+                if node.language != reference.language {
+                    continue;
+                }
+                let fp = node.file_path.replace('\\', "/");
+                if fp.ends_with(&owner_path) || fp.ends_with(&format!("/{owner_path}")) {
+                    return Some(ResolvedRef {
+                        original: reference.clone(),
+                        target_node_id: node.id.clone(),
+                        confidence: 0.9,
+                        resolved_by: ResolvedBy::Import,
+                    });
                 }
             }
         }

@@ -85,31 +85,31 @@ impl<'a> TreeSitterExtractor<'a> {
 
         // For methods with a receiver type but no class-like parent on the stack
         // (e.g., Rust impl blocks), add a contains edge from the owning struct/trait
-        if let Some(ref receiver) = receiver_type {
-            if !self.is_inside_class_like_node() {
-                let owner_id = self
-                    .nodes
-                    .iter()
-                    .find(|n| {
-                        n.name == *receiver
-                            && n.file_path == self.file_path
-                            && matches!(
-                                n.kind,
-                                NodeKind::Struct
-                                    | NodeKind::Union
-                                    | NodeKind::Class
-                                    | NodeKind::Enum
-                                    | NodeKind::Trait
-                            )
-                    })
-                    .map(|n| n.id.clone());
-                if let Some(owner_id) = owner_id {
-                    self.edges.push(Edge::new(
-                        owner_id,
-                        method_node.id.clone(),
-                        EdgeKind::Contains,
-                    ));
-                }
+        if let Some(ref receiver) = receiver_type
+            && !self.is_inside_class_like_node()
+        {
+            let owner_id = self
+                .nodes
+                .iter()
+                .find(|n| {
+                    n.name == *receiver
+                        && n.file_path == self.file_path
+                        && matches!(
+                            n.kind,
+                            NodeKind::Struct
+                                | NodeKind::Union
+                                | NodeKind::Class
+                                | NodeKind::Enum
+                                | NodeKind::Trait
+                        )
+                })
+                .map(|n| n.id.clone());
+            if let Some(owner_id) = owner_id {
+                self.edges.push(Edge::new(
+                    owner_id,
+                    method_node.id.clone(),
+                    EdgeKind::Contains,
+                ));
             }
         }
 

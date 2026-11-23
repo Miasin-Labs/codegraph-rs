@@ -432,14 +432,13 @@ impl<'a> CfmlExtractor<'a> {
             reference.line += start_line;
             reference.file_path = Some(self.file_path.clone());
             reference.language = Some(self.language);
-            if let Some(parent_id) = parent_id {
-                if reference.from_node_id.is_empty()
+            if let Some(parent_id) = parent_id
+                && (reference.from_node_id.is_empty()
                     || inner_file_node_id
                         .as_ref()
-                        .is_some_and(|file_id| reference.from_node_id == *file_id)
-                {
-                    reference.from_node_id = parent_id.to_string();
-                }
+                        .is_some_and(|file_id| reference.from_node_id == *file_id))
+            {
+                reference.from_node_id = parent_id.to_string();
             }
             self.unresolved_references.push(reference);
         }
@@ -476,14 +475,13 @@ impl<'a> CfmlExtractor<'a> {
             reference.line += start_line;
             reference.file_path = Some(self.file_path.clone());
             reference.language = Some(self.language);
-            if let Some(parent_id) = parent_id {
-                if reference.from_node_id.is_empty()
+            if let Some(parent_id) = parent_id
+                && (reference.from_node_id.is_empty()
                     || inner_file_node_id
                         .as_ref()
-                        .is_some_and(|file_id| reference.from_node_id == *file_id)
-                {
-                    reference.from_node_id = parent_id.to_string();
-                }
+                        .is_some_and(|file_id| reference.from_node_id == *file_id))
+            {
+                reference.from_node_id = parent_id.to_string();
             }
             self.unresolved_references.push(reference);
         }
@@ -582,10 +580,9 @@ fn named_child_of_kind<'tree>(node: SyntaxNode<'tree>, kind: &str) -> Option<Syn
     // child is `Copy` and bound to `'tree` (not the cursor), so it is returned
     // by value.
     let mut cursor = node.walk();
-    let found = node
-        .named_children(&mut cursor)
-        .find(|child| child.kind() == kind);
-    found
+
+    node.named_children(&mut cursor)
+        .find(|child| child.kind() == kind)
 }
 
 /// Detect modern bare-script CFML by finding the first real token.

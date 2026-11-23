@@ -130,10 +130,11 @@ fn base_class(written: &str, file: &str, context: &dyn ResolutionContext) -> Opt
         .into_iter()
         .filter(|node| node.language == Language::Python)
         .collect();
-    if import.is_none() && qualifier.is_none() {
-        if let Some(local) = classes.iter().position(|node| node.file_path == file) {
-            return Some(classes.swap_remove(local));
-        }
+    if import.is_none()
+        && qualifier.is_none()
+        && let Some(local) = classes.iter().position(|node| node.file_path == file)
+    {
+        return Some(classes.swap_remove(local));
     }
     if let Some(module) = module {
         let path = module.trim_start_matches('.').replace('.', "/");

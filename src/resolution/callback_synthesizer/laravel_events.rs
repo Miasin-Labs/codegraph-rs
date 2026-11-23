@@ -134,44 +134,44 @@ pub(super) fn laravel_event_edges(ctx: &dyn ResolutionContext) -> Vec<Edge> {
 
         if content.contains("$listen") {
             let safe = strip_comments_for_regex(&content, CommentLang::Php);
-            if let Some(declaration) = LISTEN_DECL_RE.find(&safe) {
-                if let Some(relative_open) = safe[declaration.start()..].find('[') {
-                    let open = declaration.start() + relative_open;
-                    if let Some(body) = php_array_body(&safe, open) {
-                        for entry in LISTEN_ENTRY_RE.captures_iter(body) {
-                            let event = php_simple_name(
-                                entry
+            if let Some(declaration) = LISTEN_DECL_RE.find(&safe)
+                && let Some(relative_open) = safe[declaration.start()..].find('[')
+            {
+                let open = declaration.start() + relative_open;
+                if let Some(body) = php_array_body(&safe, open) {
+                    for entry in LISTEN_ENTRY_RE.captures_iter(body) {
+                        let event = php_simple_name(
+                            entry
+                                .get(1)
+                                .or_else(|| entry.get(2))
+                                .or_else(|| entry.get(3))
+                                .map(|capture| capture.as_str())
+                                .unwrap_or_default(),
+                        );
+                        let Some(listener_body) = entry.get(4).map(|capture| capture.as_str())
+                        else {
+                            continue;
+                        };
+                        for listener_match in LISTEN_CLASS_RE.captures_iter(listener_body) {
+                            let listener_name = php_simple_name(
+                                listener_match
                                     .get(1)
-                                    .or_else(|| entry.get(2))
-                                    .or_else(|| entry.get(3))
+                                    .or_else(|| listener_match.get(2))
+                                    .or_else(|| listener_match.get(3))
                                     .map(|capture| capture.as_str())
                                     .unwrap_or_default(),
                             );
-                            let Some(listener_body) = entry.get(4).map(|capture| capture.as_str())
-                            else {
-                                continue;
-                            };
-                            for listener_match in LISTEN_CLASS_RE.captures_iter(listener_body) {
-                                let listener_name = php_simple_name(
-                                    listener_match
-                                        .get(1)
-                                        .or_else(|| listener_match.get(2))
-                                        .or_else(|| listener_match.get(3))
-                                        .map(|capture| capture.as_str())
-                                        .unwrap_or_default(),
-                                );
-                                let listener = ctx
-                                    .get_nodes_by_name(&listener_name)
+                            let listener =
+                                ctx.get_nodes_by_name(&listener_name)
                                     .into_iter()
                                     .find(|node| {
                                         node.kind == NodeKind::Class
                                             && handle_of(ctx, node).is_some()
                                     });
-                                if let Some(class) = listener {
-                                    if let Some(handle) = handle_of(ctx, &class) {
-                                        add_listener(&mut listeners, event.clone(), handle);
-                                    }
-                                }
+                            if let Some(class) = listener
+                                && let Some(handle) = handle_of(ctx, &class)
+                            {
+                                add_listener(&mut listeners, event.clone(), handle);
                             }
                         }
                     }

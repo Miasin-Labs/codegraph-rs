@@ -187,27 +187,27 @@ pub fn extract_from_source(
     };
 
     // Framework-specific extraction (routes, middleware, etc.)
-    if let Some(names) = framework_names {
-        if !names.is_empty() {
-            let matching: Vec<_> = get_all_framework_resolvers()
-                .into_iter()
-                .filter(|r| names.iter().any(|n| n == r.name()))
-                .collect();
-            let applicable = get_applicable_frameworks(&matching, detected_language);
-            for fw in applicable {
-                let extracted = match &tree {
-                    Some(tree) => fw.extract_parsed(file_path, source, tree),
-                    None => fw.extract(file_path, source),
-                };
-                if let Some(fw_result) = extracted {
-                    result.nodes.extend(fw_result.nodes);
-                    result.unresolved_references.extend(
-                        fw_result
-                            .references
-                            .into_iter()
-                            .map(unresolved_ref_to_reference),
-                    );
-                }
+    if let Some(names) = framework_names
+        && !names.is_empty()
+    {
+        let matching: Vec<_> = get_all_framework_resolvers()
+            .into_iter()
+            .filter(|r| names.iter().any(|n| n == r.name()))
+            .collect();
+        let applicable = get_applicable_frameworks(&matching, detected_language);
+        for fw in applicable {
+            let extracted = match &tree {
+                Some(tree) => fw.extract_parsed(file_path, source, tree),
+                None => fw.extract(file_path, source),
+            };
+            if let Some(fw_result) = extracted {
+                result.nodes.extend(fw_result.nodes);
+                result.unresolved_references.extend(
+                    fw_result
+                        .references
+                        .into_iter()
+                        .map(unresolved_ref_to_reference),
+                );
             }
         }
     }

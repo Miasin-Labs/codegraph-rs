@@ -95,15 +95,15 @@ impl FrameworkResolver for VueResolver {
 
     fn detect(&self, context: &dyn ResolutionContext) -> bool {
         // Check for vue or nuxt in package.json
-        if let Some(package_json) = context.read_file("package.json") {
-            if let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&package_json) {
-                let deps = merged_deps(&pkg);
-                if ["vue", "nuxt", "@nuxt/kit"]
-                    .iter()
-                    .any(|k| deps.contains_key(*k))
-                {
-                    return true;
-                }
+        if let Some(package_json) = context.read_file("package.json")
+            && let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&package_json)
+        {
+            let deps = merged_deps(&pkg);
+            if ["vue", "nuxt", "@nuxt/kit"]
+                .iter()
+                .any(|k| deps.contains_key(*k))
+            {
+                return true;
             }
         }
 
@@ -210,18 +210,17 @@ impl FrameworkResolver for VueResolver {
         }
 
         // Pattern 6: Component references (PascalCase) — resolve to .vue files
-        if is_pascal_case(&reference.reference_name) && reference.reference_kind == EdgeKind::Calls
-        {
-            if let Some(result) =
+        if is_pascal_case(&reference.reference_name)
+            && reference.reference_kind == EdgeKind::Calls
+            && let Some(result) =
                 resolve_component(&reference.reference_name, &reference.file_path, context)
-            {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         None
@@ -238,24 +237,23 @@ impl FrameworkResolver for VueResolver {
 
         // Detect Nuxt page routes (pages/ directory)
         let pages_index = normalized.find("/pages/");
-        if let Some(pages_index) = pages_index {
-            if normalized.ends_with(".vue") {
-                let route_path =
-                    file_path_to_nuxt_route(&normalized, pages_index + "/pages/".len());
-                if let Some(route_path) = route_path {
-                    let mut node = Node::new(
-                        format!("route:{file_path}:{route_path}:1"),
-                        NodeKind::Route,
-                        &route_path,
-                        format!("{file_path}::route:{route_path}"),
-                        file_path,
-                        Language::Vue,
-                        1,
-                        1,
-                    );
-                    node.updated_at = now;
-                    nodes.push(node);
-                }
+        if let Some(pages_index) = pages_index
+            && normalized.ends_with(".vue")
+        {
+            let route_path = file_path_to_nuxt_route(&normalized, pages_index + "/pages/".len());
+            if let Some(route_path) = route_path {
+                let mut node = Node::new(
+                    format!("route:{file_path}:{route_path}:1"),
+                    NodeKind::Route,
+                    &route_path,
+                    format!("{file_path}::route:{route_path}"),
+                    file_path,
+                    Language::Vue,
+                    1,
+                    1,
+                );
+                node.updated_at = now;
+                nodes.push(node);
             }
         }
 

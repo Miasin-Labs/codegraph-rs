@@ -39,11 +39,11 @@ fn mcp_json_path(loc: Location) -> PathBuf {
 
 fn server_entry(loc: Location) -> Value {
     let mut entry = get_mcp_server_config();
-    if loc == Location::Local {
-        if let Some(args) = entry.get_mut("args").and_then(Value::as_array_mut) {
-            args.push(Value::String("--path".to_string()));
-            args.push(Value::String(cwd().display().to_string()));
-        }
+    if loc == Location::Local
+        && let Some(args) = entry.get_mut("args").and_then(Value::as_array_mut)
+    {
+        args.push(Value::String("--path".to_string()));
+        args.push(Value::String(cwd().display().to_string()));
     }
     entry
 }

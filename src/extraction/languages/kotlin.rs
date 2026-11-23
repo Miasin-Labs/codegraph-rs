@@ -24,23 +24,21 @@ fn is_fun_interface_node(node: SyntaxNode<'_>, source: &str) -> bool {
         if child.kind() == "fun" && !child.is_named() {
             has_fun = true;
         }
-        if child.kind() == "user_type" {
-            if let Some(type_id) = find_named_child(child, "type_identifier") {
-                if get_node_text(type_id, source) == "interface" {
-                    has_interface_type = true;
-                }
-            }
+        if child.kind() == "user_type"
+            && let Some(type_id) = find_named_child(child, "type_identifier")
+            && get_node_text(type_id, source) == "interface"
+        {
+            has_interface_type = true;
         }
         // Pattern 2b: user_type("interface") is inside an ERROR child
         if child.kind() == "ERROR" {
             let mut cursor = child.walk();
             for gc in child.children(&mut cursor) {
-                if gc.kind() == "user_type" {
-                    if let Some(type_id) = find_named_child(gc, "type_identifier") {
-                        if get_node_text(type_id, source) == "interface" {
-                            has_interface_type = true;
-                        }
-                    }
+                if gc.kind() == "user_type"
+                    && let Some(type_id) = find_named_child(gc, "type_identifier")
+                    && get_node_text(type_id, source) == "interface"
+                {
+                    has_interface_type = true;
                 }
             }
         }
@@ -175,10 +173,11 @@ impl LanguageExtractor for KotlinExtractor {
         //   Pattern 2 (complex): function_declaration misparse with ERROR child
         // Skip lambda_literal bodies that were already consumed by a fun interface ERROR node
         if node.kind() == "lambda_literal" {
-            if let Some(prev) = node.prev_sibling() {
-                if prev.kind() == "ERROR" && is_fun_interface_node(prev, ctx.source()) {
-                    return true;
-                }
+            if let Some(prev) = node.prev_sibling()
+                && prev.kind() == "ERROR"
+                && is_fun_interface_node(prev, ctx.source())
+            {
+                return true;
             }
             return false;
         }
@@ -190,12 +189,11 @@ impl LanguageExtractor for KotlinExtractor {
         // Skip ERROR nodes that are class bodies (start with `{`). These contain parent
         // methods + trailing `fun interface` tokens. The methods are extracted via
         // resolve_body; handling the ERROR here would consume the whole body.
-        if node.kind() == "ERROR" {
-            if let Some(first_child) = node.child(0) {
-                if first_child.kind() == "{" {
-                    return false;
-                }
-            }
+        if node.kind() == "ERROR"
+            && let Some(first_child) = node.child(0)
+            && first_child.kind() == "{"
+        {
+            return false;
         }
 
         if !is_fun_interface_node(node, ctx.source()) {
@@ -245,15 +243,15 @@ impl LanguageExtractor for KotlinExtractor {
 
         if node.kind() == "ERROR" {
             // Pattern 1: body is in the next sibling lambda_literal
-            if let Some(next_sibling) = node.next_sibling() {
-                if next_sibling.kind() == "lambda_literal" {
-                    let mut cursor = next_sibling.walk();
-                    for child in next_sibling.named_children(&mut cursor) {
-                        if child.kind() == "statements" {
-                            for j in 0..child.named_child_count() as u32 {
-                                if let Some(stmt) = child.named_child(j) {
-                                    ctx.visit_node(stmt);
-                                }
+            if let Some(next_sibling) = node.next_sibling()
+                && next_sibling.kind() == "lambda_literal"
+            {
+                let mut cursor = next_sibling.walk();
+                for child in next_sibling.named_children(&mut cursor) {
+                    if child.kind() == "statements" {
+                        for j in 0..child.named_child_count() as u32 {
+                            if let Some(stmt) = child.named_child(j) {
+                                ctx.visit_node(stmt);
                             }
                         }
                     }
@@ -281,12 +279,11 @@ impl LanguageExtractor for KotlinExtractor {
             let Some(child) = node.named_child(i) else {
                 continue;
             };
-            if child.kind() == "ERROR" {
-                if let Some(first_child) = child.child(0) {
-                    if first_child.kind() == "{" {
-                        return Some(child);
-                    }
-                }
+            if child.kind() == "ERROR"
+                && let Some(first_child) = child.child(0)
+                && first_child.kind() == "{"
+            {
+                return Some(child);
             }
             if child.kind() == "function_body"
                 || child.kind() == "class_body"

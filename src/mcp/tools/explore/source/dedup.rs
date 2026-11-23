@@ -172,14 +172,14 @@ impl<'a> Appender<'a> {
     }
 
     pub fn finish(mut self) -> (usize, Vec<StructuredSourceFile>, Vec<ExploreBackReference>) {
-        if self.rendered_files.is_empty() {
-            if let Some((path, rendered)) = self.fallback.take() {
-                let (source_file, _) = append_rendered(self.lines, &path, rendered);
-                self.rendered_files.push(source_file);
-                self.files_included = 1;
-                self.back_references
-                    .retain(|reference| reference.path != path);
-            }
+        if self.rendered_files.is_empty()
+            && let Some((path, rendered)) = self.fallback.take()
+        {
+            let (source_file, _) = append_rendered(self.lines, &path, rendered);
+            self.rendered_files.push(source_file);
+            self.files_included = 1;
+            self.back_references
+                .retain(|reference| reference.path != path);
         }
         (
             self.files_included,

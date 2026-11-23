@@ -135,12 +135,12 @@ fn resolve_codegraph_command() -> String {
         .arg("-c")
         .arg("command -v codegraph || which codegraph")
         .output();
-    if let Ok(output) = output {
-        if output.status.success() {
-            let resolved = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !resolved.is_empty() && Path::new(&resolved).exists() {
-                return resolved;
-            }
+    if let Ok(output) = output
+        && output.status.success()
+    {
+        let resolved = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !resolved.is_empty() && Path::new(&resolved).exists() {
+            return resolved;
         }
     }
     // fall through to bare name

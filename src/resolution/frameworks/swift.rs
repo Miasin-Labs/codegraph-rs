@@ -125,12 +125,11 @@ impl FrameworkResolver for SwiftUIResolver {
         // Check for SwiftUI imports in Swift files
         let all_files = context.get_all_files();
         for file in &all_files {
-            if file.ends_with(".swift") {
-                if let Some(content) = context.read_file(file) {
-                    if content.contains("import SwiftUI") {
-                        return true;
-                    }
-                }
+            if file.ends_with(".swift")
+                && let Some(content) = context.read_file(file)
+                && content.contains("import SwiftUI")
+            {
+                return true;
             }
         }
 
@@ -154,39 +153,36 @@ impl FrameworkResolver for SwiftUIResolver {
             && reference
                 .reference_name
                 .starts_with(|c: char| c.is_ascii_uppercase())
-        {
-            if let Some(result) =
+            && let Some(result) =
                 resolve_by_name_and_kind(&reference.reference_name, VIEW_KINDS, VIEW_DIRS, context)
-            {
-                return Some(framework_hit(reference, result, 0.85));
-            }
+        {
+            return Some(framework_hit(reference, result, 0.85));
         }
 
         // Pattern 2: ViewModel/ObservableObject references
-        if reference.reference_name.ends_with("ViewModel")
+        if (reference.reference_name.ends_with("ViewModel")
             || reference.reference_name.ends_with("Store")
-            || reference.reference_name.ends_with("Manager")
-        {
-            if let Some(result) = resolve_by_name_and_kind(
+            || reference.reference_name.ends_with("Manager"))
+            && let Some(result) = resolve_by_name_and_kind(
                 &reference.reference_name,
                 CLASS_KINDS,
                 VIEWMODEL_DIRS,
                 context,
-            ) {
-                return Some(framework_hit(reference, result, 0.85));
-            }
+            )
+        {
+            return Some(framework_hit(reference, result, 0.85));
         }
 
         // Pattern 3: Model references
-        if PASCAL_RE.is_match(&reference.reference_name) {
-            if let Some(result) = resolve_by_name_and_kind(
+        if PASCAL_RE.is_match(&reference.reference_name)
+            && let Some(result) = resolve_by_name_and_kind(
                 &reference.reference_name,
                 MODEL_KINDS,
                 MODEL_DIRS,
                 context,
-            ) {
-                return Some(framework_hit(reference, result, 0.7));
-            }
+            )
+        {
+            return Some(framework_hit(reference, result, 0.7));
         }
 
         None
@@ -278,15 +274,13 @@ impl FrameworkResolver for UIKitResolver {
     fn detect(&self, context: &dyn ResolutionContext) -> bool {
         let all_files = context.get_all_files();
         for file in &all_files {
-            if file.ends_with(".swift") {
-                if let Some(content) = context.read_file(file) {
-                    if content.contains("import UIKit")
-                        || content.contains("UIViewController")
-                        || content.contains("UIView")
-                    {
-                        return true;
-                    }
-                }
+            if file.ends_with(".swift")
+                && let Some(content) = context.read_file(file)
+                && (content.contains("import UIKit")
+                    || content.contains("UIViewController")
+                    || content.contains("UIView"))
+            {
+                return true;
             }
         }
 
@@ -299,46 +293,41 @@ impl FrameworkResolver for UIKitResolver {
         context: &dyn ResolutionContext,
     ) -> Option<ResolvedRef> {
         // Pattern 1: ViewController references
-        if reference.reference_name.ends_with("ViewController") {
-            if let Some(result) =
+        if reference.reference_name.ends_with("ViewController")
+            && let Some(result) =
                 resolve_by_name_and_kind(&reference.reference_name, CLASS_KINDS, VC_DIRS, context)
-            {
-                return Some(framework_hit(reference, result, 0.85));
-            }
+        {
+            return Some(framework_hit(reference, result, 0.85));
         }
 
         // Pattern 2: UIView subclass references
         if reference.reference_name.ends_with("View")
             && !reference.reference_name.ends_with("ViewController")
-        {
-            if let Some(result) = resolve_by_name_and_kind(
+            && let Some(result) = resolve_by_name_and_kind(
                 &reference.reference_name,
                 CLASS_KINDS,
                 UIVIEW_DIRS,
                 context,
-            ) {
-                return Some(framework_hit(reference, result, 0.8));
-            }
+            )
+        {
+            return Some(framework_hit(reference, result, 0.8));
         }
 
         // Pattern 3: Cell references
-        if reference.reference_name.ends_with("Cell") {
-            if let Some(result) =
+        if reference.reference_name.ends_with("Cell")
+            && let Some(result) =
                 resolve_by_name_and_kind(&reference.reference_name, CLASS_KINDS, CELL_DIRS, context)
-            {
-                return Some(framework_hit(reference, result, 0.85));
-            }
+        {
+            return Some(framework_hit(reference, result, 0.85));
         }
 
         // Pattern 4: Delegate/DataSource references
-        if reference.reference_name.ends_with("Delegate")
-            || reference.reference_name.ends_with("DataSource")
-        {
-            if let Some(result) =
+        if (reference.reference_name.ends_with("Delegate")
+            || reference.reference_name.ends_with("DataSource"))
+            && let Some(result) =
                 resolve_by_name_and_kind(&reference.reference_name, PROTOCOL_KINDS, &[], context)
-            {
-                return Some(framework_hit(reference, result, 0.8));
-            }
+        {
+            return Some(framework_hit(reference, result, 0.8));
         }
 
         None
@@ -429,21 +418,21 @@ impl FrameworkResolver for VaporResolver {
 
     fn detect(&self, context: &dyn ResolutionContext) -> bool {
         // Check for Package.swift with Vapor dependency
-        if let Some(package_swift) = context.read_file("Package.swift") {
-            if !package_swift.is_empty() && package_swift.contains("vapor") {
-                return true;
-            }
+        if let Some(package_swift) = context.read_file("Package.swift")
+            && !package_swift.is_empty()
+            && package_swift.contains("vapor")
+        {
+            return true;
         }
 
         // Check for Vapor imports
         let all_files = context.get_all_files();
         for file in &all_files {
-            if file.ends_with(".swift") {
-                if let Some(content) = context.read_file(file) {
-                    if content.contains("import Vapor") {
-                        return true;
-                    }
-                }
+            if file.ends_with(".swift")
+                && let Some(content) = context.read_file(file)
+                && content.contains("import Vapor")
+            {
+                return true;
             }
         }
 
@@ -456,39 +445,39 @@ impl FrameworkResolver for VaporResolver {
         context: &dyn ResolutionContext,
     ) -> Option<ResolvedRef> {
         // Pattern 1: Controller references
-        if reference.reference_name.ends_with("Controller") {
-            if let Some(result) = resolve_by_name_and_kind(
+        if reference.reference_name.ends_with("Controller")
+            && let Some(result) = resolve_by_name_and_kind(
                 &reference.reference_name,
                 VAPOR_CONTROLLER_KINDS,
                 VAPOR_CONTROLLER_DIRS,
                 context,
-            ) {
-                return Some(framework_hit(reference, result, 0.85));
-            }
+            )
+        {
+            return Some(framework_hit(reference, result, 0.85));
         }
 
         // Pattern 2: Model references (Fluent)
-        if PASCAL_RE.is_match(&reference.reference_name) {
-            if let Some(result) = resolve_by_name_and_kind(
+        if PASCAL_RE.is_match(&reference.reference_name)
+            && let Some(result) = resolve_by_name_and_kind(
                 &reference.reference_name,
                 CLASS_KINDS,
                 FLUENT_MODEL_DIRS,
                 context,
-            ) {
-                return Some(framework_hit(reference, result, 0.75));
-            }
+            )
+        {
+            return Some(framework_hit(reference, result, 0.75));
         }
 
         // Pattern 3: Middleware references
-        if reference.reference_name.ends_with("Middleware") {
-            if let Some(result) = resolve_by_name_and_kind(
+        if reference.reference_name.ends_with("Middleware")
+            && let Some(result) = resolve_by_name_and_kind(
                 &reference.reference_name,
                 VAPOR_CONTROLLER_KINDS,
                 VAPOR_MIDDLEWARE_DIRS,
                 context,
-            ) {
-                return Some(framework_hit(reference, result, 0.8));
-            }
+            )
+        {
+            return Some(framework_hit(reference, result, 0.8));
         }
 
         None

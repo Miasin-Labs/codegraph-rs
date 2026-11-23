@@ -223,11 +223,11 @@ pub(in crate::analyze::rules) fn file_models<'f>(
                         tier: matched.tier,
                         callable: matched.callable,
                     });
-                } else if let Some(s) = shape::shape(node, file.source) {
-                    if models.has_name(&s.name) {
-                        out.named_like_a_model += 1;
-                        *out.unmatched.entry(s.name).or_default() += 1;
-                    }
+                } else if let Some(s) = shape::shape(node, file.source)
+                    && models.has_name(&s.name)
+                {
+                    out.named_like_a_model += 1;
+                    *out.unmatched.entry(s.name).or_default() += 1;
                 }
             } else if has_reads && READ_KINDS.contains(&kind) {
                 let found = context.match_read(node);

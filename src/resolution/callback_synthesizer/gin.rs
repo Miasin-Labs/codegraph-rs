@@ -127,10 +127,10 @@ pub(super) fn gin_middleware_chain_edges(
         if n.language != Language::Go {
             return true;
         }
-        if let Some(src) = node_source(ctx, &n) {
-            if GIN_DISPATCH_RE.is_match(&src) {
-                dispatchers.push(n);
-            }
+        if let Some(src) = node_source(ctx, &n)
+            && GIN_DISPATCH_RE.is_match(&src)
+        {
+            dispatchers.push(n);
         }
         true
     })?;
@@ -161,10 +161,10 @@ pub(super) fn gin_middleware_chain_edges(
             };
             let line = line_starts.line_of(m.start());
             for arg in go_split_args(arg_str) {
-                if let Some(name) = go_handler_ident(&arg) {
-                    if !registered.contains_key(&name) {
-                        registered.set(&name, format!("{}:{}", file, line));
-                    }
+                if let Some(name) = go_handler_ident(&arg)
+                    && !registered.contains_key(&name)
+                {
+                    registered.set(&name, format!("{}:{}", file, line));
                 }
             }
         }

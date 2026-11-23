@@ -351,14 +351,15 @@ pub(super) fn use_source<S: AsRef<str>>(
 ) -> Option<ModuleLocation> {
     if let Some((root, rest)) = path.split_first() {
         let root = root.as_ref();
-        if !is_path_keyword(root) && !is_local_module(context, module, root) {
-            if let Some(dir) = project_crate_dir(root, context) {
-                let crate_root = ModuleLocation {
-                    crate_key: dir.trim_end_matches('/').to_string(),
-                    module: Vec::new(),
-                };
-                return walk_modules(context, &crate_root, rest);
-            }
+        if !is_path_keyword(root)
+            && !is_local_module(context, module, root)
+            && let Some(dir) = project_crate_dir(root, context)
+        {
+            let crate_root = ModuleLocation {
+                crate_key: dir.trim_end_matches('/').to_string(),
+                module: Vec::new(),
+            };
+            return walk_modules(context, &crate_root, rest);
         }
     }
     walk_modules(context, module, path)

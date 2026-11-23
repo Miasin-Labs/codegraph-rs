@@ -34,10 +34,10 @@ pub(crate) fn home_dir() -> PathBuf {
     }
     #[cfg(not(windows))]
     {
-        if let Some(p) = env::var_os("HOME") {
-            if !p.is_empty() {
-                return PathBuf::from(p);
-            }
+        if let Some(p) = env::var_os("HOME")
+            && !p.is_empty()
+        {
+            return PathBuf::from(p);
         }
     }
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
@@ -217,10 +217,10 @@ fn warn_unparseable(file_path: &Path, msg: &str) {
 /// Prevents corruption if the process crashes mid-write. The temp
 /// file is cleaned up on rename failure.
 pub fn atomic_write_file_sync(file_path: &Path, content: &str) -> std::io::Result<()> {
-    if let Some(dir) = file_path.parent() {
-        if !dir.exists() {
-            fs::create_dir_all(dir)?;
-        }
+    if let Some(dir) = file_path.parent()
+        && !dir.exists()
+    {
+        fs::create_dir_all(dir)?;
     }
     let tmp_path = PathBuf::from(format!(
         "{}.tmp.{}",
@@ -376,19 +376,18 @@ pub(crate) fn remove_jsonc_entry(file_path: &Path, wrapper: &str) -> FileWrite {
             };
         }
     };
-    if let Some(object) = root.object_value() {
-        if let Some(entries) = object
+    if let Some(object) = root.object_value()
+        && let Some(entries) = object
             .get(wrapper)
             .and_then(|property| property.object_value())
+    {
+        if let Some(property) = entries.get("codegraph") {
+            property.remove();
+        }
+        if entries.properties().is_empty()
+            && let Some(property) = object.get(wrapper)
         {
-            if let Some(property) = entries.get("codegraph") {
-                property.remove();
-            }
-            if entries.properties().is_empty() {
-                if let Some(property) = object.get(wrapper) {
-                    property.remove();
-                }
-            }
+            property.remove();
         }
     }
     let _ = atomic_write_file_sync(file_path, &root.to_string());
@@ -431,17 +430,17 @@ pub fn replace_or_append_marked_section(
     let start_idx = content.find(start_marker);
     let end_idx = content.find(end_marker);
 
-    if let (Some(start_idx), Some(end_idx)) = (start_idx, end_idx) {
-        if end_idx > start_idx {
-            let existing_block = &content[start_idx..end_idx + end_marker.len()];
-            if existing_block == body {
-                return MarkedSectionAction::Unchanged;
-            }
-            let before = &content[..start_idx];
-            let after = &content[end_idx + end_marker.len()..];
-            let _ = atomic_write_file_sync(file_path, &format!("{before}{body}{after}"));
-            return MarkedSectionAction::Updated;
+    if let (Some(start_idx), Some(end_idx)) = (start_idx, end_idx)
+        && end_idx > start_idx
+    {
+        let existing_block = &content[start_idx..end_idx + end_marker.len()];
+        if existing_block == body {
+            return MarkedSectionAction::Unchanged;
         }
+        let before = &content[..start_idx];
+        let after = &content[end_idx + end_marker.len()..];
+        let _ = atomic_write_file_sync(file_path, &format!("{before}{body}{after}"));
+        return MarkedSectionAction::Updated;
     }
 
     // No markers — append. Preserve existing content with a separating

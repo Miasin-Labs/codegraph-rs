@@ -66,35 +66,33 @@ impl Facts {
         while let Some((node, class)) = stack.pop() {
             let kind = node.kind();
             let mut class = class;
-            if CLASS_KINDS.contains(&kind) {
-                if let Some(name) = node.child_by_field_name("name") {
-                    let name = simple_type(text(name));
-                    self.classes.insert(name.clone());
-                    for field in ["superclass", "interfaces"] {
-                        if let Some(list) = node.child_by_field_name(field) {
-                            for ty in type_names(list, source) {
-                                self.link(&name, &ty);
-                            }
+            if CLASS_KINDS.contains(&kind)
+                && let Some(name) = node.child_by_field_name("name")
+            {
+                let name = simple_type(text(name));
+                self.classes.insert(name.clone());
+                for field in ["superclass", "interfaces"] {
+                    if let Some(list) = node.child_by_field_name(field) {
+                        for ty in type_names(list, source) {
+                            self.link(&name, &ty);
                         }
                     }
-                    let mut cursor = node.walk();
-                    for child in node.named_children(&mut cursor) {
-                        if child.kind() == "base_class_clause"
-                            || child.kind() == "extends_interfaces"
-                        {
-                            for ty in type_names(child, source) {
-                                self.link(&name, &ty);
-                            }
-                        }
-                    }
-                    class = Some(name);
                 }
-            }
-            if kind == "field_declaration" {
-                if let Some(owner) = &class {
-                    for name in declared_names(node, source) {
-                        self.fields.insert((owner.clone(), name));
+                let mut cursor = node.walk();
+                for child in node.named_children(&mut cursor) {
+                    if child.kind() == "base_class_clause" || child.kind() == "extends_interfaces" {
+                        for ty in type_names(child, source) {
+                            self.link(&name, &ty);
+                        }
                     }
+                }
+                class = Some(name);
+            }
+            if kind == "field_declaration"
+                && let Some(owner) = &class
+            {
+                for name in declared_names(node, source) {
+                    self.fields.insert((owner.clone(), name));
                 }
             }
             // A C/C++ declaration at file scope declares globals.

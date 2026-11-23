@@ -30,10 +30,10 @@ pub(crate) fn parse(text: &str, lockfile: &str, dir: &str) -> Result<Vec<Resolve
                         continue;
                     };
                     for (field, deps) in workspace {
-                        if field.ends_with("ependencies") {
-                            if let JsonValue::Object(deps) = deps {
-                                declared.extend(deps.into_iter().map(|(name, _)| name));
-                            }
+                        if field.ends_with("ependencies")
+                            && let JsonValue::Object(deps) = deps
+                        {
+                            declared.extend(deps.into_iter().map(|(name, _)| name));
                         }
                     }
                 }

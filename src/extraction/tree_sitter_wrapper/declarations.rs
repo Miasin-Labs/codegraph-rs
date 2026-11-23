@@ -30,18 +30,17 @@ impl<'a> TreeSitterExtractor<'a> {
         // end_byte is extended in lockstep so the byte range covers the body too.
         let mut end_line = node.end_position().row as u32 + 1;
         let mut end_byte = node.end_byte() as u32;
-        if matches!(kind, NodeKind::Function | NodeKind::Method) {
-            if let Some(ext) = self.extractor {
-                if let Some(body) = ext.resolve_body(node, ext.body_field()) {
-                    let body_end = body.end_position().row as u32 + 1;
-                    if body_end > end_line {
-                        end_line = body_end;
-                    }
-                    let body_end_byte = body.end_byte() as u32;
-                    if body_end_byte > end_byte {
-                        end_byte = body_end_byte;
-                    }
-                }
+        if matches!(kind, NodeKind::Function | NodeKind::Method)
+            && let Some(ext) = self.extractor
+            && let Some(body) = ext.resolve_body(node, ext.body_field())
+        {
+            let body_end = body.end_position().row as u32 + 1;
+            if body_end > end_line {
+                end_line = body_end;
+            }
+            let body_end_byte = body.end_byte() as u32;
+            if body_end_byte > end_byte {
+                end_byte = body_end_byte;
             }
         }
 
@@ -139,17 +138,17 @@ impl<'a> TreeSitterExtractor<'a> {
         // The file path is stored separately in file_path and pollutes FTS if included here.
         let mut parts: Vec<&str> = Vec::new();
         for node_id in &self.node_stack {
-            if let Some(node) = self.nodes.iter().find(|n| &n.id == node_id) {
-                if node.kind != NodeKind::File {
-                    parts.push(&node.name);
-                }
+            if let Some(node) = self.nodes.iter().find(|n| &n.id == node_id)
+                && node.kind != NodeKind::File
+            {
+                parts.push(&node.name);
             }
         }
         // A direct member of an impl block whose Self type lives elsewhere.
-        if let Some((owner, depth)) = &self.rust_impl_owner {
-            if *depth == self.node_stack.len() {
-                parts.push(owner);
-            }
+        if let Some((owner, depth)) = &self.rust_impl_owner
+            && *depth == self.node_stack.len()
+        {
+            parts.push(owner);
         }
         parts.push(name);
         parts.join("::")

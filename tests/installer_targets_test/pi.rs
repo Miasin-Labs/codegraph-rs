@@ -38,7 +38,8 @@ fn pi_local_install_targets_project_dir() {
 fn pi_honors_env_dir_override_for_global() {
     let env = TestEnv::new();
     let relocated = env.home().join("relocated-pi");
-    env::set_var("PI_CODING_AGENT_DIR", &relocated);
+    // SAFETY: TestEnv holds ENV_MUTEX, which every test of this binary that touches the environment holds.
+    unsafe { env::set_var("PI_CODING_AGENT_DIR", &relocated) };
     let expected = relocated.join("settings.json");
     assert_eq!(
         target().describe_paths(Location::Global),
@@ -48,7 +49,8 @@ fn pi_honors_env_dir_override_for_global() {
         target().install(Location::Global, &auto_allow()).files[0].path,
         expected
     );
-    env::remove_var("PI_CODING_AGENT_DIR");
+    // SAFETY: TestEnv holds ENV_MUTEX, which every test of this binary that touches the environment holds.
+    unsafe { env::remove_var("PI_CODING_AGENT_DIR") };
 }
 
 #[test]

@@ -110,10 +110,10 @@ impl FrameworkResolver for GoResolver {
 
     fn detect(&self, context: &dyn ResolutionContext) -> bool {
         // Check for go.mod file (Go modules)
-        if let Some(go_mod) = context.read_file("go.mod") {
-            if !go_mod.is_empty() {
-                return true;
-            }
+        if let Some(go_mod) = context.read_file("go.mod")
+            && !go_mod.is_empty()
+        {
+            return true;
         }
 
         // Check for .go files
@@ -129,83 +129,80 @@ impl FrameworkResolver for GoResolver {
             LazyLock::new(|| Regex::new(r"^[A-Z][a-zA-Z]+$").unwrap());
 
         // Pattern 1: Handler references
-        if reference.reference_name.ends_with("Handler")
-            || reference.reference_name.starts_with("Handle")
-        {
-            if let Some(result) = resolve_by_name_and_kind(
+        if (reference.reference_name.ends_with("Handler")
+            || reference.reference_name.starts_with("Handle"))
+            && let Some(result) = resolve_by_name_and_kind(
                 &reference.reference_name,
                 Some(NodeKind::Function),
                 HANDLER_DIRS,
                 context,
                 None,
-            ) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+            )
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 2: Service/Repository references
-        if reference.reference_name.ends_with("Service")
+        if (reference.reference_name.ends_with("Service")
             || reference.reference_name.ends_with("Repository")
-            || reference.reference_name.ends_with("Store")
-        {
-            if let Some(result) = resolve_by_name_and_kind(
+            || reference.reference_name.ends_with("Store"))
+            && let Some(result) = resolve_by_name_and_kind(
                 &reference.reference_name,
                 None,
                 SERVICE_DIRS,
                 context,
                 Some(SERVICE_KINDS),
-            ) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+            )
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 3: Middleware references
-        if reference.reference_name.ends_with("Middleware")
+        if (reference.reference_name.ends_with("Middleware")
             || reference.reference_name.starts_with("Auth")
-            || reference.reference_name.starts_with("Log")
-        {
-            if let Some(result) = resolve_by_name_and_kind(
+            || reference.reference_name.starts_with("Log"))
+            && let Some(result) = resolve_by_name_and_kind(
                 &reference.reference_name,
                 Some(NodeKind::Function),
                 MIDDLEWARE_DIRS,
                 context,
                 None,
-            ) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.75,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+            )
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.75,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 4: Model/Entity references (typically PascalCase structs)
-        if PASCAL_RE.is_match(&reference.reference_name) {
-            if let Some(result) = resolve_by_name_and_kind(
+        if PASCAL_RE.is_match(&reference.reference_name)
+            && let Some(result) = resolve_by_name_and_kind(
                 &reference.reference_name,
                 Some(NodeKind::Struct),
                 MODEL_DIRS,
                 context,
                 None,
-            ) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.7,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+            )
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.7,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         None

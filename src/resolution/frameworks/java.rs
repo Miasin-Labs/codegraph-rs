@@ -113,40 +113,37 @@ impl FrameworkResolver for SpringResolver {
 
     fn detect(&self, context: &dyn ResolutionContext) -> bool {
         // Check for pom.xml with Spring
-        if let Some(pom_xml) = context.read_file("pom.xml") {
-            if pom_xml.contains("spring-boot") || pom_xml.contains("springframework") {
-                return true;
-            }
+        if let Some(pom_xml) = context.read_file("pom.xml")
+            && (pom_xml.contains("spring-boot") || pom_xml.contains("springframework"))
+        {
+            return true;
         }
 
         // Check for build.gradle with Spring
-        if let Some(build_gradle) = context.read_file("build.gradle") {
-            if build_gradle.contains("spring-boot") || build_gradle.contains("springframework") {
-                return true;
-            }
+        if let Some(build_gradle) = context.read_file("build.gradle")
+            && (build_gradle.contains("spring-boot") || build_gradle.contains("springframework"))
+        {
+            return true;
         }
 
-        if let Some(build_gradle_kts) = context.read_file("build.gradle.kts") {
-            if build_gradle_kts.contains("spring-boot")
-                || build_gradle_kts.contains("springframework")
-            {
-                return true;
-            }
+        if let Some(build_gradle_kts) = context.read_file("build.gradle.kts")
+            && (build_gradle_kts.contains("spring-boot")
+                || build_gradle_kts.contains("springframework"))
+        {
+            return true;
         }
 
         // Check for Spring annotations in Java files
         let all_files = context.get_all_files();
         for file in &all_files {
-            if file.ends_with(".java") {
-                if let Some(content) = context.read_file(file) {
-                    if content.contains("@SpringBootApplication")
-                        || content.contains("@RestController")
-                        || content.contains("@Service")
-                        || content.contains("@Repository")
-                    {
-                        return true;
-                    }
-                }
+            if file.ends_with(".java")
+                && let Some(content) = context.read_file(file)
+                && (content.contains("@SpringBootApplication")
+                    || content.contains("@RestController")
+                    || content.contains("@Service")
+                    || content.contains("@Repository"))
+            {
+                return true;
             }
         }
 
@@ -246,71 +243,66 @@ impl FrameworkResolver for SpringResolver {
         }
 
         // Pattern 1: Service references (dependency injection)
-        if name.ends_with("Service") {
-            if let Some(result) =
+        if name.ends_with("Service")
+            && let Some(result) =
                 resolve_by_name_and_kind(name, SERVICE_KINDS, SERVICE_DIRS, context)
-            {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.85,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.85,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 2: Repository references
-        if name.ends_with("Repository") {
-            if let Some(result) = resolve_by_name_and_kind(name, SERVICE_KINDS, REPO_DIRS, context)
-            {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.85,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if name.ends_with("Repository")
+            && let Some(result) = resolve_by_name_and_kind(name, SERVICE_KINDS, REPO_DIRS, context)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.85,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 3: Controller references
-        if name.ends_with("Controller") {
-            if let Some(result) =
+        if name.ends_with("Controller")
+            && let Some(result) =
                 resolve_by_name_and_kind(name, CLASS_KINDS, CONTROLLER_DIRS, context)
-            {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.85,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.85,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 4: Entity/Model references
-        if ENTITY_NAME_RE.is_match(name) {
-            if let Some(result) = resolve_by_name_and_kind(name, CLASS_KINDS, ENTITY_DIRS, context)
-            {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.7,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if ENTITY_NAME_RE.is_match(name)
+            && let Some(result) = resolve_by_name_and_kind(name, CLASS_KINDS, ENTITY_DIRS, context)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.7,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 5: Component references
-        if name.ends_with("Component") || name.ends_with("Config") {
-            if let Some(result) =
+        if (name.ends_with("Component") || name.ends_with("Config"))
+            && let Some(result) =
                 resolve_by_name_and_kind(name, CLASS_KINDS, COMPONENT_DIRS, context)
-            {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         None

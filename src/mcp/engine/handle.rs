@@ -242,10 +242,8 @@ impl EngineHandle {
                 reply,
             })
             .is_ok();
-        if sent {
-            if let Ok(result) = receiver.recv() {
-                return result;
-            }
+        if sent && let Ok(result) = receiver.recv() {
+            return result;
         }
         ToolResult {
             content: vec![ToolContent {

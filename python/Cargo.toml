@@ -1,7 +1,7 @@
 [package]
 name = "codegraph-py"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 description = "Python bindings for codegraph-rs (in-process engine, no MCP server needed)"
 license = "MIT"
 publish = false

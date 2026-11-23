@@ -330,15 +330,15 @@ mod tests {
     /// The JSON-Schema subset the output schemas use: oneOf, enum, const,
     /// type, properties, required, additionalProperties:false, items.
     fn matches(schema: &Value, value: &Value) -> bool {
-        if let Some(branches) = schema.get("oneOf").and_then(Value::as_array) {
-            if !branches.iter().any(|branch| matches(branch, value)) {
-                return false;
-            }
+        if let Some(branches) = schema.get("oneOf").and_then(Value::as_array)
+            && !branches.iter().any(|branch| matches(branch, value))
+        {
+            return false;
         }
-        if let Some(allowed) = schema.get("enum").and_then(Value::as_array) {
-            if !allowed.contains(value) {
-                return false;
-            }
+        if let Some(allowed) = schema.get("enum").and_then(Value::as_array)
+            && !allowed.contains(value)
+        {
+            return false;
         }
         if schema
             .get("const")
@@ -387,10 +387,10 @@ mod tests {
                 }
             }
         }
-        if let (Some(items), Some(array)) = (schema.get("items"), value.as_array()) {
-            if array.iter().any(|item| !matches(items, item)) {
-                return false;
-            }
+        if let (Some(items), Some(array)) = (schema.get("items"), value.as_array())
+            && array.iter().any(|item| !matches(items, item))
+        {
+            return false;
         }
         true
     }

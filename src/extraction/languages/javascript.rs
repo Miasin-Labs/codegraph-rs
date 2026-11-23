@@ -208,14 +208,13 @@ impl LanguageExtractor for JavascriptExtractor {
                 if child.kind() == "arrow_function" || child.kind() == "function_expression" {
                     return get_child_by_field(child, body_field);
                 }
-                if child.kind() == "call_expression" {
-                    if let Some(args) = get_child_by_field(child, "arguments") {
-                        let mut cursor = args.walk();
-                        for arg in args.named_children(&mut cursor) {
-                            if arg.kind() == "arrow_function" || arg.kind() == "function_expression"
-                            {
-                                return get_child_by_field(arg, body_field);
-                            }
+                if child.kind() == "call_expression"
+                    && let Some(args) = get_child_by_field(child, "arguments")
+                {
+                    let mut cursor = args.walk();
+                    for arg in args.named_children(&mut cursor) {
+                        if arg.kind() == "arrow_function" || arg.kind() == "function_expression" {
+                            return get_child_by_field(arg, body_field);
                         }
                     }
                 }

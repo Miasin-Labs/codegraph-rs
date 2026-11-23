@@ -37,10 +37,10 @@ impl NodeLru {
             self.order.remove(&old_seq);
         } else if self.map.len() >= self.cap {
             // Evict oldest (first) entry
-            if let Some((&oldest, _)) = self.order.iter().next() {
-                if let Some(id) = self.order.remove(&oldest) {
-                    self.map.remove(&id);
-                }
+            if let Some((&oldest, _)) = self.order.iter().next()
+                && let Some(id) = self.order.remove(&oldest)
+            {
+                self.map.remove(&id);
             }
         }
         self.seq += 1;

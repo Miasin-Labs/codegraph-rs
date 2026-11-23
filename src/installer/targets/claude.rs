@@ -120,10 +120,10 @@ impl AgentTarget for ClaudeCodeTarget {
         // 1b. Migrate away any stale ./.claude.json left by a pre-#207
         // local install, so the project isn't left with two competing
         // (one dead) MCP configs.
-        if loc == Location::Local {
-            if let Some(migrated) = cleanup_legacy_local_mcp() {
-                files.push(migrated);
-            }
+        if loc == Location::Local
+            && let Some(migrated) = cleanup_legacy_local_mcp()
+        {
+            files.push(migrated);
         }
 
         // 2. Permissions (only when auto_allow)
@@ -176,10 +176,10 @@ impl AgentTarget for ClaudeCodeTarget {
 
         // 1b. Also strip the codegraph entry from a legacy ./.claude.json
         // so uninstall fully reverses a pre-#207 local install.
-        if loc == Location::Local {
-            if let Some(migrated) = cleanup_legacy_local_mcp() {
-                files.push(migrated);
-            }
+        if loc == Location::Local
+            && let Some(migrated) = cleanup_legacy_local_mcp()
+        {
+            files.push(migrated);
         }
 
         // 2. Permissions

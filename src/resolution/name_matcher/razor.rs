@@ -62,10 +62,10 @@ pub(super) fn match_via_using(
         } else {
             format!("{directory}/_Imports.razor")
         };
-        if imports_path != normalized {
-            if let Some(source) = context.read_file_arc(&imports_path) {
-                collect_usings(&source, &mut usings);
-            }
+        if imports_path != normalized
+            && let Some(source) = context.read_file_arc(&imports_path)
+        {
+            collect_usings(&source, &mut usings);
         }
         if directory.is_empty() {
             break;

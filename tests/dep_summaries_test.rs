@@ -130,8 +130,7 @@ fn findings(cg: &CodeGraph, root: &Path, summaries: bool) -> Vec<u32> {
 async fn taint_follows_a_dependencys_summaries() {
     let machine = Machine::new();
     // The rules read summaries from the machine's store.
-    // SAFETY-free: edition 2021, and this binary's only test.
-    unsafe_free_set_home(&machine.home);
+    set_home(&machine.home);
 
     // Index, record, build the shard.
     let cg = CodeGraph::init_sync(&machine.app).unwrap();
@@ -259,8 +258,9 @@ async fn taint_follows_a_dependencys_summaries() {
 }
 
 /// Point this process's CodeGraph home at `home` (the rules' summaries
-/// are read from `$CODEGRAPH_HOME/deps`).
-fn unsafe_free_set_home(home: &Path) {
-    // Edition 2021: `set_var` is a safe fn; this binary runs one test.
-    std::env::set_var("CODEGRAPH_HOME", home);
+/// are read from `$CODEGRAPH_HOME/deps`). Called first thing in the
+/// binary's only test.
+fn set_home(home: &Path) {
+    // SAFETY: the binary's only test calls it before starting any task.
+    unsafe { std::env::set_var("CODEGRAPH_HOME", home) };
 }

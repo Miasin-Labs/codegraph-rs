@@ -1067,10 +1067,10 @@ pub(crate) fn module_exports(
     name: &str,
 ) -> Option<bool> {
     // `use Ordering::*`: the enum's variants.
-    if !path.is_empty() {
-        if let Resolved::Item(item, _) = resolve(cache, krate, path, 0, false) {
-            return Some(member(cache, &item, &[name.to_string()]).is_some());
-        }
+    if !path.is_empty()
+        && let Resolved::Item(item, _) = resolve(cache, krate, path, 0, false)
+    {
+        return Some(member(cache, &item, &[name.to_string()]).is_some());
     }
     let (home, module) = module_home(cache, krate, path, 0)?;
     let mut full = module;
@@ -1162,11 +1162,11 @@ fn locate(cache: &GraphCache<'_>, item: &ApiRef) -> Option<(Rc<ForeignGraph>, St
     }
     if let Some(absolute) = file.strip_prefix("@abs:") {
         for (index, reachable) in cache.reach().graphs().iter().enumerate() {
-            if let GraphLocation::Shard { source_dir, .. } = &reachable.location {
-                if let Ok(inside) = std::path::Path::new(absolute).strip_prefix(source_dir) {
-                    let graph = cache.get_index(index)?;
-                    return Some((graph, inside.to_string_lossy().into_owned()));
-                }
+            if let GraphLocation::Shard { source_dir, .. } = &reachable.location
+                && let Ok(inside) = std::path::Path::new(absolute).strip_prefix(source_dir)
+            {
+                let graph = cache.get_index(index)?;
+                return Some((graph, inside.to_string_lossy().into_owned()));
             }
         }
         return None;

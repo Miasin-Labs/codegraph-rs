@@ -149,32 +149,29 @@ impl FrameworkResolver for ExpressResolver {
 
     fn detect(&self, context: &dyn ResolutionContext) -> bool {
         // Check for Express in package.json
-        if let Some(package_json) = context.read_file("package.json") {
-            if let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&package_json) {
-                let deps = merged_deps(&pkg);
-                if ["express", "fastify", "koa", "hapi"]
-                    .iter()
-                    .any(|k| deps.contains_key(*k))
-                {
-                    return true;
-                }
+        if let Some(package_json) = context.read_file("package.json")
+            && let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&package_json)
+        {
+            let deps = merged_deps(&pkg);
+            if ["express", "fastify", "koa", "hapi"]
+                .iter()
+                .any(|k| deps.contains_key(*k))
+            {
+                return true;
             }
         }
 
         // Check for common Express patterns
         for file in context.get_all_files() {
-            if file.contains("routes")
+            if (file.contains("routes")
                 || file.contains("controllers")
-                || file.contains("middleware")
+                || file.contains("middleware"))
+                && let Some(content) = context.read_file(&file)
+                && (content.contains("express")
+                    || content.contains("app.get")
+                    || content.contains("router.get"))
             {
-                if let Some(content) = context.read_file(&file) {
-                    if content.contains("express")
-                        || content.contains("app.get")
-                        || content.contains("router.get")
-                    {
-                        return true;
-                    }
-                }
+                return true;
             }
         }
 
@@ -187,29 +184,29 @@ impl FrameworkResolver for ExpressResolver {
         context: &dyn ResolutionContext,
     ) -> Option<ResolvedRef> {
         // Pattern 1: Middleware references
-        if is_middleware_name(&reference.reference_name) {
-            if let Some(result) = resolve_middleware(&reference.reference_name, context) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if is_middleware_name(&reference.reference_name)
+            && let Some(result) = resolve_middleware(&reference.reference_name, context)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 2: Controller method references
         static CONTROLLER_RE: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"^([A-Za-z0-9_]+)Controller\.([A-Za-z0-9_]+)$").unwrap());
-        if let Some(m) = CONTROLLER_RE.captures(&reference.reference_name) {
-            if let Some(result) = resolve_controller_method(&m[1], &m[2], context) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.85,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if let Some(m) = CONTROLLER_RE.captures(&reference.reference_name)
+            && let Some(result) = resolve_controller_method(&m[1], &m[2], context)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.85,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 3: Service/helper references
@@ -293,14 +290,12 @@ impl FrameworkResolver for ExpressResolver {
                 let after_arrow = &args[arrow_at + 2..];
                 let brace_at = after_arrow.find('{');
                 let mut body = after_arrow;
-                if let Some(brace_at) = brace_at {
-                    if after_arrow[..brace_at].trim().is_empty() {
-                        if let Some(end) = match_delim(after_arrow, brace_at, b'{', b'}') {
-                            if end > brace_at {
-                                body = &after_arrow[brace_at + 1..end];
-                            }
-                        }
-                    }
+                if let Some(brace_at) = brace_at
+                    && after_arrow[..brace_at].trim().is_empty()
+                    && let Some(end) = match_delim(after_arrow, brace_at, b'{', b'}')
+                    && end > brace_at
+                {
+                    body = &after_arrow[brace_at + 1..end];
                 }
                 static CALL_RE: LazyLock<Regex> =
                     LazyLock::new(|| Regex::new(r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\(").unwrap());

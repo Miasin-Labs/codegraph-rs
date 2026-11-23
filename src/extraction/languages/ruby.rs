@@ -169,15 +169,14 @@ impl LanguageExtractor for RubyExtractor {
         }
 
         // Find the argument (string)
-        if let Some(arg_list) = find_named_child(node, "argument_list") {
-            if let Some(string_node) = find_named_child(arg_list, "string") {
-                if let Some(string_content) = find_named_child(string_node, "string_content") {
-                    return ImportOutcome::Info(ImportInfo::new(
-                        get_node_text(string_content, source),
-                        import_text,
-                    ));
-                }
-            }
+        if let Some(arg_list) = find_named_child(node, "argument_list")
+            && let Some(string_node) = find_named_child(arg_list, "string")
+            && let Some(string_content) = find_named_child(string_node, "string_content")
+        {
+            return ImportOutcome::Info(ImportInfo::new(
+                get_node_text(string_content, source),
+                import_text,
+            ));
         }
         ImportOutcome::Declined
     }

@@ -50,16 +50,16 @@ impl<'a> TreeSitterExtractor<'a> {
                     // Extract enum members
                     self.node_stack.push(enum_node.id);
                     for child in named_children(decl_enum) {
-                        if child.kind() == "declEnumValue" {
-                            if let Some(member_name) = get_child_by_field(child, "name") {
-                                let member = get_node_text(member_name, self.source).to_string();
-                                self.create_node(
-                                    NodeKind::EnumMember,
-                                    &member,
-                                    child,
-                                    NodeExtra::default(),
-                                );
-                            }
+                        if child.kind() == "declEnumValue"
+                            && let Some(member_name) = get_child_by_field(child, "name")
+                        {
+                            let member = get_node_text(member_name, self.source).to_string();
+                            self.create_node(
+                                NodeKind::EnumMember,
+                                &member,
+                                child,
+                                NodeExtra::default(),
+                            );
                         }
                     }
                     self.node_stack.pop();

@@ -184,7 +184,7 @@ impl<'a> LineSpan<'a> {
         self.slice(from..self.len())
     }
 
-    pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = &'a str> + 'a {
+    pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = &'a str> + 'a + use<'a> {
         let lines = self.lines;
         (self.start..self.end).filter_map(move |index| lines.get(index))
     }

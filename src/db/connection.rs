@@ -179,14 +179,13 @@ pub fn wal_heal_threshold_bytes() -> u64 {
 
 /// Resolve the heal threshold from the env override (MB); invalid ⇒ 64 MiB.
 pub fn resolve_wal_heal_bytes(env_val: Option<&str>) -> u64 {
-    if let Some(v) = env_val {
-        if !v.is_empty() {
-            if let Ok(n) = v.trim().parse::<f64>() {
-                if n.is_finite() && n > 0.0 {
-                    return (n * 1024.0 * 1024.0).floor() as u64;
-                }
-            }
-        }
+    if let Some(v) = env_val
+        && !v.is_empty()
+        && let Ok(n) = v.trim().parse::<f64>()
+        && n.is_finite()
+        && n > 0.0
+    {
+        return (n * 1024.0 * 1024.0).floor() as u64;
     }
     DEFAULT_WAL_HEAL_BYTES
 }
@@ -216,10 +215,11 @@ impl DatabaseConnection {
         let db_path = db_path.as_ref();
 
         // Ensure parent directory exists
-        if let Some(dir) = db_path.parent() {
-            if !dir.as_os_str().is_empty() && !dir.exists() {
-                fs::create_dir_all(dir)?;
-            }
+        if let Some(dir) = db_path.parent()
+            && !dir.as_os_str().is_empty()
+            && !dir.exists()
+        {
+            fs::create_dir_all(dir)?;
         }
 
         // Create and configure database
@@ -399,8 +399,12 @@ impl DatabaseConnection {
     /// checkpoint pass to a busy no-op the next attempt (or open) retries
     /// rather than a stall.
     pub fn heal_oversized_wal(&self) -> WalHealResult {
+        self.heal_wal_above(wal_heal_threshold_bytes())
+    }
+
+    /// [`Self::heal_oversized_wal`] with an explicit threshold.
+    fn heal_wal_above(&self, threshold: u64) -> WalHealResult {
         let before_bytes = self.get_wal_size_bytes();
-        let threshold = wal_heal_threshold_bytes();
         if before_bytes <= threshold {
             return WalHealResult {
                 healed: false,
@@ -558,13 +562,8 @@ mod wal_heal_tests {
     /// `heal_oversized_wal`, while all committed data survives.
     #[test]
     fn heals_an_orphaned_oversized_wal_and_keeps_the_data() {
-        // Shrink the threshold so the test doesn't need to write 64 MiB.
-        // Safe within a single test process (serialized by cargo per binary
-        // only across threads — guard with a fixed value the assertions use).
-        let prev = std::env::var("CODEGRAPH_WAL_HEAL_MB").ok();
-        std::env::set_var("CODEGRAPH_WAL_HEAL_MB", "1");
-        let threshold = wal_heal_threshold_bytes();
-        assert_eq!(threshold, MB);
+        // A 1 MiB threshold, so the test doesn't need to write 64 MiB.
+        let threshold = MB;
 
         let dir = tempdir().unwrap();
         let db_path = dir.path().join("codegraph.db");
@@ -604,9 +603,10 @@ mod wal_heal_tests {
             "WAL should be oversized: {before} bytes"
         );
 
-        // A fresh open both auto-heals and lets us call the heal explicitly.
+        // A fresh open (its own 64 MiB threshold leaves this WAL alone), then
+        // the heal at the test's threshold.
         let conn = DatabaseConnection::open(&db_path).unwrap();
-        conn.heal_oversized_wal();
+        conn.heal_wal_above(threshold);
         let after = wal_size_bytes(&db_path);
         assert!(
             after <= threshold,
@@ -620,11 +620,5 @@ mod wal_heal_tests {
             .query_row("SELECT COUNT(*) FROM junk", [], |row| row.get(0))
             .unwrap();
         assert!(n > 0);
-
-        // Restore env for other tests in this binary.
-        match prev {
-            Some(v) => std::env::set_var("CODEGRAPH_WAL_HEAL_MB", v),
-            None => std::env::remove_var("CODEGRAPH_WAL_HEAL_MB"),
-        }
     }
 }

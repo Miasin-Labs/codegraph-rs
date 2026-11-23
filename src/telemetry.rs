@@ -97,15 +97,15 @@ impl Telemetry {
                 config_path: self.config_path(),
             };
         }
-        if let Ok(value) = std::env::var("CODEGRAPH_TELEMETRY") {
-            if !value.is_empty() {
-                return TelemetryStatus {
-                    enabled: !matches!(value.to_ascii_lowercase().as_str(), "0" | "false"),
-                    decided_by: TelemetryDecision::Environment,
-                    machine_id,
-                    config_path: self.config_path(),
-                };
-            }
+        if let Ok(value) = std::env::var("CODEGRAPH_TELEMETRY")
+            && !value.is_empty()
+        {
+            return TelemetryStatus {
+                enabled: !matches!(value.to_ascii_lowercase().as_str(), "0" | "false"),
+                decided_by: TelemetryDecision::Environment,
+                machine_id,
+                config_path: self.config_path(),
+            };
         }
         if let Some(config) = config {
             return TelemetryStatus {

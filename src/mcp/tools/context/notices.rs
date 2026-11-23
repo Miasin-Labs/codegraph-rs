@@ -90,13 +90,11 @@ impl ToolHandler {
         // Cross-project `projectPath` calls open a cached CodeGraph WITHOUT a
         // watcher. When that path is actually the default project, prefer the
         // default instance so the staleness signal still fires.
-        if let Some(default_cg) = &*self.cg.borrow() {
-            if !Rc::ptr_eq(default_cg, &cg)
-                && resolve_path(default_cg.get_project_root())
-                    == resolve_path(cg.get_project_root())
-            {
-                cg = Rc::clone(default_cg);
-            }
+        if let Some(default_cg) = &*self.cg.borrow()
+            && !Rc::ptr_eq(default_cg, &cg)
+            && resolve_path(default_cg.get_project_root()) == resolve_path(cg.get_project_root())
+        {
+            cg = Rc::clone(default_cg);
         }
 
         let pending = cg.get_pending_files();

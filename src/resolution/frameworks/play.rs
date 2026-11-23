@@ -60,10 +60,10 @@ impl FrameworkResolver for PlayResolver {
     }
 
     fn detect(&self, context: &dyn ResolutionContext) -> bool {
-        if let Some(build_sbt) = context.read_file("build.sbt") {
-            if BUILD_SBT_RE.is_match(&build_sbt) {
-                return true;
-            }
+        if let Some(build_sbt) = context.read_file("build.sbt")
+            && BUILD_SBT_RE.is_match(&build_sbt)
+        {
+            return true;
         }
         if context.file_exists("conf/routes") {
             return true;

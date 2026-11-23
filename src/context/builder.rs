@@ -445,10 +445,10 @@ impl OrderedNodes {
     }
 
     fn remove(&mut self, id: &str) {
-        if self.map.remove(id).is_some() {
-            if let Some(pos) = self.order.iter().position(|x| x == id) {
-                self.order.remove(pos);
-            }
+        if self.map.remove(id).is_some()
+            && let Some(pos) = self.order.iter().position(|x| x == id)
+        {
+            self.order.remove(pos);
         }
     }
 
@@ -1241,18 +1241,18 @@ impl ContextBuilder {
         // results that share a directory prefix with the dominant file's
         // directory so the core file's siblings outrank sibling-package
         // extensions.
-        if let Ok(Some(dominant)) = self.queries.get_dominant_file() {
-            if dominant.edge_count >= 3 * dominant.next_edge_count {
-                // Take the directory of the dominant file (everything up to the
-                // last slash). For `lib/sinatra/base.rb` → `lib/sinatra/`.
-                if let Some(slash) = dominant.file_path.rfind('/') {
-                    if slash > 0 {
-                        let core_dir = &dominant.file_path[..slash + 1];
-                        for result in &mut search_results {
-                            if result.node.file_path.starts_with(core_dir) {
-                                result.score += 25.0;
-                            }
-                        }
+        if let Ok(Some(dominant)) = self.queries.get_dominant_file()
+            && dominant.edge_count >= 3 * dominant.next_edge_count
+        {
+            // Take the directory of the dominant file (everything up to the
+            // last slash). For `lib/sinatra/base.rb` → `lib/sinatra/`.
+            if let Some(slash) = dominant.file_path.rfind('/')
+                && slash > 0
+            {
+                let core_dir = &dominant.file_path[..slash + 1];
+                for result in &mut search_results {
+                    if result.node.file_path.starts_with(core_dir) {
+                        result.score += 25.0;
                     }
                 }
             }
@@ -1528,20 +1528,19 @@ impl ContextBuilder {
                 let mut compound_results: Vec<SearchResult> = Vec::new();
                 for id in &compound_order {
                     crate::graph::cancel::check()?;
-                    if let Some((node, terms)) = compound_term_map.remove(id) {
-                        if terms.len() >= 2 {
-                            let path_score = score_path_relevance(&node.file_path, query) as f64;
-                            let brevity_bonus =
-                                (6.0 - node.name.chars().count() as f64 / 8.0).max(0.0);
-                            compound_results.push(SearchResult {
-                                score: 10.0
-                                    + (terms.len() as f64 - 1.0) * 20.0
-                                    + path_score
-                                    + brevity_bonus,
-                                node,
-                                highlights: None,
-                            });
-                        }
+                    if let Some((node, terms)) = compound_term_map.remove(id)
+                        && terms.len() >= 2
+                    {
+                        let path_score = score_path_relevance(&node.file_path, query) as f64;
+                        let brevity_bonus = (6.0 - node.name.chars().count() as f64 / 8.0).max(0.0);
+                        compound_results.push(SearchResult {
+                            score: 10.0
+                                + (terms.len() as f64 - 1.0) * 20.0
+                                + path_score
+                                + brevity_bonus,
+                            node,
+                            highlights: None,
+                        });
                     }
                 }
                 sort_by_score_desc(&mut compound_results);
@@ -1651,11 +1650,12 @@ impl ContextBuilder {
             if type_hierarchy_kinds.contains(&result.node.kind) {
                 let hierarchy = self.traverser.get_type_hierarchy(&result.node.id)?;
                 for id in ordered_ids_from_subgraph(&hierarchy) {
-                    if !nodes.contains(&id) && hierarchy_nodes_added < max_hierarchy_nodes {
-                        if let Some(node) = hierarchy.nodes.get(&id) {
-                            nodes.insert(node.clone());
-                            hierarchy_nodes_added += 1;
-                        }
+                    if !nodes.contains(&id)
+                        && hierarchy_nodes_added < max_hierarchy_nodes
+                        && let Some(node) = hierarchy.nodes.get(&id)
+                    {
+                        nodes.insert(node.clone());
+                        hierarchy_nodes_added += 1;
                     }
                 }
                 for edge in &hierarchy.edges {
@@ -1684,11 +1684,12 @@ impl ContextBuilder {
                 }
                 let sibling_hierarchy = self.traverser.get_type_hierarchy(&candidate)?;
                 for id in ordered_ids_from_subgraph(&sibling_hierarchy) {
-                    if !nodes.contains(&id) && hierarchy_nodes_added < max_hierarchy_nodes {
-                        if let Some(node) = sibling_hierarchy.nodes.get(&id) {
-                            nodes.insert(node.clone());
-                            hierarchy_nodes_added += 1;
-                        }
+                    if !nodes.contains(&id)
+                        && hierarchy_nodes_added < max_hierarchy_nodes
+                        && let Some(node) = sibling_hierarchy.nodes.get(&id)
+                    {
+                        nodes.insert(node.clone());
+                        hierarchy_nodes_added += 1;
                     }
                 }
                 for edge in &sibling_hierarchy.edges {
@@ -1723,10 +1724,10 @@ impl ContextBuilder {
 
             // Merge nodes
             for id in ordered_ids_from_subgraph(&traversal_result) {
-                if !nodes.contains(&id) {
-                    if let Some(node) = traversal_result.nodes.get(&id) {
-                        nodes.insert(node.clone());
-                    }
+                if !nodes.contains(&id)
+                    && let Some(node) = traversal_result.nodes.get(&id)
+                {
+                    nodes.insert(node.clone());
                 }
             }
 
@@ -1763,10 +1764,10 @@ impl ContextBuilder {
             final_nodes = OrderedNodes::default();
             for id in &priority_ids {
                 crate::graph::cancel::check()?;
-                if let Some(node) = nodes.get(id) {
-                    if final_nodes.len() < opts.max_nodes {
-                        final_nodes.insert(node.clone());
-                    }
+                if let Some(node) = nodes.get(id)
+                    && final_nodes.len() < opts.max_nodes
+                {
+                    final_nodes.insert(node.clone());
                 }
             }
 
@@ -2117,24 +2118,24 @@ impl ContextBuilder {
 
             let mut found_definition = false;
             for edge in outgoing_edges {
-                if let Some(target_node) = self.queries.get_node_by_id(&edge.target)? {
-                    if seen_ids.insert(target_node.id.clone()) {
-                        // Found the definition - use it instead of the import
-                        log_debug(
-                            "Resolved import to definition",
-                            Some(&json!({
-                                "import": node.name,
-                                "definition": target_node.name,
-                                "kind": target_node.kind,
-                            })),
-                        );
-                        resolved.push(SearchResult {
-                            node: target_node,
-                            score, // Preserve the original score
-                            highlights: None,
-                        });
-                        found_definition = true;
-                    }
+                if let Some(target_node) = self.queries.get_node_by_id(&edge.target)?
+                    && seen_ids.insert(target_node.id.clone())
+                {
+                    // Found the definition - use it instead of the import
+                    log_debug(
+                        "Resolved import to definition",
+                        Some(&json!({
+                            "import": node.name,
+                            "definition": target_node.name,
+                            "kind": target_node.kind,
+                        })),
+                    );
+                    resolved.push(SearchResult {
+                        node: target_node,
+                        score, // Preserve the original score
+                        highlights: None,
+                    });
+                    found_definition = true;
                 }
             }
 

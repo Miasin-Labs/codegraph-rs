@@ -199,20 +199,20 @@ fn emit_file_import(ctx: &mut dyn ExtractorContext, import_path: &str, anchor: S
             ..Default::default()
         },
     );
-    if import.is_some() {
-        if let Some(parent_id) = ctx.node_stack().last().cloned() {
-            ctx.add_unresolved_reference(UnresolvedReference {
-                from_node_id: parent_id,
-                reference_name: import_path.to_string(),
-                reference_kind: EdgeKind::Imports,
-                line: anchor.start_position().row as u32 + 1,
-                column: anchor.start_position().column as u32,
-                file_path: None,
-                language: None,
-                candidates: None,
-                metadata: None,
-            });
-        }
+    if import.is_some()
+        && let Some(parent_id) = ctx.node_stack().last().cloned()
+    {
+        ctx.add_unresolved_reference(UnresolvedReference {
+            from_node_id: parent_id,
+            reference_name: import_path.to_string(),
+            reference_kind: EdgeKind::Imports,
+            line: anchor.start_position().row as u32 + 1,
+            column: anchor.start_position().column as u32,
+            file_path: None,
+            language: None,
+            candidates: None,
+            metadata: None,
+        });
     }
 }
 
@@ -418,28 +418,26 @@ impl LanguageExtractor for NixExtractor {
                 if let Some(callee) = callee
                     .as_deref()
                     .filter(|callee| !matches!(*callee, "import" | "builtins.import"))
+                    && let Some(parent_id) = ctx.node_stack().last().cloned()
                 {
-                    if let Some(parent_id) = ctx.node_stack().last().cloned() {
-                        ctx.add_unresolved_reference(UnresolvedReference {
-                            from_node_id: parent_id,
-                            reference_name: callee.to_string(),
-                            reference_kind: EdgeKind::Calls,
-                            line: node.start_position().row as u32 + 1,
-                            column: node.start_position().column as u32,
-                            file_path: None,
-                            language: None,
-                            candidates: None,
-                            metadata: None,
-                        });
-                    }
+                    ctx.add_unresolved_reference(UnresolvedReference {
+                        from_node_id: parent_id,
+                        reference_name: callee.to_string(),
+                        reference_kind: EdgeKind::Calls,
+                        line: node.start_position().row as u32 + 1,
+                        column: node.start_position().column as u32,
+                        file_path: None,
+                        language: None,
+                        candidates: None,
+                        metadata: None,
+                    });
                 }
 
-                if callee.as_deref().is_some_and(is_call_package_name) {
-                    if let Some(import_path) = get_first_apply_argument(node)
+                if callee.as_deref().is_some_and(is_call_package_name)
+                    && let Some(import_path) = get_first_apply_argument(node)
                         .and_then(|argument| get_static_import_path(argument, ctx.source()))
-                    {
-                        emit_file_import(ctx, &import_path, node);
-                    }
+                {
+                    emit_file_import(ctx, &import_path, node);
                 }
             }
         }

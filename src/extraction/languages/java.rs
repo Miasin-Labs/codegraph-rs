@@ -330,22 +330,22 @@ fn synthesize_lombok_members(class_node: SyntaxNode<'_>, ctx: &mut dyn Extractor
         );
     }
 
-    if let Some(annotation) = log_annotation {
-        if taken_fields.insert("log".to_string()) {
-            ctx.create_node(
-                NodeKind::Field,
-                "log",
-                class_name_node,
-                NodeExtra {
-                    visibility: Some(Visibility::Private),
-                    is_static: Some(true),
-                    signature: Some("Logger log".to_string()),
-                    docstring: Some(format!("Lombok-generated (@{annotation})")),
-                    decorators: Some(vec!["lombok".to_string()]),
-                    ..Default::default()
-                },
-            );
-        }
+    if let Some(annotation) = log_annotation
+        && taken_fields.insert("log".to_string())
+    {
+        ctx.create_node(
+            NodeKind::Field,
+            "log",
+            class_name_node,
+            NodeExtra {
+                visibility: Some(Visibility::Private),
+                is_static: Some(true),
+                signature: Some("Logger log".to_string()),
+                docstring: Some(format!("Lombok-generated (@{annotation})")),
+                decorators: Some(vec!["lombok".to_string()]),
+                ..Default::default()
+            },
+        );
     }
 }
 

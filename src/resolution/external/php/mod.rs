@@ -276,10 +276,10 @@ fn inherited(lineage: &php_classes::Lineage, method: &str, packages: &Packages<'
         }
         missed.get_or_insert_with(|| format!("{fqn}::{method}"));
     }
-    if let Some(parent) = lineage.external_parent.as_deref() {
-        if let Some(found) = packages.method(parent, method, Lookup::Instance, 0) {
-            return resolved(packages, found, 0.75, ExternalResolvedBy::Forwarded);
-        }
+    if let Some(parent) = lineage.external_parent.as_deref()
+        && let Some(found) = packages.method(parent, method, Lookup::Instance, 0)
+    {
+        return resolved(packages, found, 0.75, ExternalResolvedBy::Forwarded);
     }
     missed.map_or(Attempt::NotOurs, Attempt::Missed)
 }

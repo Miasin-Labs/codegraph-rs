@@ -34,14 +34,11 @@ impl<'a> TreeSitterExtractor<'a> {
         if name_override.is_none()
             && name == "<anonymous>"
             && (node.kind() == "arrow_function" || node.kind() == "function_expression")
+            && let Some(parent) = node.parent()
+            && parent.kind() == "variable_declarator"
+            && let Some(var_name) = get_child_by_field(parent, "name")
         {
-            if let Some(parent) = node.parent() {
-                if parent.kind() == "variable_declarator" {
-                    if let Some(var_name) = get_child_by_field(parent, "name") {
-                        name = get_node_text(var_name, self.source).to_string();
-                    }
-                }
-            }
+            name = get_node_text(var_name, self.source).to_string();
         }
         if name == "<anonymous>" {
             // Don't emit a node for the anonymous wrapper itself, but still visit its

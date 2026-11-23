@@ -61,10 +61,10 @@ fn validate(value: &Value, schema: &Value, root: &Value, path: &str, errors: &mu
             return;
         }
     }
-    if let Some(options) = schema.get("enum").and_then(Value::as_array) {
-        if !options.contains(value) {
-            errors.push(format!("{path}: {value} not in {options:?}"));
-        }
+    if let Some(options) = schema.get("enum").and_then(Value::as_array)
+        && !options.contains(value)
+    {
+        errors.push(format!("{path}: {value} not in {options:?}"));
     }
     if let Some(any) = schema.get("anyOf").and_then(Value::as_array) {
         let fits = any.iter().any(|option| {
@@ -76,18 +76,17 @@ fn validate(value: &Value, schema: &Value, root: &Value, path: &str, errors: &mu
             errors.push(format!("{path}: matches no anyOf branch"));
         }
     }
-    if let Some(min) = schema.get("minimum").and_then(Value::as_f64) {
-        if value.as_f64().is_some_and(|n| n < min) {
-            errors.push(format!("{path}: {value} < minimum {min}"));
-        }
+    if let Some(min) = schema.get("minimum").and_then(Value::as_f64)
+        && value.as_f64().is_some_and(|n| n < min)
+    {
+        errors.push(format!("{path}: {value} < minimum {min}"));
     }
     if let (Some(pattern), Some(text)) = (
         schema.get("pattern").and_then(Value::as_str),
         value.as_str(),
-    ) {
-        if !regex::Regex::new(pattern).unwrap().is_match(text) {
-            errors.push(format!("{path}: {text:?} does not match /{pattern}/"));
-        }
+    ) && !regex::Regex::new(pattern).unwrap().is_match(text)
+    {
+        errors.push(format!("{path}: {text:?} does not match /{pattern}/"));
     }
     if let (Some(format), Some(text)) =
         (schema.get("format").and_then(Value::as_str), value.as_str())
@@ -130,10 +129,10 @@ fn validate(value: &Value, schema: &Value, root: &Value, path: &str, errors: &mu
         }
     }
     if let Some(items) = value.as_array() {
-        if let Some(min) = schema.get("minItems").and_then(Value::as_u64) {
-            if (items.len() as u64) < min {
-                errors.push(format!("{path}: {} items < minItems {min}", items.len()));
-            }
+        if let Some(min) = schema.get("minItems").and_then(Value::as_u64)
+            && (items.len() as u64) < min
+        {
+            errors.push(format!("{path}: {} items < minItems {min}", items.len()));
         }
         if schema.get("uniqueItems") == Some(&Value::Bool(true)) {
             for (i, a) in items.iter().enumerate() {

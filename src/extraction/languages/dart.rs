@@ -81,10 +81,10 @@ impl LanguageExtractor for DartExtractor {
         // Dart: function_body is a next sibling of function_signature/method_signature
         if node.kind() == "function_signature" || node.kind() == "method_signature" {
             let next = node.next_named_sibling();
-            if let Some(next) = next {
-                if next.kind() == "function_body" {
-                    return Some(next);
-                }
+            if let Some(next) = next
+                && next.kind() == "function_body"
+            {
+                return Some(next);
             }
             return None;
         }
@@ -101,15 +101,15 @@ impl LanguageExtractor for DartExtractor {
         // For function_signature: extract params + return type
         // For method_signature: delegate to inner function_signature
         let mut sig = node;
-        if node.kind() == "method_signature" {
-            if let Some(inner) = named_children(node).into_iter().find(|c| {
+        if node.kind() == "method_signature"
+            && let Some(inner) = named_children(node).into_iter().find(|c| {
                 matches!(
                     c.kind(),
                     "function_signature" | "getter_signature" | "setter_signature"
                 )
-            }) {
-                sig = inner;
-            }
+            })
+        {
+            sig = inner;
         }
         let params = named_children(sig)
             .into_iter()
@@ -151,23 +151,23 @@ impl LanguageExtractor for DartExtractor {
         } else {
             name_node = node.child_by_field_name("name");
         }
-        if let Some(n) = name_node {
-            if get_node_text(n, source).starts_with('_') {
-                return Some(Visibility::Private);
-            }
+        if let Some(n) = name_node
+            && get_node_text(n, source).starts_with('_')
+        {
+            return Some(Visibility::Private);
         }
         Some(Visibility::Public)
     }
 
     fn is_async(&self, node: SyntaxNode<'_>, _source: &str) -> Option<bool> {
         // In Dart, 'async' is on the function_body (next sibling), not the signature
-        if let Some(next_sibling) = node.next_named_sibling() {
-            if next_sibling.kind() == "function_body" {
-                let mut cursor = next_sibling.walk();
-                for child in next_sibling.children(&mut cursor) {
-                    if child.kind() == "async" {
-                        return Some(true);
-                    }
+        if let Some(next_sibling) = node.next_named_sibling()
+            && next_sibling.kind() == "function_body"
+        {
+            let mut cursor = next_sibling.walk();
+            for child in next_sibling.children(&mut cursor) {
+                if child.kind() == "async" {
+                    return Some(true);
                 }
             }
         }
@@ -192,32 +192,23 @@ impl LanguageExtractor for DartExtractor {
         let mut module_name = String::new();
 
         // Dart imports: import 'dart:async'; import 'package:foo/bar.dart' as bar;
-        if let Some(library_import) = find_named_child(node, "library_import") {
-            if let Some(import_spec) = find_named_child(library_import, "import_specification") {
-                if let Some(configurable_uri) = find_named_child(import_spec, "configurable_uri") {
-                    if let Some(uri) = find_named_child(configurable_uri, "uri") {
-                        if let Some(string_literal) = find_named_child(uri, "string_literal") {
-                            module_name =
-                                get_node_text(string_literal, source).replace(['\'', '"'], "");
-                        }
-                    }
-                }
-            }
+        if let Some(library_import) = find_named_child(node, "library_import")
+            && let Some(import_spec) = find_named_child(library_import, "import_specification")
+            && let Some(configurable_uri) = find_named_child(import_spec, "configurable_uri")
+            && let Some(uri) = find_named_child(configurable_uri, "uri")
+            && let Some(string_literal) = find_named_child(uri, "string_literal")
+        {
+            module_name = get_node_text(string_literal, source).replace(['\'', '"'], "");
         }
 
         // Also handle exports: export 'src/foo.dart';
-        if module_name.is_empty() {
-            if let Some(library_export) = find_named_child(node, "library_export") {
-                if let Some(configurable_uri) = find_named_child(library_export, "configurable_uri")
-                {
-                    if let Some(uri) = find_named_child(configurable_uri, "uri") {
-                        if let Some(string_literal) = find_named_child(uri, "string_literal") {
-                            module_name =
-                                get_node_text(string_literal, source).replace(['\'', '"'], "");
-                        }
-                    }
-                }
-            }
+        if module_name.is_empty()
+            && let Some(library_export) = find_named_child(node, "library_export")
+            && let Some(configurable_uri) = find_named_child(library_export, "configurable_uri")
+            && let Some(uri) = find_named_child(configurable_uri, "uri")
+            && let Some(string_literal) = find_named_child(uri, "string_literal")
+        {
+            module_name = get_node_text(string_literal, source).replace(['\'', '"'], "");
         }
 
         if !module_name.is_empty() {

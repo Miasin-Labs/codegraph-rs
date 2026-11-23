@@ -64,39 +64,36 @@ impl FrameworkResolver for NestjsResolver {
 
     fn detect(&self, context: &dyn ResolutionContext) -> bool {
         // Primary, fast path: any @nestjs/* dependency in package.json.
-        if let Some(package_json) = context.read_file("package.json") {
-            if let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&package_json) {
-                let mut keys: Vec<String> = Vec::new();
-                for key in ["dependencies", "devDependencies"] {
-                    if let Some(obj) = pkg.get(key).and_then(|v| v.as_object()) {
-                        keys.extend(obj.keys().cloned());
-                    }
-                }
-                if keys.iter().any(|k| k.starts_with("@nestjs/")) {
-                    return true;
+        if let Some(package_json) = context.read_file("package.json")
+            && let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&package_json)
+        {
+            let mut keys: Vec<String> = Vec::new();
+            for key in ["dependencies", "devDependencies"] {
+                if let Some(obj) = pkg.get(key).and_then(|v| v.as_object()) {
+                    keys.extend(obj.keys().cloned());
                 }
             }
-            // Invalid JSON — fall through to the source scan.
+            if keys.iter().any(|k| k.starts_with("@nestjs/")) {
+                return true;
+            }
         }
+        // Invalid JSON — fall through to the source scan.
 
         // Fallback: NestJS-specific decorators in conventionally named files.
         for file in context.get_all_files() {
-            if file.ends_with(".controller.ts")
+            if (file.ends_with(".controller.ts")
                 || file.ends_with(".controller.js")
                 || file.ends_with(".module.ts")
                 || file.ends_with(".resolver.ts")
-                || file.ends_with(".gateway.ts")
+                || file.ends_with(".gateway.ts"))
+                && let Some(content) = context.read_file(&file)
+                && (content.contains("@nestjs/")
+                    || content.contains("@Controller")
+                    || content.contains("@Module(")
+                    || content.contains("@Resolver(")
+                    || content.contains("@WebSocketGateway("))
             {
-                if let Some(content) = context.read_file(&file) {
-                    if content.contains("@nestjs/")
-                        || content.contains("@Controller")
-                        || content.contains("@Module(")
-                        || content.contains("@Resolver(")
-                        || content.contains("@WebSocketGateway(")
-                    {
-                        return true;
-                    }
-                }
+                return true;
             }
         }
 
@@ -336,10 +333,11 @@ impl FrameworkResolver for NestjsResolver {
                 .map(|(_, p)| p.as_str());
             // `''` and `'/'` are no-op prefixes; skip them so we don't run updates
             // that would set name to the value it already has.
-            if let Some(prefix) = prefix {
-                if !prefix.is_empty() && prefix != "/" {
-                    controller_to_prefix.push((controller.clone(), prefix.to_string()));
-                }
+            if let Some(prefix) = prefix
+                && !prefix.is_empty()
+                && prefix != "/"
+            {
+                controller_to_prefix.push((controller.clone(), prefix.to_string()));
             }
         }
 
@@ -368,10 +366,10 @@ impl FrameworkResolver for NestjsResolver {
                     if route.start_line < cls.start_line || route.start_line > cls.end_line {
                         continue;
                     }
-                    if let Some(updated) = apply_module_prefix(route, prefix) {
-                        if updated.name != route.name {
-                            updates.push(updated);
-                        }
+                    if let Some(updated) = apply_module_prefix(route, prefix)
+                        && updated.name != route.name
+                    {
+                        updates.push(updated);
                     }
                 }
             }
@@ -539,11 +537,11 @@ fn method_name_after(safe: &str, start: usize) -> Option<String> {
     // Skip access/async/static modifiers.
     loop {
         eat_ws(safe, &mut i);
-        if let Some(m) = MODIFIER.find(&safe[i..]) {
-            if m.end() > 0 {
-                i += m.end();
-                continue;
-            }
+        if let Some(m) = MODIFIER.find(&safe[i..])
+            && m.end() > 0
+        {
+            i += m.end();
+            continue;
         }
         break;
     }
@@ -795,10 +793,10 @@ fn walk_routes_tree_inner(
 ) {
     for item in items {
         let my_prefix = join_http_path(parent_prefix, &item.path);
-        if let Some(module_name) = &item.module_name {
-            if !out.iter().any(|(m, _)| m == module_name) {
-                out.push((module_name.clone(), my_prefix.clone()));
-            }
+        if let Some(module_name) = &item.module_name
+            && !out.iter().any(|(m, _)| m == module_name)
+        {
+            out.push((module_name.clone(), my_prefix.clone()));
         }
         if !item.children.is_empty() {
             walk_routes_tree(&item.children, &my_prefix, out);
@@ -974,13 +972,12 @@ fn split_top_level_objects(s: &str) -> Vec<String> {
             depth += 1;
         } else if ch == b'}' || ch == b']' || ch == b')' {
             depth -= 1;
-            if depth == 0 {
-                if let Some(start) = obj_start {
-                    if ch == b'}' {
-                        out.push(s[start + 1..i].to_string());
-                        obj_start = None;
-                    }
-                }
+            if depth == 0
+                && let Some(start) = obj_start
+                && ch == b'}'
+            {
+                out.push(s[start + 1..i].to_string());
+                obj_start = None;
             }
         }
         i += 1;

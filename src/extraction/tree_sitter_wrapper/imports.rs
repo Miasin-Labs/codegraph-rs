@@ -28,20 +28,21 @@ impl<'a> TreeSitterExtractor<'a> {
                     },
                 );
                 // Create unresolved reference unless the hook handled it
-                if !info.handled_refs && !info.module_name.is_empty() {
-                    if let Some(parent_id) = self.node_stack.last().cloned() {
-                        self.unresolved_references.push(UnresolvedReference {
-                            from_node_id: parent_id,
-                            reference_name: info.module_name,
-                            reference_kind: EdgeKind::Imports,
-                            line: node.start_position().row as u32 + 1,
-                            column: node.start_position().column as u32,
-                            file_path: None,
-                            language: None,
-                            candidates: None,
-                            metadata: None,
-                        });
-                    }
+                if !info.handled_refs
+                    && !info.module_name.is_empty()
+                    && let Some(parent_id) = self.node_stack.last().cloned()
+                {
+                    self.unresolved_references.push(UnresolvedReference {
+                        from_node_id: parent_id,
+                        reference_name: info.module_name,
+                        reference_kind: EdgeKind::Imports,
+                        line: node.start_position().row as u32 + 1,
+                        column: node.start_position().column as u32,
+                        file_path: None,
+                        language: None,
+                        candidates: None,
+                        metadata: None,
+                    });
                 }
                 return;
             }
@@ -68,19 +69,19 @@ impl<'a> TreeSitterExtractor<'a> {
                             ..Default::default()
                         },
                     );
-                } else if child.kind() == "aliased_import" {
-                    if let Some(dotted_name) = find_named_child(child, "dotted_name") {
-                        let name = get_node_text(dotted_name, self.source).to_string();
-                        self.create_node(
-                            NodeKind::Import,
-                            &name,
-                            node,
-                            NodeExtra {
-                                signature: Some(import_text.clone()),
-                                ..Default::default()
-                            },
-                        );
-                    }
+                } else if child.kind() == "aliased_import"
+                    && let Some(dotted_name) = find_named_child(child, "dotted_name")
+                {
+                    let name = get_node_text(dotted_name, self.source).to_string();
+                    self.create_node(
+                        NodeKind::Import,
+                        &name,
+                        node,
+                        NodeExtra {
+                            signature: Some(import_text.clone()),
+                            ..Default::default()
+                        },
+                    );
                 }
             }
             return;

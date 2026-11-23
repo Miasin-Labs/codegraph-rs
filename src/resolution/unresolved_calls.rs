@@ -353,12 +353,12 @@ impl<'a> Classifier<'a> {
     fn is_external(&mut self, reference: &UnresolvedReference) -> Result<bool> {
         let language = reference.language.unwrap_or(Language::Unknown);
         let written = split_written(&reference.reference_name);
-        if !receiver_dropped(reference) {
-            if let Some((root, separator)) = written.root {
-                let file = reference.file_path.as_deref().unwrap_or("");
-                if self.is_foreign_root(root, separator, language, file)? {
-                    return Ok(true);
-                }
+        if !receiver_dropped(reference)
+            && let Some((root, separator)) = written.root
+        {
+            let file = reference.file_path.as_deref().unwrap_or("");
+            if self.is_foreign_root(root, separator, language, file)? {
+                return Ok(true);
             }
         }
         let called = match language {

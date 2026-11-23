@@ -27,10 +27,10 @@ impl<'a> ExtractionOrchestrator<'a> {
 
         // Check if file already exists and hasn't changed
         let existing_file = self.queries.get_file_by_path(file_path)?;
-        if let Some(existing) = &existing_file {
-            if existing.content_hash == content_hash {
-                return Ok(()); // No changes
-            }
+        if let Some(existing) = &existing_file
+            && existing.content_hash == content_hash
+        {
+            return Ok(()); // No changes
         }
         let generation = GenerationStatus::detect(file_path, content);
 

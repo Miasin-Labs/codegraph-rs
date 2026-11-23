@@ -340,10 +340,9 @@ impl Queries<'_> {
         } else {
             hi
         };
-        let rows = stmt
-            .query_map(params![self.repo, lo, hi, limit], map)?
-            .collect();
-        rows
+
+        stmt.query_map(params![self.repo, lo, hi, limit], map)?
+            .collect()
     }
 
     /// Files (under `prefix`) touched in the most episodes since `since`.
@@ -360,12 +359,11 @@ impl Queries<'_> {
                AND f.path >= ?4 AND f.path < ?5
              GROUP BY f.id ORDER BY eps DESC, f.path LIMIT ?3",
         )?;
-        let rows = stmt
-            .query_map(params![self.repo, self.since, limit, lo, hi], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })?
-            .collect();
-        rows
+
+        stmt.query_map(params![self.repo, self.since, limit, lo, hi], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect()
     }
 
     /// When anything last happened in this repository (under `prefix`):

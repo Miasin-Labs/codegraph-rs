@@ -43,16 +43,17 @@ pub(crate) fn roll_up(
     let Some(root) = root.map(PathBuf::from) else {
         return Ok(());
     };
-    if git && git_due(conn, repo, now)? {
-        if let Some(pairs) = git_pairs(&root) {
-            let tx = conn.unchecked_transaction()?;
-            store_git_pairs(&tx, repo, &pairs)?;
-            tx.execute(
-                "INSERT OR REPLACE INTO ingest_state (source, key, value) VALUES ('_repo', ?1, ?2)",
-                params![format!("git:{repo}"), now.to_string()],
-            )?;
-            tx.commit()?;
-        }
+    if git
+        && git_due(conn, repo, now)?
+        && let Some(pairs) = git_pairs(&root)
+    {
+        let tx = conn.unchecked_transaction()?;
+        store_git_pairs(&tx, repo, &pairs)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO ingest_state (source, key, value) VALUES ('_repo', ?1, ?2)",
+            params![format!("git:{repo}"), now.to_string()],
+        )?;
+        tx.commit()?;
     }
     let body = digest::build(conn, repo, &root, now)?;
     let tx = conn.unchecked_transaction()?;

@@ -154,11 +154,12 @@ impl Activity {
         if path.contains("://") || path.contains(['*', '$', '\n']) {
             return;
         }
-        if let Some(path) = absolutize(path, cwd) {
-            if !path.starts_with("/dev") && !path.starts_with("/proc") && !path.starts_with("/sys")
-            {
-                self.touches.push(Touch { path, op, line });
-            }
+        if let Some(path) = absolutize(path, cwd)
+            && !path.starts_with("/dev")
+            && !path.starts_with("/proc")
+            && !path.starts_with("/sys")
+        {
+            self.touches.push(Touch { path, op, line });
         }
     }
 

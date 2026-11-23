@@ -239,7 +239,10 @@ fn record_command_telemetry(command: &Commands) {
     }
 }
 
-pub(crate) async fn main() {
+/// Parse the command line, then run it on one multi-thread Tokio runtime.
+/// Process-wide setup that writes the environment happens here, before the
+/// runtime starts any thread.
+pub(crate) fn main() {
     let argv: Vec<String> = std::env::args().collect();
 
     // No arguments: run the installer.
@@ -274,6 +277,26 @@ pub(crate) async fn main() {
         }
     };
 
+    if let Commands::Serve(cli::ServeArgs { no_watch: true, .. }) = &cli.command {
+        // The watcher (in this process and in any it starts) honours
+        // CODEGRAPH_NO_WATCH.
+        // SAFETY: no other thread exists yet; the runtime is built below.
+        unsafe { std::env::set_var("CODEGRAPH_NO_WATCH", "1") };
+    }
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            eprintln!("Failed to start the async runtime: {err}");
+            process::exit(1);
+        }
+    };
+    runtime.block_on(run(cli));
+}
+
+async fn run(cli: Cli) {
     record_command_telemetry(&cli.command);
 
     match cli.command {
@@ -360,11 +383,7 @@ pub(crate) async fn main() {
             !no_metadata,
             json,
         ),
-        Commands::Serve(cli::ServeArgs {
-            path,
-            mcp,
-            no_watch,
-        }) => cmd_serve(path.as_deref(), mcp, no_watch).await,
+        Commands::Serve(cli::ServeArgs { path, mcp, .. }) => cmd_serve(path.as_deref(), mcp).await,
         Commands::Daemon(cli::DaemonArgs {
             path,
             stop,

@@ -49,29 +49,27 @@ pub(super) fn resolve_python_receiver(
             context,
         )
         .or_else(|| find_python_module_file(&module_path, reference, context));
-        if let Some(resolved_path) = resolved_path {
-            if resolved_path != reference.file_path {
-                if let Some(target) = context
-                    .get_nodes_in_file_named(&resolved_path, member)
-                    .into_iter()
-                    .find(|node| {
-                        matches!(
-                            node.kind,
-                            NodeKind::Function
-                                | NodeKind::Class
-                                | NodeKind::Variable
-                                | NodeKind::Constant
-                        )
-                    })
-                {
-                    return Some(ResolvedRef {
-                        original: reference.clone(),
-                        target_node_id: target.id,
-                        confidence: 0.85,
-                        resolved_by: ResolvedBy::Import,
-                    });
-                }
-            }
+        if let Some(resolved_path) = resolved_path
+            && resolved_path != reference.file_path
+            && let Some(target) = context
+                .get_nodes_in_file_named(&resolved_path, member)
+                .into_iter()
+                .find(|node| {
+                    matches!(
+                        node.kind,
+                        NodeKind::Function
+                            | NodeKind::Class
+                            | NodeKind::Variable
+                            | NodeKind::Constant
+                    )
+                })
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: target.id,
+                confidence: 0.85,
+                resolved_by: ResolvedBy::Import,
+            });
         }
 
         if let Some(resolved) = resolve_imported_instance(import, member, reference, context) {

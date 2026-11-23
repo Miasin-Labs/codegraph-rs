@@ -214,10 +214,10 @@ pub fn clear_stale_daemon_lock(pid_path: &Path, expected_dead_pid: Option<i64>) 
     };
     if let Some(info) = decode_lock_info(&raw) {
         // A different pid took over since we read it — not ours to clear.
-        if let Some(expected) = expected_dead_pid {
-            if info.pid != expected {
-                return false;
-            }
+        if let Some(expected) = expected_dead_pid
+            && info.pid != expected
+        {
+            return false;
         }
         // Holder is actually alive — never clear a live daemon's lock.
         if u32::try_from(info.pid).is_ok_and(is_process_alive) {
@@ -756,12 +756,11 @@ mod unix_daemon {
 
         fn cleanup_lockfile(&self) {
             // Only remove a lock record that still belongs to this process.
-            if let Ok(raw) = fs::read_to_string(&self.pid_path) {
-                if let Some(info) = decode_lock_info(&raw) {
-                    if info.pid == std::process::id() as i64 {
-                        let _ = fs::remove_file(&self.pid_path);
-                    }
-                }
+            if let Ok(raw) = fs::read_to_string(&self.pid_path)
+                && let Some(info) = decode_lock_info(&raw)
+                && info.pid == std::process::id() as i64
+            {
+                let _ = fs::remove_file(&self.pid_path);
             }
         }
     }

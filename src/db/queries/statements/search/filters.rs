@@ -56,16 +56,16 @@ pub(super) fn push_kind_filter(
     col_prefix: &str,
     kinds: Option<&[NodeKind]>,
 ) {
-    if let Some(kinds) = kinds {
-        if !kinds.is_empty() {
-            sql.push_str(&format!(
-                " AND {}kind IN ({})",
-                col_prefix,
-                placeholders(kinds.len())
-            ));
-            for k in kinds {
-                params.push(Value::Text(k.as_str().to_string()));
-            }
+    if let Some(kinds) = kinds
+        && !kinds.is_empty()
+    {
+        sql.push_str(&format!(
+            " AND {}kind IN ({})",
+            col_prefix,
+            placeholders(kinds.len())
+        ));
+        for k in kinds {
+            params.push(Value::Text(k.as_str().to_string()));
         }
     }
 }
@@ -76,16 +76,16 @@ pub(super) fn push_language_filter(
     col_prefix: &str,
     languages: Option<&[Language]>,
 ) {
-    if let Some(languages) = languages {
-        if !languages.is_empty() {
-            sql.push_str(&format!(
-                " AND {}language IN ({})",
-                col_prefix,
-                placeholders(languages.len())
-            ));
-            for l in languages {
-                params.push(Value::Text(l.as_str().to_string()));
-            }
+    if let Some(languages) = languages
+        && !languages.is_empty()
+    {
+        sql.push_str(&format!(
+            " AND {}language IN ({})",
+            col_prefix,
+            placeholders(languages.len())
+        ));
+        for l in languages {
+            params.push(Value::Text(l.as_str().to_string()));
         }
     }
 }
@@ -95,12 +95,12 @@ pub(in crate::db::queries::statements) fn push_edge_kind_filter(
     params: &mut Vec<Value>,
     kinds: Option<&[EdgeKind]>,
 ) {
-    if let Some(kinds) = kinds {
-        if !kinds.is_empty() {
-            sql.push_str(&format!(" AND kind IN ({})", placeholders(kinds.len())));
-            for k in kinds {
-                params.push(Value::Text(k.as_str().to_string()));
-            }
+    if let Some(kinds) = kinds
+        && !kinds.is_empty()
+    {
+        sql.push_str(&format!(" AND kind IN ({})", placeholders(kinds.len())));
+        for k in kinds {
+            params.push(Value::Text(k.as_str().to_string()));
         }
     }
 }

@@ -184,19 +184,18 @@ impl FrameworkResolver for ExpoModulesResolver {
     fn detect(&self, context: &dyn ResolutionContext) -> bool {
         static PKG_RE: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r#"["']expo-modules-core["']\s*:"#).unwrap());
-        if let Some(pkg) = context.read_file("package.json") {
-            if PKG_RE.is_match(&pkg) {
-                return true;
-            }
+        if let Some(pkg) = context.read_file("package.json")
+            && PKG_RE.is_match(&pkg)
+        {
+            return true;
         }
         let files = context.get_all_files();
         for f in files.iter().take(200) {
-            if f.ends_with(".swift") || f.ends_with(".kt") {
-                if let Some(src) = context.read_file(f) {
-                    if is_expo_module_source(&src) {
-                        return true;
-                    }
-                }
+            if (f.ends_with(".swift") || f.ends_with(".kt"))
+                && let Some(src) = context.read_file(f)
+                && is_expo_module_source(&src)
+            {
+                return true;
             }
         }
         false

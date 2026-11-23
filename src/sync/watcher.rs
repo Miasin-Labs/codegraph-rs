@@ -77,14 +77,13 @@ fn supports_recursive_watch() -> bool {
 const DEFAULT_MAX_DIR_WATCHES: usize = 50_000;
 
 fn max_dir_watches() -> usize {
-    if let Ok(raw) = std::env::var("CODEGRAPH_MAX_DIR_WATCHES") {
-        if !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()) {
-            if let Ok(n) = raw.parse::<usize>() {
-                if n > 0 {
-                    return n;
-                }
-            }
-        }
+    if let Ok(raw) = std::env::var("CODEGRAPH_MAX_DIR_WATCHES")
+        && !raw.is_empty()
+        && raw.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(n) = raw.parse::<usize>()
+        && n > 0
+    {
+        return n;
     }
     DEFAULT_MAX_DIR_WATCHES
 }
@@ -344,10 +343,11 @@ fn handle_change(shared: &WatcherShared, rel: &str, kind: &EventKind) {
     );
     let previously_indexed = {
         let st = shared.state.lock().unwrap();
-        if let Some(ig) = st.ignore.as_ref() {
-            if gitignore_ignores(ig, rel, false) && !explicitly_included {
-                return;
-            }
+        if let Some(ig) = st.ignore.as_ref()
+            && gitignore_ignores(ig, rel, false)
+            && !explicitly_included
+        {
+            return;
         }
         st.content_selected_paths.contains(rel)
     };
@@ -599,20 +599,21 @@ impl Worker {
                     continue;
                 }
                 self.watch_tree(&child, mark_existing);
-            } else if mark_existing && ft.is_file() {
-                if let Some(rel) = rel_to_root(&self.shared.project_root, &child) {
-                    handle_change(&self.shared, &rel, &EventKind::Create(CreateKind::File));
-                }
+            } else if mark_existing
+                && ft.is_file()
+                && let Some(rel) = rel_to_root(&self.shared.project_root, &child)
+            {
+                handle_change(&self.shared, &rel, &EventKind::Create(CreateKind::File));
             }
         }
     }
 
     /// Close and forget the watch for a directory that errored/was removed.
     fn unwatch_dir(&mut self, dir: &Path) {
-        if self.watched_dirs.remove(dir) {
-            if let Some(w) = self.watcher.as_mut() {
-                let _ = w.unwatch(dir);
-            }
+        if self.watched_dirs.remove(dir)
+            && let Some(w) = self.watcher.as_mut()
+        {
+            let _ = w.unwatch(dir);
         }
     }
 
@@ -622,13 +623,13 @@ impl Worker {
     /// (rapid create/delete) the stat fails and we fall through to the change
     /// handler, which no-ops on a non-source path.
     fn handle_dir_event(&mut self, full: &Path, kind: &EventKind) {
-        if let Ok(md) = std::fs::metadata(full) {
-            if md.is_dir() {
-                if !should_ignore_dir(&self.shared, full) {
-                    self.watch_tree(full, /* mark_existing */ true);
-                }
-                return;
+        if let Ok(md) = std::fs::metadata(full)
+            && md.is_dir()
+        {
+            if !should_ignore_dir(&self.shared, full) {
+                self.watch_tree(full, /* mark_existing */ true);
             }
+            return;
         }
         if let Some(rel) = rel_to_root(&self.shared.project_root, full) {
             handle_change(&self.shared, &rel, kind);

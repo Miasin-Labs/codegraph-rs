@@ -130,14 +130,14 @@ fn manifest_field(manifest: &str, key: &str) -> Option<String> {
         if !in_package {
             continue;
         }
-        if let Some((k, v)) = line.split_once('=') {
-            if k.trim() == key {
-                let v = v.trim();
-                return v
-                    .strip_prefix('"')
-                    .and_then(|r| r.split('"').next())
-                    .map(str::to_string);
-            }
+        if let Some((k, v)) = line.split_once('=')
+            && k.trim() == key
+        {
+            let v = v.trim();
+            return v
+                .strip_prefix('"')
+                .and_then(|r| r.split('"').next())
+                .map(str::to_string);
         }
     }
     None

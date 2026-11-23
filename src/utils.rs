@@ -76,12 +76,12 @@ pub fn is_process_alive(pid: u32) -> bool {
     }
     #[cfg(target_os = "linux")]
     {
-        if let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) {
-            if let Some(close) = stat.rfind(')') {
-                let state = stat[close + 1..].trim_start().chars().next();
-                if state == Some('Z') {
-                    return false;
-                }
+        if let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat"))
+            && let Some(close) = stat.rfind(')')
+        {
+            let state = stat[close + 1..].trim_start().chars().next();
+            if state == Some('Z') {
+                return false;
             }
         }
     }
@@ -177,10 +177,10 @@ static REAL_ROOT_CACHE: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::n
 /// Returns `None` (without caching) when canonicalization fails.
 pub(crate) fn canonicalized_root_cached(project_root: &Path) -> Option<PathBuf> {
     let cache = REAL_ROOT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Ok(map) = cache.lock() {
-        if let Some(real_root) = map.get(project_root) {
-            return Some(real_root.clone());
-        }
+    if let Ok(map) = cache.lock()
+        && let Some(real_root) = map.get(project_root)
+    {
+        return Some(real_root.clone());
     }
     // Miss: canonicalize outside the lock (syscall), then insert.
     let real_root = fs::canonicalize(project_root).ok()?;
@@ -436,10 +436,10 @@ impl FileLock {
             return;
         }
         // Only remove if we still own it (check PID)
-        if let Ok(content) = fs::read_to_string(&self.lock_path) {
-            if content.trim().parse::<u32>() == Ok(std::process::id()) {
-                let _ = fs::remove_file(&self.lock_path);
-            }
+        if let Ok(content) = fs::read_to_string(&self.lock_path)
+            && content.trim().parse::<u32>() == Ok(std::process::id())
+        {
+            let _ = fs::remove_file(&self.lock_path);
         }
         self.held = false;
     }

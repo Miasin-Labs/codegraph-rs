@@ -63,10 +63,10 @@ impl FrameworkResolver for RailsResolver {
 
     fn detect(&self, context: &dyn ResolutionContext) -> bool {
         // Check for Gemfile with rails
-        if let Some(gemfile) = context.read_file("Gemfile") {
-            if gemfile.contains("'rails'") {
-                return true;
-            }
+        if let Some(gemfile) = context.read_file("Gemfile")
+            && gemfile.contains("'rails'")
+        {
+            return true;
         }
 
         // Check for config/application.rb (Rails signature)
@@ -102,51 +102,51 @@ impl FrameworkResolver for RailsResolver {
         }
 
         // Pattern 1: Model references (ActiveRecord)
-        if MODEL_NAME_RE.is_match(name) {
-            if let Some(result) = resolve_model(name, context) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if MODEL_NAME_RE.is_match(name)
+            && let Some(result) = resolve_model(name, context)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 2: Controller references
-        if name.ends_with("Controller") {
-            if let Some(result) = resolve_controller(name, context) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.85,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if name.ends_with("Controller")
+            && let Some(result) = resolve_controller(name, context)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.85,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 3: Helper references
-        if name.ends_with("Helper") {
-            if let Some(result) = resolve_helper(name, context) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if name.ends_with("Helper")
+            && let Some(result) = resolve_helper(name, context)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 4: Service/Job references
-        if name.ends_with("Service") || name.ends_with("Job") {
-            if let Some(result) = resolve_service(name, context) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if (name.ends_with("Service") || name.ends_with("Job"))
+            && let Some(result) = resolve_service(name, context)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         None
@@ -351,12 +351,12 @@ fn resolve_controller_action(
 ) -> Option<String> {
     // Rails convention: `articles` → app/controllers/articles_controller.rb.
     let direct = format!("app/controllers/{ctrl_path}_controller.rb");
-    if context.file_exists(&direct) {
-        if let Some(m) = context.get_nodes_in_file(&direct).into_iter().find(|n| {
+    if context.file_exists(&direct)
+        && let Some(m) = context.get_nodes_in_file(&direct).into_iter().find(|n| {
             (n.kind == NodeKind::Method || n.kind == NodeKind::Function) && n.name == action
-        }) {
-            return Some(m.id);
-        }
+        })
+    {
+        return Some(m.id);
     }
     // Fall back: controller class by name, then the action method in its file.
     let cls = camelize(ctrl_path.split('/').next_back().unwrap_or(ctrl_path)) + "Controller";

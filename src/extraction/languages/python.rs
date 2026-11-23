@@ -74,11 +74,11 @@ impl LanguageExtractor for PythonExtractor {
 
     fn is_static(&self, node: SyntaxNode<'_>, source: &str) -> Option<bool> {
         // Check for @staticmethod decorator
-        if let Some(prev) = node.prev_named_sibling() {
-            if prev.kind() == "decorator" {
-                let text = get_node_text(prev, source);
-                return Some(text.contains("staticmethod"));
-            }
+        if let Some(prev) = node.prev_named_sibling()
+            && prev.kind() == "decorator"
+        {
+            let text = get_node_text(prev, source);
+            return Some(text.contains("staticmethod"));
         }
         Some(false)
     }
@@ -105,13 +105,13 @@ impl LanguageExtractor for PythonExtractor {
 
     fn extract_import(&self, node: SyntaxNode<'_>, source: &str) -> ImportOutcome {
         let import_text = get_node_text(node, source).trim();
-        if node.kind() == "import_from_statement" {
-            if let Some(module_node) = node.child_by_field_name("module_name") {
-                return ImportOutcome::Info(ImportInfo::new(
-                    get_node_text(module_node, source),
-                    import_text,
-                ));
-            }
+        if node.kind() == "import_from_statement"
+            && let Some(module_node) = node.child_by_field_name("module_name")
+        {
+            return ImportOutcome::Info(ImportInfo::new(
+                get_node_text(module_node, source),
+                import_text,
+            ));
         }
         // import_statement creates multiple imports - return null for core fallback
         ImportOutcome::Declined

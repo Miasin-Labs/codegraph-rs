@@ -15,11 +15,11 @@ impl<'a> TreeSitterExtractor<'a> {
             if member.kind() == "pair" {
                 let key = get_child_by_field(member, "key");
                 let value = get_child_by_field(member, "value");
-                if let (Some(key), Some(value)) = (key, value) {
-                    if value.kind() == "arrow_function" || value.kind() == "function_expression" {
-                        let name = self.object_key_name(key);
-                        self.extract_function(value, Some(&name));
-                    }
+                if let (Some(key), Some(value)) = (key, value)
+                    && (value.kind() == "arrow_function" || value.kind() == "function_expression")
+                {
+                    let name = self.object_key_name(key);
+                    self.extract_function(value, Some(&name));
                 }
             } else if member.kind() == "method_definition" {
                 // Method shorthand: `{ fetchUser() {...} }`. extract_method deliberately
@@ -67,10 +67,10 @@ impl<'a> TreeSitterExtractor<'a> {
                 if let Some(obj) = self.function_returned_object(arg) {
                     return Some(obj);
                 }
-            } else if arg.kind() == "call_expression" {
-                if let Some(obj) = self.find_initializer_returned_object(arg, depth + 1) {
-                    return Some(obj);
-                }
+            } else if arg.kind() == "call_expression"
+                && let Some(obj) = self.find_initializer_returned_object(arg, depth + 1)
+            {
+                return Some(obj);
             }
         }
         None

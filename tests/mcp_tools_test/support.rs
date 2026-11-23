@@ -32,7 +32,8 @@ pub(crate) struct EnvVarGuard {
 impl EnvVarGuard {
     pub(crate) fn set(key: &str, value: &str) -> Self {
         let original = std::env::var(key).ok();
-        std::env::set_var(key, value);
+        // SAFETY: callers hold the ENV_LOCK write guard; tests that read the environment hold its read guard.
+        unsafe { std::env::set_var(key, value) };
         EnvVarGuard {
             key: key.to_string(),
             original,
@@ -41,7 +42,8 @@ impl EnvVarGuard {
 
     pub(crate) fn unset(key: &str) -> Self {
         let original = std::env::var(key).ok();
-        std::env::remove_var(key);
+        // SAFETY: callers hold the ENV_LOCK write guard; tests that read the environment hold its read guard.
+        unsafe { std::env::remove_var(key) };
         EnvVarGuard {
             key: key.to_string(),
             original,
@@ -52,8 +54,10 @@ impl EnvVarGuard {
 impl Drop for EnvVarGuard {
     fn drop(&mut self) {
         match &self.original {
-            Some(v) => std::env::set_var(&self.key, v),
-            None => std::env::remove_var(&self.key),
+            // SAFETY: callers hold the ENV_LOCK write guard; tests that read the environment hold its read guard.
+            Some(v) => unsafe { std::env::set_var(&self.key, v) },
+            // SAFETY: callers hold the ENV_LOCK write guard; tests that read the environment hold its read guard.
+            None => unsafe { std::env::remove_var(&self.key) },
         }
     }
 }

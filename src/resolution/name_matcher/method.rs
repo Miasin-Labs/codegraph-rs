@@ -76,21 +76,21 @@ pub fn match_method_call(
     let r_dollar_match = (reference.language.as_str() == "r")
         .then(|| r_dollar_call_re().captures(&reference.reference_name))
         .flatten();
-    if reference.language == Language::Php {
-        if let Some(captures) = php_property_call_re().captures(&reference.reference_name) {
-            let receiver = captures.get(1)?.as_str();
-            let method = captures.get(2)?.as_str();
-            let inferred_type = infer_local_receiver_type(receiver, reference, context)?;
-            return resolve_method_on_type(
-                &inferred_type,
-                method,
-                reference,
-                context,
-                0.9,
-                ResolvedBy::InstanceMethod,
-                None,
-            );
-        }
+    if reference.language == Language::Php
+        && let Some(captures) = php_property_call_re().captures(&reference.reference_name)
+    {
+        let receiver = captures.get(1)?.as_str();
+        let method = captures.get(2)?.as_str();
+        let inferred_type = infer_local_receiver_type(receiver, reference, context)?;
+        return resolve_method_on_type(
+            &inferred_type,
+            method,
+            reference,
+            context,
+            0.9,
+            ResolvedBy::InstanceMethod,
+            None,
+        );
     }
     let inferable_receiver = is_dot_match || lua_colon_match.is_some() || r_dollar_match.is_some();
 
@@ -179,30 +179,28 @@ pub fn match_method_call(
     // injection where the field type is the concrete bean class.
     if (reference.language == Language::Java || reference.language == Language::Kotlin)
         && is_dot_match
-    {
-        if let Some(inferred_type) =
+        && let Some(inferred_type) =
             infer_java_field_receiver_type(object_or_class, reference, context)
-        {
-            // When two classes share the same simple name, the caller file's
-            // import is the only signal that names WHICH one — pass the
-            // imported FQN so resolve_method_on_type can disambiguate (#314).
-            let imports = context.get_import_mappings(&reference.file_path, reference.language);
-            let imported_fqn = imports
-                .iter()
-                .find(|i| i.local_name == inferred_type)
-                .map(|i| i.source.clone());
-            let typed_match = resolve_method_on_type(
-                &inferred_type,
-                method_name,
-                reference,
-                context,
-                0.9,
-                ResolvedBy::InstanceMethod,
-                imported_fqn.as_deref(),
-            );
-            if typed_match.is_some() {
-                return typed_match;
-            }
+    {
+        // When two classes share the same simple name, the caller file's
+        // import is the only signal that names WHICH one — pass the
+        // imported FQN so resolve_method_on_type can disambiguate (#314).
+        let imports = context.get_import_mappings(&reference.file_path, reference.language);
+        let imported_fqn = imports
+            .iter()
+            .find(|i| i.local_name == inferred_type)
+            .map(|i| i.source.clone());
+        let typed_match = resolve_method_on_type(
+            &inferred_type,
+            method_name,
+            reference,
+            context,
+            0.9,
+            ResolvedBy::InstanceMethod,
+            imported_fqn.as_deref(),
+        );
+        if typed_match.is_some() {
+            return typed_match;
         }
     }
 
@@ -353,15 +351,15 @@ pub fn match_method_call(
                 }
             }
 
-            if let Some(best) = best_match {
-                if best_score >= 2 {
-                    return Some(ResolvedRef {
-                        original: reference.clone(),
-                        target_node_id: best.id.clone(),
-                        confidence,
-                        resolved_by: ResolvedBy::InstanceMethod,
-                    });
-                }
+            if let Some(best) = best_match
+                && best_score >= 2
+            {
+                return Some(ResolvedRef {
+                    original: reference.clone(),
+                    target_node_id: best.id.clone(),
+                    confidence,
+                    resolved_by: ResolvedBy::InstanceMethod,
+                });
             }
         }
     }

@@ -58,18 +58,18 @@ impl ResolutionPolicy for SnapshotContext {
             return true;
         }
         if reference.language == Language::Python {
-            if let Some(dot_idx) = name.find('.') {
-                if dot_idx > 0 {
-                    let receiver = &name[..dot_idx];
-                    let method = &name[dot_idx + 1..];
-                    if PYTHON_BUILT_IN_TYPES.contains(receiver) {
+            if let Some(dot_idx) = name.find('.')
+                && dot_idx > 0
+            {
+                let receiver = &name[..dot_idx];
+                let method = &name[dot_idx + 1..];
+                if PYTHON_BUILT_IN_TYPES.contains(receiver) {
+                    return true;
+                }
+                if PYTHON_BUILT_IN_METHODS.contains(method) {
+                    let capitalized = capitalize_first(receiver);
+                    if !self.known_has(&capitalized) {
                         return true;
-                    }
-                    if PYTHON_BUILT_IN_METHODS.contains(method) {
-                        let capitalized = capitalize_first(receiver);
-                        if !self.known_has(&capitalized) {
-                            return true;
-                        }
                     }
                 }
             }
@@ -79,12 +79,12 @@ impl ResolutionPolicy for SnapshotContext {
         }
 
         if reference.language == Language::Go {
-            if let Some(dot_idx) = name.find('.') {
-                if dot_idx > 0 {
-                    let pkg = &name[..dot_idx];
-                    if GO_STDLIB_PACKAGES.contains(pkg) {
-                        return true;
-                    }
+            if let Some(dot_idx) = name.find('.')
+                && dot_idx > 0
+            {
+                let pkg = &name[..dot_idx];
+                if GO_STDLIB_PACKAGES.contains(pkg) {
+                    return true;
                 }
             }
             if GO_BUILT_INS.contains(name) {
@@ -141,23 +141,22 @@ impl ResolutionPolicy for SnapshotContext {
         if reference.language == Language::Bash && BASH_BUILT_INS.contains(name) {
             return true;
         }
-        if reference.language == Language::Apex {
-            if let Some(dot_idx) = name.find('.') {
-                if dot_idx > 0 {
-                    let receiver = &name[..dot_idx];
-                    let method = &name[dot_idx + 1..];
-                    if APEX_SYSTEM_TYPES.contains(receiver.to_lowercase().as_str())
-                        && !self.known_has(receiver)
-                        && !self.known_has(&capitalize_first(receiver))
-                    {
-                        return true;
-                    }
-                    if APEX_BUILT_IN_METHODS.contains(method.to_lowercase().as_str()) {
-                        let capitalized = capitalize_first(receiver);
-                        if !self.known_has(receiver) && !self.known_has(&capitalized) {
-                            return true;
-                        }
-                    }
+        if reference.language == Language::Apex
+            && let Some(dot_idx) = name.find('.')
+            && dot_idx > 0
+        {
+            let receiver = &name[..dot_idx];
+            let method = &name[dot_idx + 1..];
+            if APEX_SYSTEM_TYPES.contains(receiver.to_lowercase().as_str())
+                && !self.known_has(receiver)
+                && !self.known_has(&capitalize_first(receiver))
+            {
+                return true;
+            }
+            if APEX_BUILT_IN_METHODS.contains(method.to_lowercase().as_str()) {
+                let capitalized = capitalize_first(receiver);
+                if !self.known_has(receiver) && !self.known_has(&capitalized) {
+                    return true;
                 }
             }
         }
@@ -183,17 +182,17 @@ impl ResolutionPolicy for SnapshotContext {
         if probe(&lower) {
             return true;
         }
-        if let Some(dot_idx) = lower.find('.') {
-            if dot_idx > 0 {
-                let receiver = &lower[..dot_idx];
-                let member = &lower[dot_idx + 1..];
-                if probe(receiver) || probe(member) {
-                    return true;
-                }
-                let last_dot = lower.rfind('.').unwrap_or(0);
-                if last_dot > dot_idx && probe(&lower[last_dot + 1..]) {
-                    return true;
-                }
+        if let Some(dot_idx) = lower.find('.')
+            && dot_idx > 0
+        {
+            let receiver = &lower[..dot_idx];
+            let member = &lower[dot_idx + 1..];
+            if probe(receiver) || probe(member) {
+                return true;
+            }
+            let last_dot = lower.rfind('.').unwrap_or(0);
+            if last_dot > dot_idx && probe(&lower[last_dot + 1..]) {
+                return true;
             }
         }
         false

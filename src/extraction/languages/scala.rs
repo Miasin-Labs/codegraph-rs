@@ -215,11 +215,11 @@ impl LanguageExtractor for ScalaExtractor {
                 let Some(child) = node.named_child(i) else {
                     continue;
                 };
-                if child.kind() == "simple_enum_case" || child.kind() == "full_enum_case" {
-                    if let Some(name_node) = child.child_by_field_name("name") {
-                        let name = get_node_text(name_node, ctx.source()).to_string();
-                        ctx.create_node(NodeKind::EnumMember, &name, child, NodeExtra::default());
-                    }
+                if (child.kind() == "simple_enum_case" || child.kind() == "full_enum_case")
+                    && let Some(name_node) = child.child_by_field_name("name")
+                {
+                    let name = get_node_text(name_node, ctx.source()).to_string();
+                    ctx.create_node(NodeKind::EnumMember, &name, child, NodeExtra::default());
                 }
             }
             return true;

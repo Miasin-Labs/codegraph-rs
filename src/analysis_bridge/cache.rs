@@ -101,10 +101,10 @@ pub(super) fn analysis_cache_dir_with_override(
     project_root: &Path,
     override_dir: Option<OsString>,
 ) -> PathBuf {
-    if let Some(dir) = override_dir {
-        if !dir.is_empty() {
-            return PathBuf::from(dir).join(workspace_cache_key(project_root));
-        }
+    if let Some(dir) = override_dir
+        && !dir.is_empty()
+    {
+        return PathBuf::from(dir).join(workspace_cache_key(project_root));
     }
     get_codegraph_dir(project_root).join(ANALYSIS_CACHE_SUBDIR)
 }
@@ -154,16 +154,16 @@ fn rotate_cache_generation(cache_dir: &Path, new_fingerprint: u64) {
         let from = cache_dir.join(file);
         let to = cache_dir.join(format!("{file}{PREV_SUFFIX}"));
         let _ = fs::remove_file(&to);
-        if from.exists() {
-            if let Err(err) = fs::rename(&from, &to) {
-                log_debug(
-                    "analysis cache: snapshot rotation failed (continuing)",
-                    Some(&serde_json::json!({
-                        "file": file,
-                        "error": err.to_string(),
-                    })),
-                );
-            }
+        if from.exists()
+            && let Err(err) = fs::rename(&from, &to)
+        {
+            log_debug(
+                "analysis cache: snapshot rotation failed (continuing)",
+                Some(&serde_json::json!({
+                    "file": file,
+                    "error": err.to_string(),
+                })),
+            );
         }
     }
 }
@@ -236,21 +236,19 @@ pub fn build_analysis_graph_cached_with_options(
     let fingerprint = compute_index_fingerprint(queries)?;
     let cache_dir = analysis_cache_dir(project_root);
 
-    if use_cache {
-        if let Some(result) = load_cache(&cache_dir, fingerprint, options) {
-            log_debug(
-                "analysis cache: snapshot hit",
-                Some(&serde_json::json!({
-                    "cacheDir": cache_dir.display().to_string(),
-                    "indexFingerprint": format!("{fingerprint:016x}"),
-                    "includeFields": options.include_fields,
-                })),
-            );
-            return Ok(CachedBridge {
-                result,
-                from_cache: true,
-            });
-        }
+    if use_cache && let Some(result) = load_cache(&cache_dir, fingerprint, options) {
+        log_debug(
+            "analysis cache: snapshot hit",
+            Some(&serde_json::json!({
+                "cacheDir": cache_dir.display().to_string(),
+                "indexFingerprint": format!("{fingerprint:016x}"),
+                "includeFields": options.include_fields,
+            })),
+        );
+        return Ok(CachedBridge {
+            result,
+            from_cache: true,
+        });
     }
 
     let result = build_analysis_graph_with_options(queries, options)?;

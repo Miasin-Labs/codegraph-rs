@@ -327,10 +327,10 @@ fn cmd_history_recall(args: &RecallArgs<'_>, db: Option<&str>, json: bool) {
         let mut about = About::parse(args.about);
         // A project nested in its repository names paths relative to
         // itself; the memory keys them relative to the repository.
-        if let Some(repo) = codegraph::history::repo_root_of(&root) {
-            if let Ok(base) = root.strip_prefix(&repo) {
-                about = about.under(&base.to_string_lossy());
-            }
+        if let Some(repo) = codegraph::history::repo_root_of(&root)
+            && let Ok(base) = root.strip_prefix(&repo)
+        {
+            about = about.under(&base.to_string_lossy());
         }
         let request = RecallRequest {
             about,

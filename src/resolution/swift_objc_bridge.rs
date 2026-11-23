@@ -118,12 +118,11 @@ pub fn swift_base_names_for_objc_selector(selector: &str) -> Vec<String> {
     // `objectForKey:`, `stringWithFormat:`, `compareTo:`,
     // `imageNamed:inBundle:`). Strip to recover the Swift base name a caller
     // would use (e.g. `object`, `string`, `compare`, `image`).
-    if let Some(caps) = preposition_re().captures(first_keyword) {
-        if let Some(base) = caps.get(1) {
-            if !base.as_str().is_empty() {
-                add(&mut candidates, base.as_str().to_string());
-            }
-        }
+    if let Some(caps) = preposition_re().captures(first_keyword)
+        && let Some(base) = caps.get(1)
+        && !base.as_str().is_empty()
+    {
+        add(&mut candidates, base.as_str().to_string());
     }
 
     // `setX:` could be a property setter — the Swift property is `x` (lowercase).

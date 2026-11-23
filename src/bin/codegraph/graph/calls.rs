@@ -165,14 +165,13 @@ pub(crate) fn cmd_call_graph(
         if !matches
             .iter()
             .any(|m| is_exact_symbol_match(&m.node.name, symbol))
+            && let Some(fed) = &fed
         {
-            if let Some(fed) = &fed {
-                let foreign = super::federated::foreign_symbols(fed, &project_path, symbol);
-                if !foreign.is_empty() {
-                    print_foreign_calls(direction, fed, &project_path, &foreign, limit, json)?;
-                    cg.close();
-                    return Ok(());
-                }
+            let foreign = super::federated::foreign_symbols(fed, &project_path, symbol);
+            if !foreign.is_empty() {
+                print_foreign_calls(direction, fed, &project_path, &foreign, limit, json)?;
+                cg.close();
+                return Ok(());
             }
         }
         if matches.is_empty() {
@@ -188,10 +187,10 @@ pub(crate) fn cmd_call_graph(
             .filter(|m| is_exact_symbol_match(&m.node.name, symbol) || matches.len() == 1)
             .map(|m| m.node.clone())
             .collect();
-        if chosen.is_empty() {
-            if let Some(first) = matches.first() {
-                chosen.push(first.node.clone());
-            }
+        if chosen.is_empty()
+            && let Some(first) = matches.first()
+        {
+            chosen.push(first.node.clone());
         }
 
         let (groups, filtered_out) = group_definitions(&chosen, file_arg);
@@ -397,10 +396,10 @@ pub(crate) fn cmd_call_graph(
             if single {
                 // Familiar flat envelope: `{ symbol, callers|callees }`.
                 let related = per_def.first().map(|(_, r)| r.clone()).unwrap_or_default();
-                if depth > 1 {
-                    if let Some((group, _)) = per_def.first() {
-                        obj.insert("ids".to_string(), serde_json::json!(group.node_ids));
-                    }
+                if depth > 1
+                    && let Some((group, _)) = per_def.first()
+                {
+                    obj.insert("ids".to_string(), serde_json::json!(group.node_ids));
                 }
                 obj.insert(
                     direction.noun().to_string(),

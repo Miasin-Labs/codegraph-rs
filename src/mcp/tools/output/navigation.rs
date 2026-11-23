@@ -398,15 +398,15 @@ mod tests {
     /// The JSON-Schema subset the output schemas use: oneOf, const, type,
     /// properties, required, additionalProperties: false, items.
     fn matches(schema: &Value, value: &Value) -> bool {
-        if let Some(branches) = schema.get("oneOf").and_then(Value::as_array) {
-            if !branches.iter().any(|branch| matches(branch, value)) {
-                return false;
-            }
+        if let Some(branches) = schema.get("oneOf").and_then(Value::as_array)
+            && !branches.iter().any(|branch| matches(branch, value))
+        {
+            return false;
         }
-        if let Some(constant) = schema.get("const") {
-            if constant != value {
-                return false;
-            }
+        if let Some(constant) = schema.get("const")
+            && constant != value
+        {
+            return false;
         }
         if let Some(ty) = schema.get("type").and_then(Value::as_str) {
             let ok = match ty {
@@ -428,29 +428,28 @@ mod tests {
             {
                 return false;
             }
-            if let Some(required) = schema.get("required").and_then(Value::as_array) {
-                if required
+            if let Some(required) = schema.get("required").and_then(Value::as_array)
+                && required
                     .iter()
                     .filter_map(Value::as_str)
                     .any(|key| !object.contains_key(key))
-                {
-                    return false;
-                }
+            {
+                return false;
             }
             if let Some(props) = properties {
                 for (key, child) in object {
-                    if let Some(sub) = props.get(key) {
-                        if !matches(sub, child) {
-                            return false;
-                        }
+                    if let Some(sub) = props.get(key)
+                        && !matches(sub, child)
+                    {
+                        return false;
                     }
                 }
             }
         }
-        if let (Some(items), Some(array)) = (schema.get("items"), value.as_array()) {
-            if array.iter().any(|item| !matches(items, item)) {
-                return false;
-            }
+        if let (Some(items), Some(array)) = (schema.get("items"), value.as_array())
+            && array.iter().any(|item| !matches(items, item))
+        {
+            return false;
         }
         true
     }

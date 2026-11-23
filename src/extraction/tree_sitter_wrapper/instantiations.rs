@@ -30,10 +30,10 @@ impl<'a> TreeSitterExtractor<'a> {
         // otherwise produce class_name 'Map<K, V>' (the constructor
         // field is a `generic_type` node) and resolution would fail
         // because no class is named with the angle-bracket suffix.
-        if let Some(lt_idx) = class_name.find('<') {
-            if lt_idx > 0 {
-                class_name.truncate(lt_idx);
-            }
+        if let Some(lt_idx) = class_name.find('<')
+            && lt_idx > 0
+        {
+            class_name.truncate(lt_idx);
         }
         if self.language == Language::Vbnet {
             let lower = class_name.to_ascii_lowercase();
@@ -99,10 +99,10 @@ impl<'a> TreeSitterExtractor<'a> {
         let mut type_name = type_node
             .map(|t| get_node_text(t, self.source).to_string())
             .unwrap_or_else(|| "Object".to_string());
-        if let Some(lt_idx) = type_name.find('<') {
-            if lt_idx > 0 {
-                type_name.truncate(lt_idx);
-            }
+        if let Some(lt_idx) = type_name.find('<')
+            && lt_idx > 0
+        {
+            type_name.truncate(lt_idx);
         }
         type_name = strip_qualifier(&type_name);
         type_name = type_name.trim().to_string();

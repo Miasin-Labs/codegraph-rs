@@ -754,13 +754,13 @@ impl CodeGraph {
             return;
         }
         let report = crate::resolution::rust_deps::prepare(&self.project_root);
-        if options.verbose {
-            if let Some(report) = report {
-                eprintln!(
-                    "dependency API: {} crates ({} cached, {} built, {} not on this machine, {} deferred)",
-                    report.crates, report.cached, report.built, report.missing, report.deferred
-                );
-            }
+        if options.verbose
+            && let Some(report) = report
+        {
+            eprintln!(
+                "dependency API: {} crates ({} cached, {} built, {} not on this machine, {} deferred)",
+                report.crates, report.cached, report.built, report.missing, report.deferred
+            );
         }
     }
 
@@ -1346,10 +1346,10 @@ impl CodeGraph {
     /// lock-failure zero-shape, surfaced as `LockUnavailableError` so the
     /// watcher keeps pendingFiles + reschedules instead of clearing them (#449).
     pub fn watch(&self, options: WatchOptions) -> bool {
-        if let Some(watcher) = self.watcher.borrow().as_ref() {
-            if watcher.is_active() {
-                return true;
-            }
+        if let Some(watcher) = self.watcher.borrow().as_ref()
+            && watcher.is_active()
+        {
+            return true;
         }
 
         let Some(runtime) = self.runtime.clone() else {

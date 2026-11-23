@@ -66,8 +66,9 @@ impl<'a> TreeSitterExtractor<'a> {
                     .get(&short_name_key)
             })
             .cloned();
-        if parent_id.is_none() && !full_name.contains('.') {
-            if let Some(function) = self.create_node(
+        if parent_id.is_none()
+            && !full_name.contains('.')
+            && let Some(function) = self.create_node(
                 NodeKind::Function,
                 &full_name,
                 decl_proc,
@@ -80,12 +81,12 @@ impl<'a> TreeSitterExtractor<'a> {
                         .and_then(|extractor| extractor.get_visibility(decl_proc, self.source)),
                     ..Default::default()
                 },
-            ) {
-                parent_id = Some(function.id.clone());
-                let index = self.method_index.as_mut().expect("method index built");
-                index.insert(full_name_key, function.id.clone());
-                index.entry(short_name_key).or_insert(function.id);
-            }
+            )
+        {
+            parent_id = Some(function.id.clone());
+            let index = self.method_index.as_mut().expect("method index built");
+            index.insert(full_name_key, function.id.clone());
+            index.entry(short_name_key).or_insert(function.id);
         }
         let parent_id = parent_id.or_else(|| self.node_stack.last().cloned());
         let Some(parent_id) = parent_id else { return };

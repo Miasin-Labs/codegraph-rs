@@ -108,13 +108,13 @@ impl<'a> TreeSitterExtractor<'a> {
             .filter(|c| matches!(c.kind(), "variable_declarator" | "field_declarator"))
             .collect();
         // C#: look inside variable_declaration wrapper
-        if declarators.is_empty() {
-            if let Some(var_decl) = find_named_child(node, "variable_declaration") {
-                declarators = named_children(var_decl)
-                    .into_iter()
-                    .filter(|c| c.kind() == "variable_declarator")
-                    .collect();
-            }
+        if declarators.is_empty()
+            && let Some(var_decl) = find_named_child(node, "variable_declaration")
+        {
+            declarators = named_children(var_decl)
+                .into_iter()
+                .filter(|c| c.kind() == "variable_declarator")
+                .collect();
         }
 
         // PHP property_declaration: property_element → variable_name → name

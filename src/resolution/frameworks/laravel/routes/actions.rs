@@ -255,21 +255,21 @@ fn declarations<'t>(root: Syntax<'t>, kind: &str) -> Vec<Syntax<'t>> {
 fn method_in<'t>(scanner: &Scanner<'_>, class: Syntax<'t>, name: &str) -> Option<Syntax<'t>> {
     let body = class.child_by_field_name("body")?;
     let mut cursor = body.walk();
-    let found = body.named_children(&mut cursor).find(|member| {
+
+    body.named_children(&mut cursor).find(|member| {
         member.kind() == "method_declaration"
             && member
                 .child_by_field_name("name")
                 .is_some_and(|found| scanner.text(found) == name)
-    });
-    found
+    })
 }
 
 fn is_static(scanner: &Scanner<'_>, method: Syntax<'_>) -> bool {
     let mut cursor = method.walk();
-    let found = method
+
+    method
         .children(&mut cursor)
-        .any(|child| child.kind() == "static_modifier" || scanner.text(child) == "static");
-    found
+        .any(|child| child.kind() == "static_modifier" || scanner.text(child) == "static")
 }
 
 /// A `HasMiddleware` controller's `middleware()`: the array it returns.

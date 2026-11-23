@@ -355,10 +355,10 @@ impl RuleSet {
 /// `12:3: message` → (Some(12), message).
 fn split_location(message: &str) -> (Option<usize>, String) {
     let mut parts = message.splitn(3, ':');
-    if let (Some(line), Some(col), Some(rest)) = (parts.next(), parts.next(), parts.next()) {
-        if let (Ok(line), Ok(_)) = (line.parse::<usize>(), col.parse::<usize>()) {
-            return (Some(line), rest.trim_start().to_string());
-        }
+    if let (Some(line), Some(col), Some(rest)) = (parts.next(), parts.next(), parts.next())
+        && let (Ok(line), Ok(_)) = (line.parse::<usize>(), col.parse::<usize>())
+    {
+        return (Some(line), rest.trim_start().to_string());
     }
     (None, message.to_string())
 }

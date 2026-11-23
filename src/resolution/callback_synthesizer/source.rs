@@ -59,10 +59,10 @@ static DISPATCHER_FOR_EACH_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"this\.([0-9A-Za-z_]+)\.forEach\(").expect("valid regex"));
 
 pub(super) fn dispatcher_field(src: &str) -> Option<String> {
-    if let Some(for_of) = DISPATCHER_FOR_OF_RE.captures(src) {
-        if DISPATCHER_CALL_RE.is_match(src) {
-            return Some(for_of[1].to_string());
-        }
+    if let Some(for_of) = DISPATCHER_FOR_OF_RE.captures(src)
+        && DISPATCHER_CALL_RE.is_match(src)
+    {
+        return Some(for_of[1].to_string());
     }
     DISPATCHER_FOR_EACH_RE
         .captures(src)
@@ -143,10 +143,10 @@ pub(super) fn count_newlines(s: &str) -> u32 {
 pub(super) fn methods_of(queries: &QueryBuilder, class_id: &str) -> Result<Vec<Node>> {
     let mut out = Vec::new();
     for e in queries.get_outgoing_edges(class_id, Some(&[EdgeKind::Contains]), None)? {
-        if let Some(n) = queries.get_node_by_id(&e.target)? {
-            if n.kind == NodeKind::Method {
-                out.push(n);
-            }
+        if let Some(n) = queries.get_node_by_id(&e.target)?
+            && n.kind == NodeKind::Method
+        {
+            out.push(n);
         }
     }
     Ok(out)

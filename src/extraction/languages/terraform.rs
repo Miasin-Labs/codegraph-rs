@@ -151,10 +151,10 @@ fn qualify_reference(head: &str, attrs: &[String]) -> Vec<String> {
             if let Some(output) = attrs.get(1) {
                 references.push(format!("module.{module}:output.{output}"));
             }
-            if attrs.get(1).is_some_and(|segment| segment == "outputs") {
-                if let Some(output) = attrs.get(2) {
-                    references.push(format!("module.{module}:remote-output.{output}"));
-                }
+            if attrs.get(1).is_some_and(|segment| segment == "outputs")
+                && let Some(output) = attrs.get(2)
+            {
+                references.push(format!("module.{module}:remote-output.{output}"));
             }
             references
         }
@@ -307,16 +307,14 @@ impl LanguageExtractor for TerraformExtractor {
             return false;
         };
 
-        if block_type == "provider" {
-            if let (Some(body), Some(provider)) = (body, labels.first()) {
-                if let Some(alias) =
-                    read_string_attr(body, "alias", &source).filter(|alias| !alias.is_empty())
-                {
-                    declaration.name = format!("{provider}.{alias}");
-                    declaration.qualified_name = format!("provider.{provider}.{alias}");
-                    declaration.signature = format!("provider \"{provider}\" alias=\"{alias}\"");
-                }
-            }
+        if block_type == "provider"
+            && let (Some(body), Some(provider)) = (body, labels.first())
+            && let Some(alias) =
+                read_string_attr(body, "alias", &source).filter(|alias| !alias.is_empty())
+        {
+            declaration.name = format!("{provider}.{alias}");
+            declaration.qualified_name = format!("provider.{provider}.{alias}");
+            declaration.signature = format!("provider \"{provider}\" alias=\"{alias}\"");
         }
 
         let created = ctx.create_node(
@@ -348,10 +346,10 @@ impl LanguageExtractor for TerraformExtractor {
                 _ => &[],
             };
             emit_references_in_body(body, ctx, &created.id, false, skip_top_attrs);
-            if block_type == "module" {
-                if let Some(module_name) = labels.first() {
-                    emit_module_wiring(module_name, node, body, ctx, &created.id);
-                }
+            if block_type == "module"
+                && let Some(module_name) = labels.first()
+            {
+                emit_module_wiring(module_name, node, body, ctx, &created.id);
             }
             ctx.pop_scope();
         }
@@ -518,12 +516,12 @@ fn emit_references_in_body(
     let source = ctx.source().to_string();
     let mut queue = VecDeque::new();
     for child in named_children(body) {
-        if child.kind() == "attribute" && !skip_top_attrs.is_empty() {
-            if let Some(identifier) = named_child_of_kind(child, "identifier") {
-                if skip_top_attrs.contains(&get_node_text(identifier, &source)) {
-                    continue;
-                }
-            }
+        if child.kind() == "attribute"
+            && !skip_top_attrs.is_empty()
+            && let Some(identifier) = named_child_of_kind(child, "identifier")
+            && skip_top_attrs.contains(&get_node_text(identifier, &source))
+        {
+            continue;
         }
         queue.push_back(child);
     }

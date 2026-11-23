@@ -243,10 +243,10 @@ impl<'a> ExtractionOrchestrator<'a> {
                 // unindexable, remove its old graph state. Missing beats stale.
                 let before_file = before_files.remove(&file_path).flatten();
                 let after_file = self.queries.get_file_by_path(&file_path)?;
-                if let (Some(before), Some(after)) = (&before_file, &after_file) {
-                    if after.content_hash == before.content_hash {
-                        self.queries.delete_file(&file_path)?;
-                    }
+                if let (Some(before), Some(after)) = (&before_file, &after_file)
+                    && after.content_hash == before.content_hash
+                {
+                    self.queries.delete_file(&file_path)?;
                 }
             }
         }

@@ -24,10 +24,12 @@ pub(super) fn collect_ranges(req: &ClusterRequest<'_>) -> Result<Vec<LineRange>>
         if range_nodes.contains(id) {
             continue;
         }
-        if let Some(n) = req.cg.get_node(id)? {
-            if n.file_path == req.file_path && n.start_line > 0 && n.end_line > 0 {
-                range_nodes.insert(n);
-            }
+        if let Some(n) = req.cg.get_node(id)?
+            && n.file_path == req.file_path
+            && n.start_line > 0
+            && n.end_line > 0
+        {
+            range_nodes.insert(n);
         }
     }
 

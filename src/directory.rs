@@ -16,7 +16,11 @@ pub const CODEGRAPH_DIR: &str = ".codegraph";
 /// `$CODEGRAPH_HOME` when set and non-empty, else `~/.codegraph`. Distinct
 /// from a project's own `.codegraph/` index directory ([`get_codegraph_dir`]).
 pub fn codegraph_home() -> PathBuf {
-    match std::env::var_os("CODEGRAPH_HOME") {
+    codegraph_home_for(std::env::var_os("CODEGRAPH_HOME"))
+}
+
+fn codegraph_home_for(configured: Option<std::ffi::OsString>) -> PathBuf {
+    match configured {
         Some(path) if !path.is_empty() => PathBuf::from(path),
         _ => dirs::home_dir()
             .unwrap_or_else(|| PathBuf::from("."))
@@ -27,7 +31,10 @@ pub fn codegraph_home() -> PathBuf {
 /// [`codegraph_home`], created if missing and kept private to the user
 /// (mode 0700 on unix): it holds data derived from every indexed project.
 pub fn ensure_codegraph_home() -> Result<PathBuf> {
-    let home = codegraph_home();
+    ensure_private_dir(codegraph_home())
+}
+
+fn ensure_private_dir(home: PathBuf) -> Result<PathBuf> {
     fs::create_dir_all(&home)?;
     #[cfg(unix)]
     {
@@ -425,12 +432,13 @@ pub fn validate_directory(project_root: &Path) -> DirectoryValidation {
 mod tests {
     #[test]
     fn codegraph_home_honours_the_override_and_defaults_to_the_home_dir() {
-        // Only this test reads or writes CODEGRAPH_HOME in this binary.
         let tmp = tempfile::tempdir().unwrap();
         let chosen = tmp.path().join("cg-home");
-        std::env::set_var("CODEGRAPH_HOME", &chosen);
-        assert_eq!(super::codegraph_home(), chosen);
-        let made = super::ensure_codegraph_home().unwrap();
+        assert_eq!(
+            super::codegraph_home_for(Some(chosen.clone().into())),
+            chosen
+        );
+        let made = super::ensure_private_dir(chosen).unwrap();
         assert!(made.is_dir());
         #[cfg(unix)]
         {
@@ -440,9 +448,8 @@ mod tests {
                 0o700
             );
         }
-        std::env::set_var("CODEGRAPH_HOME", "");
-        assert!(super::codegraph_home().ends_with(super::CODEGRAPH_DIR));
-        std::env::remove_var("CODEGRAPH_HOME");
+        assert!(super::codegraph_home_for(Some("".into())).ends_with(super::CODEGRAPH_DIR));
+        assert!(super::codegraph_home_for(None).ends_with(super::CODEGRAPH_DIR));
     }
 
     use super::*;

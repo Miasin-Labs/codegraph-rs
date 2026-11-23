@@ -75,36 +75,33 @@ impl CodeGraphService {
         } else {
             None
         };
-        if dedup_enabled() {
-            if let Some(root) = project_root.as_deref() {
-                if let Value::Object(args) = &mut arguments {
-                    args.remove(SESSION_ARG);
-                    args.remove(GREP_SESSION_ARG);
-                    let (view, grep_view) = {
-                        let session = self
-                            .inner
-                            .explore_session
-                            .lock()
-                            .unwrap_or_else(|error| error.into_inner());
-                        let root = std::path::Path::new(root);
-                        let grep_view =
-                            (name == "codegraph_grep").then(|| session.grep_view_for(root));
-                        (session.view_for(root), grep_view)
-                    };
-                    args.insert(
-                        SESSION_ARG.to_string(),
-                        serde_json::to_value(view)
-                            .map_err(|error| McpError::internal_error(error.to_string(), None))?,
-                    );
-                    if let Some(grep_view) = grep_view {
-                        args.insert(
-                            GREP_SESSION_ARG.to_string(),
-                            serde_json::to_value(grep_view).map_err(|error| {
-                                McpError::internal_error(error.to_string(), None)
-                            })?,
-                        );
-                    }
-                }
+        if dedup_enabled()
+            && let Some(root) = project_root.as_deref()
+            && let Value::Object(args) = &mut arguments
+        {
+            args.remove(SESSION_ARG);
+            args.remove(GREP_SESSION_ARG);
+            let (view, grep_view) = {
+                let session = self
+                    .inner
+                    .explore_session
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                let root = std::path::Path::new(root);
+                let grep_view = (name == "codegraph_grep").then(|| session.grep_view_for(root));
+                (session.view_for(root), grep_view)
+            };
+            args.insert(
+                SESSION_ARG.to_string(),
+                serde_json::to_value(view)
+                    .map_err(|error| McpError::internal_error(error.to_string(), None))?,
+            );
+            if let Some(grep_view) = grep_view {
+                args.insert(
+                    GREP_SESSION_ARG.to_string(),
+                    serde_json::to_value(grep_view)
+                        .map_err(|error| McpError::internal_error(error.to_string(), None))?,
+                );
             }
         }
         let engine = self.inner.engine.clone();
@@ -120,14 +117,14 @@ impl CodeGraphService {
         // Record exactly what goes on the wire, and nothing from a call the
         // client cancelled (its response is never read).
         let projected = project_result(result?)?;
-        if let Some(root) = project_root.as_deref() {
-            if !cancelled.load(Ordering::SeqCst) {
-                self.inner
-                    .explore_session
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .record(std::path::Path::new(root), &projected);
-            }
+        if let Some(root) = project_root.as_deref()
+            && !cancelled.load(Ordering::SeqCst)
+        {
+            self.inner
+                .explore_session
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .record(std::path::Path::new(root), &projected);
         }
         let result = to_rmcp_result(projected)?;
         let (_, changed) = self.refresh_tools().await?;

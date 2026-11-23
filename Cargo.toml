@@ -4,7 +4,7 @@ members = ["analysis", "python"]
 [package]
 name = "codegraph-rs"
 version = "1.3.1"
-edition = "2021"
+edition = "2024"
 description = "Supercharge Claude Code with semantic code intelligence. 94% fewer tool calls • 77% faster exploration • 100% local."
 license = "MIT"
 authors = ["Cole Leavitt <cole@unwrap.rs>"]

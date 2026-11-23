@@ -80,10 +80,11 @@ impl FrameworkResolver for TerraformResolver {
             return Some(framework_resolution(reference, &target.id, 0.95));
         }
 
-        if reference.file_path.ends_with(".tfvars") && qualified_name.starts_with("var.") {
-            if let Some(target) = nearest_ancestor_match(&candidates, &reference_dir) {
-                return Some(framework_resolution(reference, &target.id, 0.9));
-            }
+        if reference.file_path.ends_with(".tfvars")
+            && qualified_name.starts_with("var.")
+            && let Some(target) = nearest_ancestor_match(&candidates, &reference_dir)
+        {
+            return Some(framework_resolution(reference, &target.id, 0.9));
         }
 
         if qualified_name.starts_with("provider.") {
@@ -245,14 +246,14 @@ fn read_node_span_match(
     }
     // Lines lose a trailing `\r`, which the pattern never reaches past its
     // closing quote.
-    let found = lines
+
+    lines
         .span()
         .slice(start..end)
         .iter()
         .find_map(|line| pattern.captures(line))
         .and_then(|captures| captures.get(1))
-        .map(|capture| capture.as_str().to_string());
-    found
+        .map(|capture| capture.as_str().to_string())
 }
 
 fn dir_of(path: &str) -> String {

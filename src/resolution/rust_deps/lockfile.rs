@@ -60,10 +60,10 @@ impl Lock {
                 .is_some_and(|krate| krate.source.is_none())
         }) {
             for entry in &member.dependencies {
-                if let Some(krate) = self.resolve_entry(entry) {
-                    if krate.source.is_some() {
-                        direct.insert(krate.clone());
-                    }
+                if let Some(krate) = self.resolve_entry(entry)
+                    && krate.source.is_some()
+                {
+                    direct.insert(krate.clone());
                 }
             }
         }

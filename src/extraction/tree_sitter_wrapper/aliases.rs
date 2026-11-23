@@ -143,19 +143,19 @@ impl<'a> TreeSitterExtractor<'a> {
         );
 
         // Extract type references from the alias value (e.g., `type X = ITextModel | null`)
-        if let Some(type_alias_node) = type_alias_node {
-            if is_type_annotation_language(self.language) {
-                // The value is everything after the `=`, which is typically the last named child
-                // In tree-sitter TS: type_alias_declaration has name + value children
-                if let Some(value) = get_child_by_field(node, "value") {
-                    self.extract_type_refs_from_subtree(value, &type_alias_node.id);
-                    // `type X = { foo: T; bar(): T }` — make the members first-class
-                    // property/method nodes under the type alias so `recorder.stop()`
-                    // can attach the call edge to `RecorderHandle.stop` instead of
-                    // an unrelated class method picked by path-proximity (#359).
-                    if matches!(self.language, Language::Typescript | Language::Tsx) {
-                        self.extract_ts_type_alias_members(value, &type_alias_node);
-                    }
+        if let Some(type_alias_node) = type_alias_node
+            && is_type_annotation_language(self.language)
+        {
+            // The value is everything after the `=`, which is typically the last named child
+            // In tree-sitter TS: type_alias_declaration has name + value children
+            if let Some(value) = get_child_by_field(node, "value") {
+                self.extract_type_refs_from_subtree(value, &type_alias_node.id);
+                // `type X = { foo: T; bar(): T }` — make the members first-class
+                // property/method nodes under the type alias so `recorder.stop()`
+                // can attach the call edge to `RecorderHandle.stop` instead of
+                // an unrelated class method picked by path-proximity (#359).
+                if matches!(self.language, Language::Typescript | Language::Tsx) {
+                    self.extract_ts_type_alias_members(value, &type_alias_node);
                 }
             }
         }

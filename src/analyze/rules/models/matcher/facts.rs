@@ -132,14 +132,13 @@ impl FileFacts {
     pub fn declared_type(&self, node: Node, name: &str) -> Option<&str> {
         let mut current = Some(node);
         while let Some(n) = current {
-            if SCOPE_KINDS.contains(&n.kind()) || n.parent().is_none() {
-                if let Some(found) = self
+            if (SCOPE_KINDS.contains(&n.kind()) || n.parent().is_none())
+                && let Some(found) = self
                     .scopes
                     .get(&n.start_byte())
                     .and_then(|vars| vars.get(name))
-                {
-                    return Some(found);
-                }
+            {
+                return Some(found);
             }
             current = n.parent();
         }
@@ -273,15 +272,14 @@ impl FileFacts {
                 if let (Some(left), Some(right)) = (
                     node.child_by_field_name("left"),
                     node.child_by_field_name("right"),
-                ) {
-                    if left.kind() == "identifier" && right.kind() == "call" {
-                        if let Some(function) = right.child_by_field_name("function") {
-                            let callee = text(function, source);
-                            let last = callee.rsplit('.').next().unwrap_or(callee);
-                            if last.chars().next().is_some_and(char::is_uppercase) {
-                                self.declare(node, text(left, source), callee);
-                            }
-                        }
+                ) && left.kind() == "identifier"
+                    && right.kind() == "call"
+                    && let Some(function) = right.child_by_field_name("function")
+                {
+                    let callee = text(function, source);
+                    let last = callee.rsplit('.').next().unwrap_or(callee);
+                    if last.chars().next().is_some_and(char::is_uppercase) {
+                        self.declare(node, text(left, source), callee);
                     }
                 }
             }
@@ -441,10 +439,10 @@ impl FileFacts {
                 }
                 if let Some(ty) = node.child_by_field_name("type") {
                     self.declare(node, name, text(ty, source));
-                } else if let Some(value) = node.child_by_field_name("value") {
-                    if let Some(ty) = rust_constructed_type(value, source) {
-                        self.declare(node, name, &ty);
-                    }
+                } else if let Some(value) = node.child_by_field_name("value")
+                    && let Some(ty) = rust_constructed_type(value, source)
+                {
+                    self.declare(node, name, &ty);
                 }
             }
             "parameter" => {

@@ -53,20 +53,20 @@ impl FrameworkResolver for DjangoResolver {
     }
 
     fn detect(&self, context: &dyn ResolutionContext) -> bool {
-        if let Some(requirements) = context.read_file("requirements.txt") {
-            if requirements.to_lowercase().contains("django") {
-                return true;
-            }
+        if let Some(requirements) = context.read_file("requirements.txt")
+            && requirements.to_lowercase().contains("django")
+        {
+            return true;
         }
-        if let Some(setup) = context.read_file("setup.py") {
-            if setup.to_lowercase().contains("django") {
-                return true;
-            }
+        if let Some(setup) = context.read_file("setup.py")
+            && setup.to_lowercase().contains("django")
+        {
+            return true;
         }
-        if let Some(pyproject) = context.read_file("pyproject.toml") {
-            if pyproject.to_lowercase().contains("django") {
-                return true;
-            }
+        if let Some(pyproject) = context.read_file("pyproject.toml")
+            && pyproject.to_lowercase().contains("django")
+        {
+            return true;
         }
         context.file_exists("manage.py")
     }
@@ -77,35 +77,35 @@ impl FrameworkResolver for DjangoResolver {
         context: &dyn ResolutionContext,
     ) -> Option<ResolvedRef> {
         let name = reference.reference_name.as_str();
-        if name.ends_with("Model") || DJANGO_SINGLE_CAP_RE.is_match(name) {
-            if let Some(result) = resolve_by_name_and_kind(name, CLASS_KINDS, MODEL_DIRS, context) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if (name.ends_with("Model") || DJANGO_SINGLE_CAP_RE.is_match(name))
+            && let Some(result) = resolve_by_name_and_kind(name, CLASS_KINDS, MODEL_DIRS, context)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
-        if name.ends_with("View") || name.ends_with("ViewSet") {
-            if let Some(result) = resolve_by_name_and_kind(name, VIEW_KINDS, VIEW_DIRS, context) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if (name.ends_with("View") || name.ends_with("ViewSet"))
+            && let Some(result) = resolve_by_name_and_kind(name, VIEW_KINDS, VIEW_DIRS, context)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
-        if name.ends_with("Form") {
-            if let Some(result) = resolve_by_name_and_kind(name, CLASS_KINDS, FORM_DIRS, context) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if name.ends_with("Form")
+            && let Some(result) = resolve_by_name_and_kind(name, CLASS_KINDS, FORM_DIRS, context)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
         // ORM dynamic dispatch: QuerySet._fetch_all (and siblings) call
         // `self._iterable_class(self)` — a runtime dispatch to the iterable class
@@ -113,15 +113,15 @@ impl FrameworkResolver for DjangoResolver {
         // parsing can't resolve an attribute-as-callable, so it leaves an unresolved
         // `_iterable_class` ref and a hole in the QuerySet→compiler chain. Bridge it
         // to ModelIterable.__iter__ so the flow actually exists in the graph.
-        if name == "_iterable_class" {
-            if let Some(target) = resolve_model_iterable_iter(context) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: target,
-                    confidence: 0.7,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if name == "_iterable_class"
+            && let Some(target) = resolve_model_iterable_iter(context)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: target,
+                confidence: 0.7,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
         None
     }
@@ -311,10 +311,10 @@ impl FrameworkResolver for FlaskResolver {
 
     fn detect(&self, context: &dyn ResolutionContext) -> bool {
         for f in ["requirements.txt", "pyproject.toml", "Pipfile", "setup.py"] {
-            if let Some(c) = context.read_file(f) {
-                if FLASK_DEP_RE.is_match(&c) {
-                    return true;
-                }
+            if let Some(c) = context.read_file(f)
+                && FLASK_DEP_RE.is_match(&c)
+            {
+                return true;
             }
         }
         // Any app entrypoint (root OR subdir, e.g. conduit/app.py) that imports flask
@@ -327,10 +327,11 @@ impl FrameworkResolver for FlaskResolver {
             .take(50)
             .collect();
         for f in &entrypoints {
-            if let Some(c) = context.read_file(f) {
-                if FLASK_CALL_RE.is_match(&c) && FLASK_IMPORT_RE.is_match(&c) {
-                    return true;
-                }
+            if let Some(c) = context.read_file(f)
+                && FLASK_CALL_RE.is_match(&c)
+                && FLASK_IMPORT_RE.is_match(&c)
+            {
+                return true;
             }
         }
         false
@@ -342,15 +343,15 @@ impl FrameworkResolver for FlaskResolver {
         context: &dyn ResolutionContext,
     ) -> Option<ResolvedRef> {
         let name = reference.reference_name.as_str();
-        if name.ends_with("_bp") || name.ends_with("_blueprint") {
-            if let Some(result) = resolve_by_name_and_kind(name, VARIABLE_KINDS, &[], context) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if (name.ends_with("_bp") || name.ends_with("_blueprint"))
+            && let Some(result) = resolve_by_name_and_kind(name, VARIABLE_KINDS, &[], context)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
         None
     }
@@ -412,21 +413,21 @@ impl FrameworkResolver for FastapiResolver {
     }
 
     fn detect(&self, context: &dyn ResolutionContext) -> bool {
-        if let Some(requirements) = context.read_file("requirements.txt") {
-            if FASTAPI_DEP_RE.is_match(&requirements) {
-                return true;
-            }
+        if let Some(requirements) = context.read_file("requirements.txt")
+            && FASTAPI_DEP_RE.is_match(&requirements)
+        {
+            return true;
         }
-        if let Some(pyproject) = context.read_file("pyproject.toml") {
-            if FASTAPI_DEP_RE.is_match(&pyproject) {
-                return true;
-            }
+        if let Some(pyproject) = context.read_file("pyproject.toml")
+            && FASTAPI_DEP_RE.is_match(&pyproject)
+        {
+            return true;
         }
         for file in ["app.py", "main.py", "api.py"] {
-            if let Some(content) = context.read_file(file) {
-                if content.contains("FastAPI(") {
-                    return true;
-                }
+            if let Some(content) = context.read_file(file)
+                && content.contains("FastAPI(")
+            {
+                return true;
             }
         }
         false
@@ -438,28 +439,26 @@ impl FrameworkResolver for FastapiResolver {
         context: &dyn ResolutionContext,
     ) -> Option<ResolvedRef> {
         let name = reference.reference_name.as_str();
-        if name.ends_with("_router") || name == "router" {
-            if let Some(result) =
+        if (name.ends_with("_router") || name == "router")
+            && let Some(result) =
                 resolve_by_name_and_kind(name, VARIABLE_KINDS, ROUTER_DIRS, context)
-            {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
-        if name.starts_with("get_") || name.starts_with("Depends") {
-            if let Some(result) = resolve_by_name_and_kind(name, FUNCTION_KINDS, DEP_DIRS, context)
-            {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.75,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if (name.starts_with("get_") || name.starts_with("Depends"))
+            && let Some(result) = resolve_by_name_and_kind(name, FUNCTION_KINDS, DEP_DIRS, context)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.75,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
         None
     }
@@ -522,12 +521,11 @@ fn extract_decorator_routes(
             if let Some(mg) = m.get(g).filter(|mg| !mg.as_str().is_empty()) {
                 method = mg.as_str().to_uppercase();
             }
-        } else if let Some(g) = opts.method_from_group {
-            if let Some(mg) = m.get(g).filter(|mg| !mg.as_str().is_empty()) {
-                if let Some(word) = METHOD_WORD_RE.captures(mg.as_str()) {
-                    method = word[1].to_uppercase();
-                }
-            }
+        } else if let Some(g) = opts.method_from_group
+            && let Some(mg) = m.get(g).filter(|mg| !mg.as_str().is_empty())
+            && let Some(word) = METHOD_WORD_RE.captures(mg.as_str())
+        {
+            method = word[1].to_uppercase();
         }
         let whole = m.get(0).unwrap();
         let line = line_starts.line_of(whole.start());
@@ -680,14 +678,14 @@ fn resolve_by_name_and_kind(
     }
 
     // Prefer candidates in framework-conventional directories
-    if !preferred_dir_patterns.is_empty() {
-        if let Some(preferred) = kind_filtered.iter().find(|n| {
+    if !preferred_dir_patterns.is_empty()
+        && let Some(preferred) = kind_filtered.iter().find(|n| {
             preferred_dir_patterns
                 .iter()
                 .any(|d| n.file_path.contains(d))
-        }) {
-            return Some(preferred.id.clone());
-        }
+        })
+    {
+        return Some(preferred.id.clone());
     }
 
     // Fall back to any match

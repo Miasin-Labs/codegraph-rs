@@ -94,10 +94,10 @@ impl ToolHandler {
             include_metadata: bool,
             lines: &mut Vec<String>,
         ) {
-            if let Some(md) = max_depth {
-                if depth > md {
-                    return;
-                }
+            if let Some(md) = max_depth
+                && depth > md
+            {
+                return;
             }
 
             let connector = if is_last { "└── " } else { "├── " };

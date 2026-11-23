@@ -285,15 +285,15 @@ fn sweep_disk(
             if known.contains(&key) || home.shard_dir(&key) != path {
                 continue;
             }
-            if let Some(row) = registry.package(&key)? {
-                if row.users > 0 {
-                    // Published, but the registry missed it (a builder died
-                    // between publishing and recording): record it.
-                    if !policy.dry_run && !StoreLock::is_held(&home.shard_lock_path(&key)) {
-                        registry.mark_built(&meta)?;
-                    }
-                    continue;
+            if let Some(row) = registry.package(&key)?
+                && row.users > 0
+            {
+                // Published, but the registry missed it (a builder died
+                // between publishing and recording): record it.
+                if !policy.dry_run && !StoreLock::is_held(&home.shard_lock_path(&key)) {
+                    registry.mark_built(&meta)?;
                 }
+                continue;
             }
             if policy.dry_run {
                 report.removed.push(RemovedShard {

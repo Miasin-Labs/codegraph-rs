@@ -156,12 +156,13 @@ fn extract_class_members(
             emit_method_arg(argument, ctx);
             continue;
         }
-        if value.kind() == "call" && callee_name(value, ctx.source()).as_deref() == Some("list") {
-            if let Some(list_arguments) = get_child_by_field(value, "arguments") {
-                for entry in named_children(list_arguments) {
-                    if entry.kind() == "argument" {
-                        emit_method_arg(entry, ctx);
-                    }
+        if value.kind() == "call"
+            && callee_name(value, ctx.source()).as_deref() == Some("list")
+            && let Some(list_arguments) = get_child_by_field(value, "arguments")
+        {
+            for entry in named_children(list_arguments) {
+                if entry.kind() == "argument" {
+                    emit_method_arg(entry, ctx);
                 }
             }
         }
@@ -250,20 +251,20 @@ impl LanguageExtractor for RExtractor {
                         ..Default::default()
                     },
                 );
-                if import.is_some() {
-                    if let Some(parent_id) = ctx.node_stack().last().cloned() {
-                        ctx.add_unresolved_reference(UnresolvedReference {
-                            from_node_id: parent_id,
-                            reference_name: module_name,
-                            reference_kind: EdgeKind::Imports,
-                            line: node.start_position().row as u32 + 1,
-                            column: node.start_position().column as u32,
-                            file_path: None,
-                            language: None,
-                            candidates: None,
-                            metadata: None,
-                        });
-                    }
+                if import.is_some()
+                    && let Some(parent_id) = ctx.node_stack().last().cloned()
+                {
+                    ctx.add_unresolved_reference(UnresolvedReference {
+                        from_node_id: parent_id,
+                        reference_name: module_name,
+                        reference_kind: EdgeKind::Imports,
+                        line: node.start_position().row as u32 + 1,
+                        column: node.start_position().column as u32,
+                        file_path: None,
+                        language: None,
+                        candidates: None,
+                        metadata: None,
+                    });
                 }
                 return true;
             }

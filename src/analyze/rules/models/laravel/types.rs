@@ -141,10 +141,10 @@ impl Receiver<'_> {
         }
         let mut kinds: Vec<&'static str> = Vec::new();
         for member in split_top(ty, '|') {
-            if let Some(kind) = self.member(strip_parens(member)) {
-                if !kinds.contains(&kind) {
-                    kinds.push(kind);
-                }
+            if let Some(kind) = self.member(strip_parens(member))
+                && !kinds.contains(&kind)
+            {
+                kinds.push(kind);
             }
         }
         match kinds.as_slice() {

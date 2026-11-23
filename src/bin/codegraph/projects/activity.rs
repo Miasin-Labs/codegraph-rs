@@ -50,10 +50,10 @@ pub(super) fn summaries(
         if reader.expired() {
             return (out, true);
         }
-        if let Ok(Some(scope)) = reader.scope(atlas, project) {
-            if let Ok(summary) = reader.summary(&scope) {
-                *slot = summary;
-            }
+        if let Ok(Some(scope)) = reader.scope(atlas, project)
+            && let Ok(summary) = reader.summary(&scope)
+        {
+            *slot = summary;
         }
     }
     let expired = reader.expired();

@@ -48,12 +48,11 @@ pub(super) fn resolve_aliased_import(
     // 1.5 Workspace packages (`@scope/ui/widgets` → `packages/ui/widgets`).
     //     Resolves a monorepo member import to the member's directory; the
     //     extension/index permutations below then find its barrel (#629).
-    if let Some(workspaces) = context.get_workspace_packages() {
-        if let Some(base) = resolve_workspace_import(import_path, workspaces) {
-            if let Some(hit) = try_with_ext(&base) {
-                return Some(hit);
-            }
-        }
+    if let Some(workspaces) = context.get_workspace_packages()
+        && let Some(base) = resolve_workspace_import(import_path, workspaces)
+        && let Some(hit) = try_with_ext(&base)
+    {
+        return Some(hit);
     }
 
     // 2. Hard-coded fallback list. Kept for projects that use these
@@ -67,10 +66,10 @@ pub(super) fn resolve_aliased_import(
         ("app/", "app/"),
     ];
     for (alias, replacement) in fallback_aliases {
-        if let Some(rest) = import_path.strip_prefix(alias) {
-            if let Some(hit) = try_with_ext(&format!("{replacement}{rest}")) {
-                return Some(hit);
-            }
+        if let Some(rest) = import_path.strip_prefix(alias)
+            && let Some(hit) = try_with_ext(&format!("{replacement}{rest}"))
+        {
+            return Some(hit);
         }
     }
 

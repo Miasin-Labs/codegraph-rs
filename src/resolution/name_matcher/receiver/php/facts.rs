@@ -196,13 +196,13 @@ impl<'s> Walk<'s, '_> {
                 if let Some(doc) = doc {
                     let text = doc.utf8_text(self.source.as_bytes()).unwrap_or("");
                     for tag in doc_tags(text, line(doc)) {
-                        if matches!(tag.tag, "property" | "property-read") {
-                            if let Some(var) = tag.var {
-                                class
-                                    .properties
-                                    .entry(var.to_string())
-                                    .or_insert(tag.written);
-                            }
+                        if matches!(tag.tag, "property" | "property-read")
+                            && let Some(var) = tag.var
+                        {
+                            class
+                                .properties
+                                .entry(var.to_string())
+                                .or_insert(tag.written);
                         }
                     }
                 }
@@ -462,16 +462,17 @@ impl<'s> Walk<'s, '_> {
             "member_access_expression" => {
                 let object = left.child_by_field_name("object");
                 let name = left.child_by_field_name("name");
-                if let (Some(object), Some(name)) = (object, name) {
-                    if self.text(object) == "$this" && name.kind() == "name" {
-                        let property = self.text(name).to_string();
-                        if let Some(class) = self.class() {
-                            class
-                                .assigned
-                                .entry(property)
-                                .or_default()
-                                .push((at, value));
-                        }
+                if let (Some(object), Some(name)) = (object, name)
+                    && self.text(object) == "$this"
+                    && name.kind() == "name"
+                {
+                    let property = self.text(name).to_string();
+                    if let Some(class) = self.class() {
+                        class
+                            .assigned
+                            .entry(property)
+                            .or_default()
+                            .push((at, value));
                     }
                 }
             }
@@ -658,10 +659,9 @@ pub(super) fn parse_written(text: &str, line: u32) -> Option<Written> {
                     | "iterable"
                     | "list"
                     | "LazyCollection"
-            ) {
-                if let Some(element) = element.filter(|element| is_class_name(element)) {
-                    members.push(Member::Each(element.to_string()));
-                }
+            ) && let Some(element) = element.filter(|element| is_class_name(element))
+            {
+                members.push(Member::Each(element.to_string()));
             }
         } else if matches!(part, "static" | "self" | "$this") || is_class_name(part) {
             members.push(Member::Class(part.to_string()));

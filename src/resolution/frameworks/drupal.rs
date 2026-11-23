@@ -397,41 +397,41 @@ impl FrameworkResolver for DrupalResolver {
         // A contrib module often has an EMPTY `require` (no `drupal/*` dep) but still
         // declares `"name": "drupal/<module>"` and `"type": "drupal-module"`, so check
         // those too — checking deps alone misses every standalone contrib module.
-        if let Some(composer) = context.read_file("composer.json") {
-            if let Ok(json) = serde_json::from_str::<serde_json::Value>(&composer) {
-                if json
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .is_some_and(|n| n.starts_with("drupal/"))
-                {
-                    return true;
-                }
-                if json
-                    .get("type")
-                    .and_then(|v| v.as_str())
-                    .is_some_and(|t| t.starts_with("drupal-"))
-                {
-                    return true;
-                }
-                let require_keys = json
-                    .get("require")
-                    .and_then(|v| v.as_object())
-                    .into_iter()
-                    .flat_map(|o| o.keys());
-                let require_dev_keys = json
-                    .get("require-dev")
-                    .and_then(|v| v.as_object())
-                    .into_iter()
-                    .flat_map(|o| o.keys());
-                if require_keys
-                    .chain(require_dev_keys)
-                    .any(|k| k.starts_with("drupal/"))
-                {
-                    return true;
-                }
+        if let Some(composer) = context.read_file("composer.json")
+            && let Ok(json) = serde_json::from_str::<serde_json::Value>(&composer)
+        {
+            if json
+                .get("name")
+                .and_then(|v| v.as_str())
+                .is_some_and(|n| n.starts_with("drupal/"))
+            {
+                return true;
             }
-            // malformed composer.json — fall through to file-based detection
+            if json
+                .get("type")
+                .and_then(|v| v.as_str())
+                .is_some_and(|t| t.starts_with("drupal-"))
+            {
+                return true;
+            }
+            let require_keys = json
+                .get("require")
+                .and_then(|v| v.as_object())
+                .into_iter()
+                .flat_map(|o| o.keys());
+            let require_dev_keys = json
+                .get("require-dev")
+                .and_then(|v| v.as_object())
+                .into_iter()
+                .flat_map(|o| o.keys());
+            if require_keys
+                .chain(require_dev_keys)
+                .any(|k| k.starts_with("drupal/"))
+            {
+                return true;
+            }
         }
+        // malformed composer.json — fall through to file-based detection
 
         // Fallback (composer-less module, or a non-Drupal composer.json): the
         // unmistakable Drupal signature is a `*.info.yml` manifest alongside a
@@ -493,17 +493,18 @@ impl FrameworkResolver for DrupalResolver {
         }
 
         // _form / _entity_form: '\Drupal\module\...\ClassName'  (bare FQCN, no method)
-        if name.contains('\\') && !name.contains(':') {
-            if let Some(class_name) = last_segment(name) {
-                let class_nodes = context.get_nodes_by_name(class_name);
-                if let Some(cls) = class_nodes.iter().find(|n| n.kind == NodeKind::Class) {
-                    return Some(ResolvedRef {
-                        original: reference.clone(),
-                        target_node_id: cls.id.clone(),
-                        confidence: 0.85,
-                        resolved_by: ResolvedBy::Framework,
-                    });
-                }
+        if name.contains('\\')
+            && !name.contains(':')
+            && let Some(class_name) = last_segment(name)
+        {
+            let class_nodes = context.get_nodes_by_name(class_name);
+            if let Some(cls) = class_nodes.iter().find(|n| n.kind == NodeKind::Class) {
+                return Some(ResolvedRef {
+                    original: reference.clone(),
+                    target_node_id: cls.id.clone(),
+                    confidence: 0.85,
+                    resolved_by: ResolvedBy::Framework,
+                });
             }
         }
 

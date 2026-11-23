@@ -126,12 +126,11 @@ impl CodeGraphService {
 
     async fn root_from_client(&self, context: &RequestContext<RoleServer>) -> String {
         let roots = tokio::time::timeout(ROOTS_LIST_TIMEOUT, context.peer.list_roots()).await;
-        if let Ok(Ok(result)) = roots {
-            if let Some(root) = result.roots.first() {
-                if let Some(path) = file_uri_to_path(&root.uri) {
-                    return path.to_string_lossy().to_string();
-                }
-            }
+        if let Ok(Ok(result)) = roots
+            && let Some(root) = result.roots.first()
+            && let Some(path) = file_uri_to_path(&root.uri)
+        {
+            return path.to_string_lossy().to_string();
         }
         process_cwd()
     }

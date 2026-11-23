@@ -79,10 +79,10 @@ impl AgentTarget for CodexTarget {
         }
         let toml_path = toml_config_path();
         let mut already_configured = false;
-        if toml_path.exists() {
-            if let Ok(content) = fs::read_to_string(&toml_path) {
-                already_configured = content.contains(&format!("[{TOML_HEADER}]"));
-            }
+        if toml_path.exists()
+            && let Ok(content) = fs::read_to_string(&toml_path)
+        {
+            already_configured = content.contains(&format!("[{TOML_HEADER}]"));
         }
         let installed = config_dir().exists();
         DetectionResult {
@@ -203,10 +203,10 @@ fn build_codegraph_block() -> String {
 
 fn write_mcp_entry() -> FileWrite {
     let file = toml_config_path();
-    if let Some(dir) = file.parent() {
-        if !dir.exists() {
-            let _ = fs::create_dir_all(dir);
-        }
+    if let Some(dir) = file.parent()
+        && !dir.exists()
+    {
+        let _ = fs::create_dir_all(dir);
     }
 
     let block = build_codegraph_block();

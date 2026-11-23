@@ -66,53 +66,52 @@ impl<'a> TreeSitterExtractor<'a> {
                 self.extract_anonymous_class(node, anon_body);
                 return;
             }
-        } else if let Some(callee_name) = ext.extract_bare_call(node, self.source) {
-            if !callee_name.is_empty() {
-                if let Some(caller_id) = self.node_stack.last().cloned() {
-                    self.unresolved_references.push(UnresolvedReference {
-                        from_node_id: caller_id,
-                        reference_name: callee_name,
-                        reference_kind: EdgeKind::Calls,
-                        line: node.start_position().row as u32 + 1,
-                        column: node.start_position().column as u32,
-                        file_path: None,
-                        language: None,
-                        candidates: None,
-                        metadata: None,
-                    });
-                }
-            }
+        } else if let Some(callee_name) = ext.extract_bare_call(node, self.source)
+            && !callee_name.is_empty()
+            && let Some(caller_id) = self.node_stack.last().cloned()
+        {
+            self.unresolved_references.push(UnresolvedReference {
+                from_node_id: caller_id,
+                reference_name: callee_name,
+                reference_kind: EdgeKind::Calls,
+                line: node.start_position().row as u32 + 1,
+                column: node.start_position().column as u32,
+                file_path: None,
+                language: None,
+                candidates: None,
+                metadata: None,
+            });
         }
 
         // Calls inside unparsed tokens (a Rust macro invocation's arguments).
         let token_calls = ext.extract_token_calls(node, self.source);
-        if !token_calls.is_empty() {
-            if let Some(caller_id) = self.node_stack.last() {
-                let references = token_calls
-                    .into_iter()
-                    .map(|call| call.into_reference(caller_id.clone()));
-                self.unresolved_references.extend(references);
-            }
+        if !token_calls.is_empty()
+            && let Some(caller_id) = self.node_stack.last()
+        {
+            let references = token_calls
+                .into_iter()
+                .map(|call| call.into_reference(caller_id.clone()));
+            self.unresolved_references.extend(references);
         }
 
         self.record_accesses(node);
 
         // Value-path reference (Rust `let p = UnitStruct;`) → a `References`
         // edge from the enclosing scope to the referenced symbol.
-        if let Some(value_ref) = ext.extract_value_reference(node, self.source) {
-            if let Some(scope_id) = self.node_stack.last().cloned() {
-                self.unresolved_references.push(UnresolvedReference {
-                    from_node_id: scope_id,
-                    reference_name: value_ref,
-                    reference_kind: EdgeKind::References,
-                    line: node.start_position().row as u32 + 1,
-                    column: node.start_position().column as u32,
-                    file_path: None,
-                    language: None,
-                    candidates: None,
-                    metadata: None,
-                });
-            }
+        if let Some(value_ref) = ext.extract_value_reference(node, self.source)
+            && let Some(scope_id) = self.node_stack.last().cloned()
+        {
+            self.unresolved_references.push(UnresolvedReference {
+                from_node_id: scope_id,
+                reference_name: value_ref,
+                reference_kind: EdgeKind::References,
+                line: node.start_position().row as u32 + 1,
+                column: node.start_position().column as u32,
+                file_path: None,
+                language: None,
+                candidates: None,
+                metadata: None,
+            });
         }
 
         // Nested NAMED functions inside a body — function declarations and named

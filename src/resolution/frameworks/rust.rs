@@ -224,58 +224,56 @@ impl FrameworkResolver for RustResolver {
         static MODULE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z_]+$").unwrap());
 
         // Pattern 1: Handler references
-        if reference.reference_name.ends_with("_handler")
-            || reference.reference_name.starts_with("handle_")
-        {
-            if let Some(result) = resolve_by_name_and_kind(
+        if (reference.reference_name.ends_with("_handler")
+            || reference.reference_name.starts_with("handle_"))
+            && let Some(result) = resolve_by_name_and_kind(
                 &reference.reference_name,
                 FUNCTION_KINDS,
                 HANDLER_DIRS,
                 context,
-            ) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+            )
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 2: Service/Repository trait implementations
-        if reference.reference_name.ends_with("Service")
-            || reference.reference_name.ends_with("Repository")
-        {
-            if let Some(result) = resolve_by_name_and_kind(
+        if (reference.reference_name.ends_with("Service")
+            || reference.reference_name.ends_with("Repository"))
+            && let Some(result) = resolve_by_name_and_kind(
                 &reference.reference_name,
                 SERVICE_KINDS,
                 SERVICE_DIRS,
                 context,
-            ) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+            )
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 4: Module references
-        if MODULE_RE.is_match(&reference.reference_name) {
-            if let Some(result) = self.resolve_module(&reference.reference_name, context) {
-                // Workspace-manifest hits are an exact crate-name -> crate-root
-                // mapping straight from Cargo.toml, so we trust them above
-                // name-matcher self-file matches (which otherwise win at 0.7
-                // because every file containing `use foo::...` has its own
-                // import node named `foo`).
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result.target_id,
-                    confidence: if result.from_workspace { 0.95 } else { 0.6 },
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if MODULE_RE.is_match(&reference.reference_name)
+            && let Some(result) = self.resolve_module(&reference.reference_name, context)
+        {
+            // Workspace-manifest hits are an exact crate-name -> crate-root
+            // mapping straight from Cargo.toml, so we trust them above
+            // name-matcher self-file matches (which otherwise win at 0.7
+            // because every file containing `use foo::...` has its own
+            // import node named `foo`).
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result.target_id,
+                confidence: if result.from_workspace { 0.95 } else { 0.6 },
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         None
@@ -483,17 +481,15 @@ impl FrameworkResolver for RustResolver {
                 found = true;
             }
             // Direct `.resource("/x").to(handler)` (all methods) when no explicit verb route.
-            if !found {
-                if let Some(direct) = DIRECT_TO_RE.captures(chain) {
-                    push_actix_route(
-                        &mut nodes,
-                        &mut references,
-                        route_path,
-                        "ANY",
-                        direct.get(1).unwrap().as_str(),
-                        start_line,
-                    );
-                }
+            if !found && let Some(direct) = DIRECT_TO_RE.captures(chain) {
+                push_actix_route(
+                    &mut nodes,
+                    &mut references,
+                    route_path,
+                    "ANY",
+                    direct.get(1).unwrap().as_str(),
+                    start_line,
+                );
             }
         }
 

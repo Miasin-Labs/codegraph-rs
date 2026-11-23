@@ -225,27 +225,27 @@ fn remove_rules_entry() -> FileWrite {
     let end_idx = content.find(CODEGRAPH_SECTION_END);
 
     // Our marked block is present — strip it, then decide what's left.
-    if let (Some(start_idx), Some(end_idx)) = (start_idx, end_idx) {
-        if end_idx > start_idx {
-            let before = content[..start_idx].trim_end();
-            let after = content[end_idx + CODEGRAPH_SECTION_END.len()..].trim_start();
-            let sep = if !before.is_empty() && !after.is_empty() {
-                "\n\n"
-            } else {
-                ""
-            };
-            let remainder = format!("{before}{sep}{after}");
-            let remainder = remainder.trim();
-            if remainder.is_empty() || remainder == our_frontmatter {
-                let _ = fs::remove_file(&file); // ignore
-            } else {
-                let _ = atomic_write_file_sync(&file, &format!("{remainder}\n"));
-            }
-            return FileWrite {
-                path: file,
-                action: FileAction::Removed,
-            };
+    if let (Some(start_idx), Some(end_idx)) = (start_idx, end_idx)
+        && end_idx > start_idx
+    {
+        let before = content[..start_idx].trim_end();
+        let after = content[end_idx + CODEGRAPH_SECTION_END.len()..].trim_start();
+        let sep = if !before.is_empty() && !after.is_empty() {
+            "\n\n"
+        } else {
+            ""
+        };
+        let remainder = format!("{before}{sep}{after}");
+        let remainder = remainder.trim();
+        if remainder.is_empty() || remainder == our_frontmatter {
+            let _ = fs::remove_file(&file); // ignore
+        } else {
+            let _ = atomic_write_file_sync(&file, &format!("{remainder}\n"));
         }
+        return FileWrite {
+            path: file,
+            action: FileAction::Removed,
+        };
     }
 
     // No block, but the file is still our pristine frontmatter-only file

@@ -716,7 +716,8 @@ fn calls_on_sync_error_when_sync_fails() {
 fn does_not_start_when_codegraph_no_watch_is_set() {
     let _env = ENV_LOCK.write().unwrap(); // mutates process env
     let dir = test_project();
-    std::env::set_var("CODEGRAPH_NO_WATCH", "1");
+    // SAFETY: this test holds the ENV_LOCK write guard; tests that read the environment hold its read guard.
+    unsafe { std::env::set_var("CODEGRAPH_NO_WATCH", "1") };
 
     let (sync_fn, _count) = counting_sync(WatchSyncResult {
         files_changed: 0,
@@ -726,7 +727,8 @@ fn does_not_start_when_codegraph_no_watch_is_set() {
     let watcher = FileWatcher::new(dir.path(), sync_fn, WatchOptions::default());
 
     let started = watcher.start();
-    std::env::remove_var("CODEGRAPH_NO_WATCH");
+    // SAFETY: this test holds the ENV_LOCK write guard; tests that read the environment hold its read guard.
+    unsafe { std::env::remove_var("CODEGRAPH_NO_WATCH") };
 
     assert!(!started);
     assert!(!watcher.is_active());

@@ -194,10 +194,10 @@ async fn build_one(
             // The other builder records its own result (if it dies, the row
             // stays `building` and the next build retries it). Meanwhile a
             // shard it is replacing is still there to read.
-            if previous.has_shard() {
-                if let Some(meta) = ShardMeta::read(&home.shard_dir(key)) {
-                    registry.mark_built(&meta)?;
-                }
+            if previous.has_shard()
+                && let Some(meta) = ShardMeta::read(&home.shard_dir(key))
+            {
+                registry.mark_built(&meta)?;
             }
             ShardResult::Locked { key: key.clone() }
         }

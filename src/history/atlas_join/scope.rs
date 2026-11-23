@@ -58,10 +58,10 @@ impl HistoryScope {
             if repos.iter().any(|(_, r)| *r == root) {
                 continue;
             }
-            if let Some(id) = repo_id(conn, &root)? {
-                if !repos.iter().any(|(known, _)| *known == id) {
-                    repos.push((id, root));
-                }
+            if let Some(id) = repo_id(conn, &root)?
+                && !repos.iter().any(|(known, _)| *known == id)
+            {
+                repos.push((id, root));
             }
         }
         if repos.is_empty() {

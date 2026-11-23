@@ -75,10 +75,11 @@ impl<R: AsyncRead + Unpin> AsyncRead for StartupRead<R> {
     ) -> Poll<std::io::Result<()>> {
         let before = buffer.filled().len();
         let result = Pin::new(&mut self.reader).poll_read(context, buffer);
-        if matches!(result, Poll::Ready(Ok(()))) && buffer.filled().len() > before {
-            if let Some(disarm) = self.disarm.take() {
-                let _ = disarm.send(());
-            }
+        if matches!(result, Poll::Ready(Ok(())))
+            && buffer.filled().len() > before
+            && let Some(disarm) = self.disarm.take()
+        {
+            let _ = disarm.send(());
         }
         result
     }

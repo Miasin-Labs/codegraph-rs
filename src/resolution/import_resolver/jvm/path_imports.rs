@@ -94,8 +94,7 @@ pub(super) fn resolve_path_import_reference(
                         .next()?;
                     if let Some(type_name) =
                         infer_receiver_type_from_declaration(&target_node, context)
-                    {
-                        if let Some(resolved) = resolve_method_on_type(
+                        && let Some(resolved) = resolve_method_on_type(
                             &type_name,
                             member,
                             reference,
@@ -103,9 +102,9 @@ pub(super) fn resolve_path_import_reference(
                             0.85,
                             ResolvedBy::InstanceMethod,
                             None,
-                        ) {
-                            return Some(resolved);
-                        }
+                        )
+                    {
+                        return Some(resolved);
                     }
                 }
                 return Some(ResolvedRef {

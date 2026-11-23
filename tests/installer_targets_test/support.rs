@@ -73,14 +73,22 @@ impl TestEnv {
         let saved: Vec<(&'static str, Option<OsString>)> =
             SAVED_VARS.iter().map(|&k| (k, env::var_os(k))).collect();
 
-        env::set_var("HOME", &home);
-        env::set_var("USERPROFILE", &home);
-        env::set_var("APPDATA", home.join(".config"));
-        env::set_var("XDG_CONFIG_HOME", home.join(".config"));
-        env::remove_var("HERMES_HOME");
-        env::remove_var("COPILOT_HOME");
-        env::remove_var("PRIME_AGENT_CODING_AGENT_DIR");
-        env::remove_var("PI_CODING_AGENT_DIR");
+        // SAFETY: TestEnv holds ENV_MUTEX, which every test of this binary that touches the environment holds.
+        unsafe { env::set_var("HOME", &home) };
+        // SAFETY: TestEnv holds ENV_MUTEX, which every test of this binary that touches the environment holds.
+        unsafe { env::set_var("USERPROFILE", &home) };
+        // SAFETY: TestEnv holds ENV_MUTEX, which every test of this binary that touches the environment holds.
+        unsafe { env::set_var("APPDATA", home.join(".config")) };
+        // SAFETY: TestEnv holds ENV_MUTEX, which every test of this binary that touches the environment holds.
+        unsafe { env::set_var("XDG_CONFIG_HOME", home.join(".config")) };
+        // SAFETY: TestEnv holds ENV_MUTEX, which every test of this binary that touches the environment holds.
+        unsafe { env::remove_var("HERMES_HOME") };
+        // SAFETY: TestEnv holds ENV_MUTEX, which every test of this binary that touches the environment holds.
+        unsafe { env::remove_var("COPILOT_HOME") };
+        // SAFETY: TestEnv holds ENV_MUTEX, which every test of this binary that touches the environment holds.
+        unsafe { env::remove_var("PRIME_AGENT_CODING_AGENT_DIR") };
+        // SAFETY: TestEnv holds ENV_MUTEX, which every test of this binary that touches the environment holds.
+        unsafe { env::remove_var("PI_CODING_AGENT_DIR") };
         env::set_current_dir(&cwd).unwrap();
 
         TestEnv {
@@ -108,8 +116,10 @@ impl Drop for TestEnv {
         let _ = env::set_current_dir(&self.orig_cwd);
         for (k, v) in &self.saved {
             match v {
-                Some(val) => env::set_var(k, val),
-                None => env::remove_var(k),
+                // SAFETY: TestEnv holds ENV_MUTEX, which every test of this binary that touches the environment holds.
+                Some(val) => unsafe { env::set_var(k, val) },
+                // SAFETY: TestEnv holds ENV_MUTEX, which every test of this binary that touches the environment holds.
+                None => unsafe { env::remove_var(k) },
             }
         }
     }

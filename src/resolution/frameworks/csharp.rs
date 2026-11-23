@@ -85,26 +85,23 @@ impl FrameworkResolver for AspnetResolver {
         // Check for .csproj files with ASP.NET references
         let all_files = context.get_all_files();
         for file in &all_files {
-            if file.ends_with(".csproj") {
-                if let Some(content) = context.read_file(file) {
-                    if content.contains("Microsoft.AspNetCore")
-                        || content.contains("Microsoft.NET.Sdk.Web")
-                        || content.contains("System.Web.Mvc")
-                    {
-                        return true;
-                    }
-                }
+            if file.ends_with(".csproj")
+                && let Some(content) = context.read_file(file)
+                && (content.contains("Microsoft.AspNetCore")
+                    || content.contains("Microsoft.NET.Sdk.Web")
+                    || content.contains("System.Web.Mvc"))
+            {
+                return true;
             }
         }
 
         // Check for Program.cs with WebApplication
-        if let Some(program_cs) = context.read_file("Program.cs") {
-            if program_cs.contains("WebApplication")
+        if let Some(program_cs) = context.read_file("Program.cs")
+            && (program_cs.contains("WebApplication")
                 || program_cs.contains("CreateHostBuilder")
-                || program_cs.contains("UseStartup")
-            {
-                return true;
-            }
+                || program_cs.contains("UseStartup"))
+        {
+            return true;
         }
 
         // Check for Startup.cs (ASP.NET Core signature)
@@ -121,16 +118,15 @@ impl FrameworkResolver for AspnetResolver {
             if !ENTRYPOINT_FILE_RE.is_match(file) {
                 continue;
             }
-            if let Some(c) = context.read_file(file) {
-                if ASPNET_ATTR_SIGNAL_RE.is_match(&c)
+            if let Some(c) = context.read_file(file)
+                && (ASPNET_ATTR_SIGNAL_RE.is_match(&c)
                     || c.contains("ControllerBase")
                     || c.contains(": Controller")
                     || c.contains("MapControllers")
                     || c.contains("WebApplication")
-                    || c.contains("Microsoft.AspNetCore")
-                {
-                    return true;
-                }
+                    || c.contains("Microsoft.AspNetCore"))
+            {
+                return true;
             }
         }
         false
@@ -144,70 +140,66 @@ impl FrameworkResolver for AspnetResolver {
         let name = reference.reference_name.as_str();
 
         // Pattern 1: Controller references
-        if name.ends_with("Controller") {
-            if let Some(result) =
+        if name.ends_with("Controller")
+            && let Some(result) =
                 resolve_by_name_and_kind(name, CLASS_KINDS, CONTROLLER_DIRS, context)
-            {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.85,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.85,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 2: Service references (dependency injection)
-        if name.ends_with("Service") || (name.starts_with('I') && name.len() > 1) {
-            if let Some(result) =
+        if (name.ends_with("Service") || (name.starts_with('I') && name.len() > 1))
+            && let Some(result) =
                 resolve_by_name_and_kind(name, SERVICE_KINDS, SERVICE_DIRS, context)
-            {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.85,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.85,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 3: Repository references
-        if name.ends_with("Repository") {
-            if let Some(result) = resolve_by_name_and_kind(name, SERVICE_KINDS, REPO_DIRS, context)
-            {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.85,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if name.ends_with("Repository")
+            && let Some(result) = resolve_by_name_and_kind(name, SERVICE_KINDS, REPO_DIRS, context)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.85,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 4: Model/Entity references
-        if MODEL_NAME_RE.is_match(name) {
-            if let Some(result) = resolve_by_name_and_kind(name, CLASS_KINDS, MODEL_DIRS, context) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.7,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if MODEL_NAME_RE.is_match(name)
+            && let Some(result) = resolve_by_name_and_kind(name, CLASS_KINDS, MODEL_DIRS, context)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.7,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 5: ViewModel references
-        if name.ends_with("ViewModel") || name.ends_with("Dto") {
-            if let Some(result) =
+        if (name.ends_with("ViewModel") || name.ends_with("Dto"))
+            && let Some(result) =
                 resolve_by_name_and_kind(name, CLASS_KINDS, VIEWMODEL_DIRS, context)
-            {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         None

@@ -244,16 +244,16 @@ pub fn shape<'t>(call: Node<'t>, source: &str) -> Option<CallShape<'t>> {
         if spec.skipped.contains(&child.kind()) || child.kind().ends_with("comment") {
             continue;
         }
-        if let Some((kind, name_field, value_field)) = spec.keyword {
-            if child.kind() == kind {
-                if let (Some(name), Some(value)) = (
-                    child.child_by_field_name(name_field),
-                    child.child_by_field_name(value_field),
-                ) {
-                    out.keywords.push((text(name, source).to_string(), value));
-                }
-                continue;
+        if let Some((kind, name_field, value_field)) = spec.keyword
+            && child.kind() == kind
+        {
+            if let (Some(name), Some(value)) = (
+                child.child_by_field_name(name_field),
+                child.child_by_field_name(value_field),
+            ) {
+                out.keywords.push((text(name, source).to_string(), value));
             }
+            continue;
         }
         out.args.push(child);
     }

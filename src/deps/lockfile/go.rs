@@ -71,17 +71,15 @@ pub(crate) fn parse(go_mod: &str, go_sum: Option<&str>, lockfile: &str) -> Vec<R
 
     // Pre-1.17 go.mod lists only direct requirements.
     let complete_graph = go_version.is_some_and(|v| v >= (1, 17));
-    if !complete_graph {
-        if let Some(sum) = go_sum {
-            let listed: Vec<String> = requires.iter().map(|r| r.module.clone()).collect();
-            for (module, version) in highest_sum_versions(sum) {
-                if !listed.contains(&module) {
-                    requires.push(Require {
-                        module,
-                        version,
-                        indirect: true,
-                    });
-                }
+    if !complete_graph && let Some(sum) = go_sum {
+        let listed: Vec<String> = requires.iter().map(|r| r.module.clone()).collect();
+        for (module, version) in highest_sum_versions(sum) {
+            if !listed.contains(&module) {
+                requires.push(Require {
+                    module,
+                    version,
+                    indirect: true,
+                });
             }
         }
     }

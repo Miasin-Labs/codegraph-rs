@@ -86,10 +86,10 @@ pub(crate) fn resolve_analysis_symbol(
         )
         .map_err(|e| e.to_string())?;
     for m in &matches {
-        if is_exact_symbol_match(&m.node.name, symbol) || matches.len() == 1 {
-            if let Some(aid) = id_map.get(&m.node.id) {
-                return Ok(Some(aid.clone()));
-            }
+        if (is_exact_symbol_match(&m.node.name, symbol) || matches.len() == 1)
+            && let Some(aid) = id_map.get(&m.node.id)
+        {
+            return Ok(Some(aid.clone()));
         }
     }
     // Fallback: top search hit with an analysis mapping (skipped node kinds

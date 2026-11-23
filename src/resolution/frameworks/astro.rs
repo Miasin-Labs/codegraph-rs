@@ -41,15 +41,15 @@ impl FrameworkResolver for AstroResolver {
     }
 
     fn detect(&self, context: &dyn ResolutionContext) -> bool {
-        if let Some(package_json) = context.read_file("package.json") {
-            if let Ok(package) = serde_json::from_str::<serde_json::Value>(&package_json) {
-                let has_astro = ["dependencies", "devDependencies"]
-                    .iter()
-                    .filter_map(|key| package.get(key).and_then(serde_json::Value::as_object))
-                    .any(|dependencies| dependencies.contains_key("astro"));
-                if has_astro {
-                    return true;
-                }
+        if let Some(package_json) = context.read_file("package.json")
+            && let Ok(package) = serde_json::from_str::<serde_json::Value>(&package_json)
+        {
+            let has_astro = ["dependencies", "devDependencies"]
+                .iter()
+                .filter_map(|key| package.get(key).and_then(serde_json::Value::as_object))
+                .any(|dependencies| dependencies.contains_key("astro"));
+            if has_astro {
+                return true;
             }
         }
 

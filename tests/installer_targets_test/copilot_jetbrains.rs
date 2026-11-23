@@ -26,7 +26,8 @@ fn copilot_jetbrains_global_install_writes_vscode_compatible_shape() {
 #[test]
 fn copilot_jetbrains_falls_back_to_home_config_without_xdg() {
     let env = TestEnv::new();
-    env::remove_var("XDG_CONFIG_HOME");
+    // SAFETY: TestEnv holds ENV_MUTEX, which every test of this binary that touches the environment holds.
+    unsafe { env::remove_var("XDG_CONFIG_HOME") };
     let expected = env.home().join(".config/github-copilot/intellij/mcp.json");
     assert_eq!(
         target().describe_paths(Location::Global),

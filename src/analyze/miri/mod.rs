@@ -580,10 +580,10 @@ fn aimed_functions(
             }
         }
     }
-    if aimed.is_empty() {
-        if let Some((_, reason)) = missing.first() {
-            return Err(reason.clone());
-        }
+    if aimed.is_empty()
+        && let Some((_, reason)) = missing.first()
+    {
+        return Err(reason.clone());
     }
     Ok((aimed, missing))
 }

@@ -253,20 +253,20 @@ impl<'a, 'f> FileContext<'a, 'f> {
         };
         // `this.x` / `x`: a declared field or variable.
         let variable = receiver_path.strip_prefix("this.").unwrap_or(receiver_path);
-        if !variable.contains('.') {
-            if let Some(declared) = self.facts.declared_type(receiver, variable) {
-                let types = self.java_types(declared);
-                if let Some((_, simple)) = types.first() {
-                    keys.push((
-                        Key::Typed {
-                            namespaces: types.iter().map(|(n, _)| n.clone()).collect(),
-                            type_name: simple.clone(),
-                        },
-                        Tier::Typed,
-                    ));
-                }
-                return;
+        if !variable.contains('.')
+            && let Some(declared) = self.facts.declared_type(receiver, variable)
+        {
+            let types = self.java_types(declared);
+            if let Some((_, simple)) = types.first() {
+                keys.push((
+                    Key::Typed {
+                        namespaces: types.iter().map(|(n, _)| n.clone()).collect(),
+                        type_name: simple.clone(),
+                    },
+                    Tier::Typed,
+                ));
             }
+            return;
         }
         // `Type.m(…)`, `pkg.Type.m(…)`: a static call.
         let simple = last_segment(receiver_path);
@@ -343,27 +343,26 @@ impl<'a, 'f> FileContext<'a, 'f> {
     /// Python/JS: module paths through the imports, and receivers
     /// assigned a constructed object.
     fn module_keys(&self, shape: &CallShape, facts: &CallFacts, keys: &mut Vec<(Key, Tier)>) {
-        if let (Some(receiver), Some(receiver_path)) = (shape.receiver, &shape.receiver_path) {
-            if !receiver_path.contains('.') {
-                if let Some(declared) = self.facts.declared_type(receiver, receiver_path) {
-                    let declared = declared.trim_start_matches("new ").to_string();
-                    if let Some(class) = self.qualify_module_path(&declared, receiver) {
-                        let (namespace, type_name) = class
-                            .rsplit_once('.')
-                            .map_or((String::new(), class.clone()), |(n, t)| {
-                                (n.to_string(), t.to_string())
-                            });
-                        keys.push((
-                            Key::Typed {
-                                namespaces: vec![namespace],
-                                type_name,
-                            },
-                            Tier::Typed,
-                        ));
-                    }
-                    return;
-                }
+        if let (Some(receiver), Some(receiver_path)) = (shape.receiver, &shape.receiver_path)
+            && !receiver_path.contains('.')
+            && let Some(declared) = self.facts.declared_type(receiver, receiver_path)
+        {
+            let declared = declared.trim_start_matches("new ").to_string();
+            if let Some(class) = self.qualify_module_path(&declared, receiver) {
+                let (namespace, type_name) = class
+                    .rsplit_once('.')
+                    .map_or((String::new(), class.clone()), |(n, t)| {
+                        (n.to_string(), t.to_string())
+                    });
+                keys.push((
+                    Key::Typed {
+                        namespaces: vec![namespace],
+                        type_name,
+                    },
+                    Tier::Typed,
+                ));
             }
+            return;
         }
         let Some(path) = &shape.path else { return };
         if shape.receiver.is_none() && facts.defined_here {
@@ -377,22 +376,22 @@ impl<'a, 'f> FileContext<'a, 'f> {
     /// Rust: `use`-qualified paths and typed receivers.
     fn rust_keys(&self, shape: &CallShape, facts: &CallFacts, keys: &mut Vec<(Key, Tier)>) {
         if let (Some(receiver), Some(receiver_path)) = (shape.receiver, &shape.receiver_path) {
-            if !receiver_path.contains(['.', ':']) {
-                if let Some(declared) = self.facts.declared_type(receiver, receiver_path) {
-                    let declared = bare_type(declared);
-                    let qualified = self.qualify_rust_path(&declared);
-                    let (namespace, type_name) = match qualified.rsplit_once("::") {
-                        Some((n, t)) => (vec![n.to_string()], t.to_string()),
-                        None => (Vec::new(), qualified.clone()),
-                    };
-                    keys.push((
-                        Key::Typed {
-                            namespaces: namespace,
-                            type_name,
-                        },
-                        Tier::Typed,
-                    ));
-                }
+            if !receiver_path.contains(['.', ':'])
+                && let Some(declared) = self.facts.declared_type(receiver, receiver_path)
+            {
+                let declared = bare_type(declared);
+                let qualified = self.qualify_rust_path(&declared);
+                let (namespace, type_name) = match qualified.rsplit_once("::") {
+                    Some((n, t)) => (vec![n.to_string()], t.to_string()),
+                    None => (Vec::new(), qualified.clone()),
+                };
+                keys.push((
+                    Key::Typed {
+                        namespaces: namespace,
+                        type_name,
+                    },
+                    Tier::Typed,
+                ));
             }
             return;
         }
@@ -599,10 +598,10 @@ impl<'a, 'f> FileContext<'a, 'f> {
         }
         let normalize = |ns: &str| -> Vec<String> {
             let mut parts: Vec<String> = ns.split("::").map(str::to_string).collect();
-            if let Some(first) = parts.first_mut() {
-                if RUST_STD.contains(&first.as_str()) {
-                    *first = "std".into();
-                }
+            if let Some(first) = parts.first_mut()
+                && RUST_STD.contains(&first.as_str())
+            {
+                *first = "std".into();
             }
             parts
         };

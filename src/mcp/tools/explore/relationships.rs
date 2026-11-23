@@ -176,33 +176,33 @@ pub(in crate::mcp::tools::explore) fn finish_explore_result(
     structured_content: Option<serde_json::Value>,
 ) -> Result<ToolResult> {
     let output = format!("{}{}", flow_text, lines.join("\n"));
-    if let Some(cap) = output_char_cap() {
-        if output.len() > cap {
-            const TRUNCATION_SUFFIX_RESERVE: usize = 250;
-            let cut_at = cap.saturating_sub(TRUNCATION_SUFFIX_RESERVE);
-            let cut = &output[..floor_char_boundary(&output, cut_at)];
-            let last_section = cut.rfind("\n#### ");
-            let boundary = match last_section {
-                Some(pos) if (pos as f64) > cut_at as f64 * 0.5 => Some(pos),
-                _ => cut.rfind('\n'),
-            };
-            let safe = match boundary {
-                Some(pos) if pos > 0 => &cut[..pos],
-                _ => cut,
-            };
-            let text = format!(
-                "{safe}\n\n... (output truncated to budget; query specific names for omitted areas.)"
-            );
-            return Ok(ToolResult {
-                content: vec![ToolContent {
-                    content_type: "text".into(),
-                    text,
-                }],
-                structured_content,
-                meta: None,
-                is_error: None,
-            });
-        }
+    if let Some(cap) = output_char_cap()
+        && output.len() > cap
+    {
+        const TRUNCATION_SUFFIX_RESERVE: usize = 250;
+        let cut_at = cap.saturating_sub(TRUNCATION_SUFFIX_RESERVE);
+        let cut = &output[..floor_char_boundary(&output, cut_at)];
+        let last_section = cut.rfind("\n#### ");
+        let boundary = match last_section {
+            Some(pos) if (pos as f64) > cut_at as f64 * 0.5 => Some(pos),
+            _ => cut.rfind('\n'),
+        };
+        let safe = match boundary {
+            Some(pos) if pos > 0 => &cut[..pos],
+            _ => cut,
+        };
+        let text = format!(
+            "{safe}\n\n... (output truncated to budget; query specific names for omitted areas.)"
+        );
+        return Ok(ToolResult {
+            content: vec![ToolContent {
+                content_type: "text".into(),
+                text,
+            }],
+            structured_content,
+            meta: None,
+            is_error: None,
+        });
     }
     Ok(ToolResult {
         content: vec![ToolContent {

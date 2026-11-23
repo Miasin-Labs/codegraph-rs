@@ -45,15 +45,11 @@ pub(in crate::resolution::callback_synthesizer) fn field_channel_edges(
         let Some(src) = node_source(ctx, &m) else {
             return;
         };
-        if is_reg {
-            if let Some(f) = registrar_field(&src) {
-                registrars.push((m.clone(), f));
-            }
+        if is_reg && let Some(f) = registrar_field(&src) {
+            registrars.push((m.clone(), f));
         }
-        if is_disp {
-            if let Some(f) = dispatcher_field(&src) {
-                dispatchers.push((m, f));
-            }
+        if is_disp && let Some(f) = dispatcher_field(&src) {
+            dispatchers.push((m, f));
         }
     })?;
 

@@ -69,15 +69,15 @@ impl FrameworkResolver for SvelteResolver {
 
     fn detect(&self, context: &dyn ResolutionContext) -> bool {
         // Check for svelte or @sveltejs/kit in package.json
-        if let Some(package_json) = context.read_file("package.json") {
-            if let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&package_json) {
-                let deps = merged_deps(&pkg);
-                if ["svelte", "@sveltejs/kit"]
-                    .iter()
-                    .any(|k| deps.contains_key(*k))
-                {
-                    return true;
-                }
+        if let Some(package_json) = context.read_file("package.json")
+            && let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&package_json)
+        {
+            let deps = merged_deps(&pkg);
+            if ["svelte", "@sveltejs/kit"]
+                .iter()
+                .any(|k| deps.contains_key(*k))
+            {
+                return true;
             }
         }
 
@@ -163,18 +163,17 @@ impl FrameworkResolver for SvelteResolver {
         }
 
         // Pattern 4: Component references (PascalCase) — resolve to .svelte files
-        if is_pascal_case(&reference.reference_name) && reference.reference_kind == EdgeKind::Calls
-        {
-            if let Some(result) =
+        if is_pascal_case(&reference.reference_name)
+            && reference.reference_kind == EdgeKind::Calls
+            && let Some(result) =
                 resolve_component(&reference.reference_name, &reference.file_path, context)
-            {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         None

@@ -52,10 +52,8 @@ pub(crate) async fn cmd_init(path_arg: Option<&str>, force: bool, verbose: bool)
     clack_intro("Initializing CodeGraph");
 
     let body = async {
-        if !force {
-            if let Some(reason) = validate_project_path(&project_path) {
-                return Err(format!("{reason}. Pass --force to override."));
-            }
+        if !force && let Some(reason) = validate_project_path(&project_path) {
+            return Err(format!("{reason}. Pass --force to override."));
         }
         if is_initialized(&project_path) {
             clack_log_warn(&format!(
@@ -185,10 +183,8 @@ pub(crate) async fn cmd_index(
         resolve_index_path(path_arg).unwrap_or_else(|m| refuse_foreign_index(&m, false));
 
     let body = async {
-        if !force {
-            if let Some(reason) = validate_project_path(&project_path) {
-                return Err(format!("{reason}. Pass --force to override."));
-            }
+        if !force && let Some(reason) = validate_project_path(&project_path) {
+            return Err(format!("{reason}. Pass --force to override."));
         }
         if !is_initialized(&project_path) {
             error_msg(&format!(

@@ -378,10 +378,10 @@ impl<'a> TreeSitterExtractor<'a> {
         // whose `type` field carries the type. The outer `field_declaration`
         // has no `type` field of its own, so the call above is a no-op here
         // and we descend one level.
-        if let Some(var_decl) = find_named_child(node, "variable_declaration") {
-            if let Some(vd_type) = get_child_by_field(var_decl, "type") {
-                self.walk_csharp_type_position(vd_type, node_id);
-            }
+        if let Some(var_decl) = find_named_child(node, "variable_declaration")
+            && let Some(vd_type) = get_child_by_field(var_decl, "type")
+        {
+            self.walk_csharp_type_position(vd_type, node_id);
         }
 
         // Method / constructor parameters. The field name on
@@ -502,11 +502,12 @@ impl<'a> TreeSitterExtractor<'a> {
             // Rust `fmt::Result`, `io::Error`, `D::Error`, `crate::a::B`: the
             // type is the whole path. Its last segment alone named a
             // same-named project type (`Result`, `Error`) the path rules out.
-            if self.language == Language::Rust && node.kind() == "scoped_type_identifier" {
-                if let Some(path) = rust_type_path(node, self.source) {
-                    self.push_ref(from_node_id, path, EdgeKind::References, node);
-                    return;
-                }
+            if self.language == Language::Rust
+                && node.kind() == "scoped_type_identifier"
+                && let Some(path) = rust_type_path(node, self.source)
+            {
+                self.push_ref(from_node_id, path, EdgeKind::References, node);
+                return;
             }
             // `Iterator<Item = T>`: `Item` names the trait's associated
             // type, not a type in scope; only `T` is one.

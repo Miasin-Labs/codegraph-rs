@@ -101,7 +101,7 @@ impl TypeFacts {
     }
 
     /// The facts about the type `qualified` names (case-insensitive).
-    pub fn of_type(&self, qualified: &str) -> impl Iterator<Item = &Fact> {
+    pub fn of_type(&self, qualified: &str) -> impl Iterator<Item = &Fact> + use<'_> {
         self.by_type
             .get(&qualified.to_ascii_lowercase())
             .into_iter()

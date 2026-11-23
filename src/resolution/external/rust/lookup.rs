@@ -158,11 +158,10 @@ fn through_module_reexport(
                 };
                 // Another crate: resolve there.
                 if root != &graph.krate && !matches!(root.as_str(), "self" | "super" | "crate") {
-                    if cache.knows(root) {
-                        if let Some(found) = lookup_path_hops(cache, root, &target, kind, hops + 1)
-                        {
-                            return Some(found);
-                        }
+                    if cache.knows(root)
+                        && let Some(found) = lookup_path_hops(cache, root, &target, kind, hops + 1)
+                    {
+                        return Some(found);
                     }
                     continue;
                 }

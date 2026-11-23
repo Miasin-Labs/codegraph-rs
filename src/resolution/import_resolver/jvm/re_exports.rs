@@ -114,29 +114,28 @@ pub(super) fn find_exported_symbol(
             original_name,
             source,
         } = rex
+            && exported_name == target_name
         {
-            if exported_name == target_name {
-                let Some(next) = resolve_import_path(source, file_path, language, context) else {
-                    continue;
-                };
-                // After rename: `export { foo as bar } from './x'` — to chase
-                // `bar`, we look for `foo` in `./x`.
-                let chained = find_exported_symbol(
-                    &next,
-                    &WantedSymbol {
-                        is_default: original_name == "default",
-                        is_namespace: false,
-                        exported_name: original_name.clone(),
-                        member_name: None,
-                    },
-                    language,
-                    context,
-                    visited,
-                    depth + 1,
-                );
-                if chained.is_some() {
-                    return chained;
-                }
+            let Some(next) = resolve_import_path(source, file_path, language, context) else {
+                continue;
+            };
+            // After rename: `export { foo as bar } from './x'` — to chase
+            // `bar`, we look for `foo` in `./x`.
+            let chained = find_exported_symbol(
+                &next,
+                &WantedSymbol {
+                    is_default: original_name == "default",
+                    is_namespace: false,
+                    exported_name: original_name.clone(),
+                    member_name: None,
+                },
+                language,
+                context,
+                visited,
+                depth + 1,
+            );
+            if chained.is_some() {
+                return chained;
             }
         }
     }

@@ -74,11 +74,11 @@ impl<'a> TreeSitterExtractor<'a> {
         // declVars → container for variable declarations
         if node_type == "declVars" {
             for child in named_children(node) {
-                if child.kind() == "declVar" {
-                    if let Some(name_node) = get_child_by_field(child, "name") {
-                        let name = get_node_text(name_node, self.source).to_string();
-                        self.create_node(NodeKind::Variable, &name, child, NodeExtra::default());
-                    }
+                if child.kind() == "declVar"
+                    && let Some(name_node) = get_child_by_field(child, "name")
+                {
+                    let name = get_node_text(name_node, self.source).to_string();
+                    self.create_node(NodeKind::Variable, &name, child, NodeExtra::default());
                 }
             }
             return true;

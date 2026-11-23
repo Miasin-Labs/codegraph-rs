@@ -67,10 +67,10 @@ fn resolve_worker_perform(
 ) -> Option<Node> {
     if worker_ref.contains("::") {
         for class in ctx.get_nodes_by_qualified_name(worker_ref) {
-            if class.kind == NodeKind::Class {
-                if let Some(perform) = perform_of(ctx, &class, cache) {
-                    return Some(perform);
-                }
+            if class.kind == NodeKind::Class
+                && let Some(perform) = perform_of(ctx, &class, cache)
+            {
+                return Some(perform);
             }
         }
     }

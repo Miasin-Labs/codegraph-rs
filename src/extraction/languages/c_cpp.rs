@@ -183,10 +183,10 @@ fn recover_cpp_macro_defined_name(node: SyntaxNode<'_>, source: &str) -> Option<
     }
     // Multi-arg: a second lone identifier means the first isn't the name.
     for i in 1..count {
-        if let Some(child) = params.named_child(i as u32) {
-            if lone_param_ident_text(child, source).is_some() {
-                return None;
-            }
+        if let Some(child) = params.named_child(i as u32)
+            && lone_param_ident_text(child, source).is_some()
+        {
+            return None;
         }
     }
     Some(name.to_string())
@@ -442,16 +442,14 @@ fn extract_include_import(node: SyntaxNode<'_>, source: &str) -> ImportOutcome {
     if let Some(string_literal) = named_children(node)
         .into_iter()
         .find(|c| c.kind() == "string_literal")
-    {
-        if let Some(string_content) = named_children(string_literal)
+        && let Some(string_content) = named_children(string_literal)
             .into_iter()
             .find(|c| c.kind() == "string_content")
-        {
-            return ImportOutcome::Info(ImportInfo::new(
-                get_node_text(string_content, source),
-                import_text,
-            ));
-        }
+    {
+        return ImportOutcome::Info(ImportInfo::new(
+            get_node_text(string_content, source),
+            import_text,
+        ));
     }
     ImportOutcome::Declined
 }

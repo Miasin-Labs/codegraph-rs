@@ -347,10 +347,10 @@ impl Snippet {
         let mut stack = vec![self.tree.root_node()];
         let mut found = Vec::new();
         while let Some(node) = stack.pop() {
-            if let Some(shape) = super::matcher::shape::shape(node, &self.source) {
-                if shape.name == name {
-                    found.push(node);
-                }
+            if let Some(shape) = super::matcher::shape::shape(node, &self.source)
+                && shape.name == name
+            {
+                found.push(node);
             }
             let mut cursor = node.walk();
             stack.extend(node.named_children(&mut cursor));

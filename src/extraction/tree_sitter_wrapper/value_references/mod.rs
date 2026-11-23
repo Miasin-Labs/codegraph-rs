@@ -133,10 +133,10 @@ impl TreeSitterExtractor<'_> {
         targets: &HashMap<String, String>,
     ) {
         let mut stack = vec![scope_node];
-        if let Some(sibling) = scope_node.next_named_sibling() {
-            if matches!(sibling.kind(), "function_body" | "block") {
-                stack.push(sibling);
-            }
+        if let Some(sibling) = scope_node.next_named_sibling()
+            && matches!(sibling.kind(), "function_body" | "block")
+        {
+            stack.push(sibling);
         }
         let mut seen = HashSet::new();
         let mut visited = 0;
@@ -150,26 +150,25 @@ impl TreeSitterExtractor<'_> {
                 "identifier" | "constant" | "name" | "simple_identifier"
             ) {
                 let reference_name = get_node_text(node, self.source);
-                if let Some(target_id) = targets.get(reference_name) {
-                    if target_id != &scope.graph_id
-                        && reference_name != scope.name
-                        && seen.insert(target_id.clone())
-                    {
-                        let mut metadata = Metadata::new();
-                        metadata.insert("valueRef".to_string(), serde_json::Value::Bool(true));
-                        let mut edge = Edge::new(
-                            scope.graph_id.clone(),
-                            target_id.clone(),
-                            EdgeKind::References,
-                        );
-                        edge.metadata = Some(metadata);
-                        self.edges.push(edge);
-                        self.unresolved_references.retain(|reference| {
-                            reference.from_node_id != scope.graph_id
-                                || reference.reference_name != reference_name
-                                || reference.reference_kind != EdgeKind::References
-                        });
-                    }
+                if let Some(target_id) = targets.get(reference_name)
+                    && target_id != &scope.graph_id
+                    && reference_name != scope.name
+                    && seen.insert(target_id.clone())
+                {
+                    let mut metadata = Metadata::new();
+                    metadata.insert("valueRef".to_string(), serde_json::Value::Bool(true));
+                    let mut edge = Edge::new(
+                        scope.graph_id.clone(),
+                        target_id.clone(),
+                        EdgeKind::References,
+                    );
+                    edge.metadata = Some(metadata);
+                    self.edges.push(edge);
+                    self.unresolved_references.retain(|reference| {
+                        reference.from_node_id != scope.graph_id
+                            || reference.reference_name != reference_name
+                            || reference.reference_kind != EdgeKind::References
+                    });
                 }
             }
             stack.extend(named_children(node));

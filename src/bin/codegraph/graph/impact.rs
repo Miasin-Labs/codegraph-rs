@@ -135,14 +135,13 @@ pub(crate) fn cmd_impact(
         if !matches
             .iter()
             .any(|m| is_exact_symbol_match(&m.node.name, symbol))
+            && let Some(fed) = &fed
         {
-            if let Some(fed) = &fed {
-                let foreign = super::federated::foreign_symbols(fed, &project_path, symbol);
-                if !foreign.is_empty() {
-                    print_foreign_impact(fed, &project_path, &foreign, depth, json)?;
-                    cg.close();
-                    return Ok(());
-                }
+            let foreign = super::federated::foreign_symbols(fed, &project_path, symbol);
+            if !foreign.is_empty() {
+                print_foreign_impact(fed, &project_path, &foreign, depth, json)?;
+                cg.close();
+                return Ok(());
             }
         }
         if matches.is_empty() {
@@ -158,10 +157,10 @@ pub(crate) fn cmd_impact(
             .filter(|m| is_exact_symbol_match(&m.node.name, symbol) || matches.len() == 1)
             .map(|m| m.node.clone())
             .collect();
-        if chosen.is_empty() {
-            if let Some(first) = matches.first() {
-                chosen.push(first.node.clone());
-            }
+        if chosen.is_empty()
+            && let Some(first) = matches.first()
+        {
+            chosen.push(first.node.clone());
         }
 
         let (groups, filtered_out) = group_definitions(&chosen, file_arg);

@@ -182,10 +182,10 @@ impl ActivityReader {
                 break;
             }
             let scope = self.scope(atlas, &linked.project)?;
-            if let (Some(scope), Some(own)) = (&scope, own) {
-                if scope.overlaps(own) {
-                    continue;
-                }
+            if let (Some(scope), Some(own)) = (&scope, own)
+                && scope.overlaps(own)
+            {
+                continue;
             }
             let mut row = LinkedActivity {
                 project: linked.project.name.clone(),

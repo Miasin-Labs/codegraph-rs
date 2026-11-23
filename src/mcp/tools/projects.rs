@@ -312,10 +312,10 @@ impl ToolHandler {
         } else {
             Some(Path::new(arg).to_path_buf()).filter(|path| path.is_absolute() && path.exists())
         };
-        if let Some(path) = path {
-            if let Ok(Some(project)) = atlas.project_for_path(&path) {
-                return Ok(project);
-            }
+        if let Some(path) = path
+            && let Ok(Some(project)) = atlas.project_for_path(&path)
+        {
+            return Ok(project);
         }
         let mut named = atlas.projects_named(arg).unwrap_or_default();
         match named.len() {

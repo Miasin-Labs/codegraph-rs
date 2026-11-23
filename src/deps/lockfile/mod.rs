@@ -154,16 +154,15 @@ pub fn discover(root: &Path) -> Vec<Lockfile> {
     // leaves its own, but stale ones from another manager linger.
     let mut kept: Vec<Lockfile> = Vec::new();
     for lock in found {
-        if let Some(rank) = lock.kind.js_rank() {
-            if let Some(existing) = kept
+        if let Some(rank) = lock.kind.js_rank()
+            && let Some(existing) = kept
                 .iter_mut()
                 .find(|k| k.kind.js_rank().is_some() && k.rel_dir() == lock.rel_dir())
-            {
-                if rank < existing.kind.js_rank().unwrap_or(u8::MAX) {
-                    *existing = lock;
-                }
-                continue;
+        {
+            if rank < existing.kind.js_rank().unwrap_or(u8::MAX) {
+                *existing = lock;
             }
+            continue;
         }
         kept.push(lock);
     }

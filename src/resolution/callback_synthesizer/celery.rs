@@ -38,24 +38,25 @@ fn is_celery_task(
     }
 
     let mut matched = false;
-    if node.kind == NodeKind::Function && node.file_path.ends_with(".py") {
-        if let Some(content) = ctx.read_file_arc(&node.file_path) {
-            // Shared and line-indexed: this runs once per candidate function.
-            let lines = Lines::of(&content);
-            let last = node.start_line.saturating_sub(2) as usize;
-            let stop =
-                node.start_line
-                    .saturating_sub(1 + CELERY_DECORATOR_LOOKBACK as u32) as usize;
-            if last < lines.len() && last >= stop {
-                for index in (stop..=last).rev() {
-                    let line = lines.get(index).unwrap_or_default().trim();
-                    if PREVIOUS_PY_DECL_RE.is_match(line) {
-                        break;
-                    }
-                    if CELERY_TASK_DECORATOR_RE.is_match(line) {
-                        matched = true;
-                        break;
-                    }
+    if node.kind == NodeKind::Function
+        && node.file_path.ends_with(".py")
+        && let Some(content) = ctx.read_file_arc(&node.file_path)
+    {
+        // Shared and line-indexed: this runs once per candidate function.
+        let lines = Lines::of(&content);
+        let last = node.start_line.saturating_sub(2) as usize;
+        let stop = node
+            .start_line
+            .saturating_sub(1 + CELERY_DECORATOR_LOOKBACK as u32) as usize;
+        if last < lines.len() && last >= stop {
+            for index in (stop..=last).rev() {
+                let line = lines.get(index).unwrap_or_default().trim();
+                if PREVIOUS_PY_DECL_RE.is_match(line) {
+                    break;
+                }
+                if CELERY_TASK_DECORATOR_RE.is_match(line) {
+                    matched = true;
+                    break;
                 }
             }
         }

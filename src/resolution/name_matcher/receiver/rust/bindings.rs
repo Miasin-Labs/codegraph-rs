@@ -119,15 +119,15 @@ pub(super) fn nearest_binding<'a, 'n>(
                 consider(position, binding);
             }
         }
-        if let Some((arrow, pattern)) = arm_pattern(line) {
-            if binds(pattern, name) {
-                let pattern = pattern.trim().trim_start_matches('|').trim_start();
-                let binding = variant_position(pattern, name).map_or(
-                    Binding::Opaque,
-                    |(variant, position)| Binding::Variant { variant, position },
-                );
-                consider(arrow, binding);
-            }
+        if let Some((arrow, pattern)) = arm_pattern(line)
+            && binds(pattern, name)
+        {
+            let pattern = pattern.trim().trim_start_matches('|').trim_start();
+            let binding =
+                variant_position(pattern, name).map_or(Binding::Opaque, |(variant, position)| {
+                    Binding::Variant { variant, position }
+                });
+            consider(arrow, binding);
         }
     }
     nearest
@@ -185,10 +185,8 @@ fn let_binding<'a>(line: &'a str, keyword_end: usize, name: &str) -> Option<Bind
             .and_then(|inner| inner.strip_suffix(')'))
             .is_some_and(|inner| strip_binding_mode(inner) == name)
     });
-    if !unwrapped {
-        if let Some((variant, position)) = variant_position(pattern, name) {
-            return Some(Binding::Variant { variant, position });
-        }
+    if !unwrapped && let Some((variant, position)) = variant_position(pattern, name) {
+        return Some(Binding::Variant { variant, position });
     }
     match init {
         Some(init) if unwrapped && annotation.is_none() => Some(Binding::Unwrapped { init }),
@@ -394,10 +392,10 @@ fn param_binding<'a>(params: &'a str, name: &str) -> Option<Binding<'a>> {
                     written: Cow::Borrowed(written),
                 });
             }
-            if annotation.is_none() {
-                if let Some(position) = tuple_position(pattern, name) {
-                    return Some(untyped(Some(position)));
-                }
+            if annotation.is_none()
+                && let Some(position) = tuple_position(pattern, name)
+            {
+                return Some(untyped(Some(position)));
             }
             binds(pattern, name).then_some(Binding::Opaque)
         })

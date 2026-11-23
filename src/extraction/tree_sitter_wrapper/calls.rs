@@ -231,11 +231,11 @@ impl<'a> TreeSitterExtractor<'a> {
         }
 
         if node.kind() == "arkui_component_expression" {
-            if let Some(component) = get_child_by_field(node, "function") {
-                if component.kind() == "identifier" {
-                    let name = get_node_text(component, self.source).to_string();
-                    self.push_call_reference(caller_id, name, node);
-                }
+            if let Some(component) = get_child_by_field(node, "function")
+                && component.kind() == "identifier"
+            {
+                let name = get_node_text(component, self.source).to_string();
+                self.push_call_reference(caller_id, name, node);
             }
 
             for i in 0..node.child_count() as u32 {
@@ -320,17 +320,17 @@ impl<'a> TreeSitterExtractor<'a> {
         }
 
         if node.kind() == "leading_dot_expression" {
-            if node.named_child_count() == 1 {
-                if let Some(name) = node.named_child(0).filter(|n| n.kind() == "identifier") {
-                    self.emit_arkui_attribute(caller_id, name);
-                    if self.is_arkui_event_attribute(name) {
-                        let paren = node
-                            .parent()
-                            .and_then(|statement| statement.next_named_sibling())
-                            .and_then(|statement| statement.named_child(0))
-                            .filter(|child| child.kind() == "parenthesized_expression");
-                        self.emit_arkui_this_handlers(caller_id, paren);
-                    }
+            if node.named_child_count() == 1
+                && let Some(name) = node.named_child(0).filter(|n| n.kind() == "identifier")
+            {
+                self.emit_arkui_attribute(caller_id, name);
+                if self.is_arkui_event_attribute(name) {
+                    let paren = node
+                        .parent()
+                        .and_then(|statement| statement.next_named_sibling())
+                        .and_then(|statement| statement.named_child(0))
+                        .filter(|child| child.kind() == "parenthesized_expression");
+                    self.emit_arkui_this_handlers(caller_id, paren);
                 }
             }
             return true;
@@ -490,10 +490,10 @@ impl<'a> TreeSitterExtractor<'a> {
             // the first keyword and never resolved to their target methods.
             let mut method_keywords: Vec<String> = Vec::new();
             for i in 0..node.named_child_count() as u32 {
-                if node.field_name_for_named_child(i) == Some("method") {
-                    if let Some(kw) = node.named_child(i) {
-                        method_keywords.push(get_node_text(kw, self.source).to_string());
-                    }
+                if node.field_name_for_named_child(i) == Some("method")
+                    && let Some(kw) = node.named_child(i)
+                {
+                    method_keywords.push(get_node_text(kw, self.source).to_string());
                 }
             }
             if !method_keywords.is_empty() {
@@ -687,10 +687,10 @@ fn collect_go_imported_packages(
             .find(|c| c.kind() == "interpreted_string_literal" || c.kind() == "raw_string_literal")
         {
             let raw = get_node_text(path, source).replace(['\'', '"', '`'], "");
-            if let Some(last) = raw.split('/').next_back() {
-                if !last.is_empty() {
-                    pkgs.insert(last.to_string());
-                }
+            if let Some(last) = raw.split('/').next_back()
+                && !last.is_empty()
+            {
+                pkgs.insert(last.to_string());
             }
         }
         return;

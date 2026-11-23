@@ -20,16 +20,29 @@ use std::sync::Mutex;
 
 /// Whether the current terminal is known to handle UTF-8 output.
 pub fn supports_unicode() -> bool {
-    if std::env::var("CODEGRAPH_ASCII").as_deref() == Ok("1") {
+    unicode_from(|key| std::env::var(key).ok())
+}
+
+/// [`supports_unicode`] over the environment `var` reads.
+fn unicode_from(var: impl Fn(&str) -> Option<String>) -> bool {
+    if var("CODEGRAPH_ASCII").as_deref() == Some("1") {
         return false;
     }
-    if std::env::var("CODEGRAPH_UNICODE").as_deref() == Ok("1") {
+    if var("CODEGRAPH_UNICODE").as_deref() == Some("1") {
         return true;
     }
     if cfg!(windows) {
         return false;
     }
-    std::env::var("TERM").as_deref() != Ok("linux")
+    var("TERM").as_deref() != Some("linux")
+}
+
+fn glyphs_for(unicode: bool) -> &'static Glyphs {
+    if unicode {
+        &UNICODE_GLYPHS
+    } else {
+        &ASCII_GLYPHS
+    }
 }
 
 /// The glyph table used by CLI/progress output.
@@ -91,18 +104,9 @@ static CACHED: Mutex<Option<&'static Glyphs>> = Mutex::new(None);
 pub fn get_glyphs() -> &'static Glyphs {
     let mut cached = CACHED.lock().unwrap_or_else(|e| e.into_inner());
     if cached.is_none() {
-        *cached = Some(if supports_unicode() {
-            &UNICODE_GLYPHS
-        } else {
-            &ASCII_GLYPHS
-        });
+        *cached = Some(glyphs_for(supports_unicode()));
     }
     cached.unwrap()
-}
-
-/// Reset the cached glyph set. Test-only; production code should call `get_glyphs()`.
-pub fn _reset_glyphs_cache() {
-    *CACHED.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 #[cfg(test)]
@@ -118,129 +122,33 @@ mod tests {
     //! with #[cfg(windows)] / #[cfg(not(windows))] and only run on their
     //! real platform.
 
-    use std::sync::Mutex as StdMutex;
-
     use super::*;
 
-    /// Serializes env-mutating tests (tests run on parallel threads).
-    static TEST_ENV_LOCK: StdMutex<()> = StdMutex::new(());
-
-    /// Patch env vars and reset the glyph cache; restore both on drop
-    /// (even on panic).
-    struct EnvGuard {
-        saved: Vec<(&'static str, Option<String>)>,
-    }
-
-    impl EnvGuard {
-        fn patch(patch: &[(&'static str, Option<&str>)]) -> Self {
-            let saved = patch
-                .iter()
-                .map(|(k, _)| (*k, std::env::var(k).ok()))
-                .collect();
-            for (k, v) in patch {
-                match v {
-                    Some(v) => std::env::set_var(k, v),
-                    None => std::env::remove_var(k),
-                }
-            }
-            _reset_glyphs_cache();
-            EnvGuard { saved }
+    /// The environment `vars` describes (anything else unset).
+    fn env(vars: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        move |key| {
+            vars.iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| v.to_string())
         }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            for (k, v) in &self.saved {
-                match v {
-                    Some(v) => std::env::set_var(k, v),
-                    None => std::env::remove_var(k),
-                }
-            }
-            _reset_glyphs_cache();
-        }
-    }
-
-    const ALL_CLEAR: &[(&str, Option<&str>)] = &[
-        ("CODEGRAPH_ASCII", None),
-        ("CODEGRAPH_UNICODE", None),
-        ("TERM", None),
-    ];
-
-    #[cfg(windows)]
-    #[test]
-    fn supports_unicode_returns_false_on_windows_by_default() {
-        let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let _env = EnvGuard::patch(ALL_CLEAR);
-        assert!(!supports_unicode());
-    }
-
-    // The implementation has no macOS/Linux split beyond TERM, which is
-    // cleared here.
-    #[cfg(not(windows))]
-    #[test]
-    fn supports_unicode_returns_true_on_unix_by_default() {
-        let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let _env = EnvGuard::patch(ALL_CLEAR);
-        assert!(supports_unicode());
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn supports_unicode_returns_false_on_linux_kernel_console() {
-        let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let _env = EnvGuard::patch(&[
-            ("CODEGRAPH_ASCII", None),
-            ("CODEGRAPH_UNICODE", None),
-            ("TERM", Some("linux")),
-        ]);
-        assert!(!supports_unicode());
-    }
-
-    // The env check precedes the platform check, so this holds everywhere.
-    #[test]
-    fn supports_unicode_respects_codegraph_unicode_opt_in() {
-        let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let _env = EnvGuard::patch(&[("CODEGRAPH_UNICODE", Some("1")), ("CODEGRAPH_ASCII", None)]);
-        assert!(supports_unicode());
-    }
-
-    #[test]
-    fn supports_unicode_respects_codegraph_ascii_opt_out() {
-        let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let _env = EnvGuard::patch(&[("CODEGRAPH_ASCII", Some("1")), ("CODEGRAPH_UNICODE", None)]);
-        assert!(!supports_unicode());
-    }
-
-    #[test]
-    fn codegraph_ascii_takes_precedence_over_codegraph_unicode() {
-        let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let _env = EnvGuard::patch(&[
-            ("CODEGRAPH_ASCII", Some("1")),
-            ("CODEGRAPH_UNICODE", Some("1")),
-        ]);
-        assert!(!supports_unicode());
     }
 
     #[cfg(windows)]
     #[test]
-    fn get_glyphs_returns_ascii_glyphs_on_windows() {
-        let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let _env = EnvGuard::patch(ALL_CLEAR);
-        let g = get_glyphs();
-        assert!(std::ptr::eq(g, &ASCII_GLYPHS));
-        assert_eq!(g.ok, "[OK]");
-        assert_eq!(g.rail, "|");
-        assert_eq!(g.phase_done, "*");
-        assert_eq!(g.dash, "-");
+    fn unicode_is_off_on_windows_by_default() {
+        assert!(!unicode_from(env(&[])));
+        assert!(std::ptr::eq(
+            glyphs_for(unicode_from(env(&[]))),
+            &ASCII_GLYPHS
+        ));
     }
 
-    // Any unix with TERM cleared.
+    // The implementation has no macOS/Linux split beyond TERM.
     #[cfg(not(windows))]
     #[test]
-    fn get_glyphs_returns_unicode_glyphs_on_unix() {
-        let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let _env = EnvGuard::patch(ALL_CLEAR);
-        let g = get_glyphs();
+    fn unicode_is_on_on_unix_by_default() {
+        assert!(unicode_from(env(&[])));
+        let g = glyphs_for(unicode_from(env(&[])));
         assert!(std::ptr::eq(g, &UNICODE_GLYPHS));
         assert_eq!(g.ok, "✓");
         assert_eq!(g.rail, "│");
@@ -248,10 +156,38 @@ mod tests {
         assert_eq!(g.dash, "—");
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn unicode_is_off_on_the_linux_kernel_console() {
+        assert!(!unicode_from(env(&[("TERM", "linux")])));
+    }
+
+    // The env check precedes the platform check, so these hold everywhere.
+    #[test]
+    fn codegraph_unicode_opts_in() {
+        assert!(unicode_from(env(&[("CODEGRAPH_UNICODE", "1")])));
+    }
+
+    #[test]
+    fn codegraph_ascii_opts_out() {
+        assert!(!unicode_from(env(&[("CODEGRAPH_ASCII", "1")])));
+        let g = glyphs_for(false);
+        assert_eq!(g.ok, "[OK]");
+        assert_eq!(g.rail, "|");
+        assert_eq!(g.phase_done, "*");
+        assert_eq!(g.dash, "-");
+    }
+
+    #[test]
+    fn codegraph_ascii_takes_precedence_over_codegraph_unicode() {
+        assert!(!unicode_from(env(&[
+            ("CODEGRAPH_ASCII", "1"),
+            ("CODEGRAPH_UNICODE", "1")
+        ])));
+    }
+
     #[test]
     fn get_glyphs_caches_the_result() {
-        let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let _env = EnvGuard::patch(ALL_CLEAR);
         assert!(std::ptr::eq(get_glyphs(), get_glyphs()));
     }
 

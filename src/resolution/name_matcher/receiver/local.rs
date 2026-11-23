@@ -223,15 +223,15 @@ fn infer_php_assigned_property_type(
 
     for index in (0..=assignment_index).rev() {
         let line = lines.get(index).unwrap_or("");
-        if line.len() <= MAX_SOURCE_LINE_BYTES {
-            if let Some(inferred) = patterns.iter().find_map(|pattern| {
+        if line.len() <= MAX_SOURCE_LINE_BYTES
+            && let Some(inferred) = patterns.iter().find_map(|pattern| {
                 pattern
                     .captures(line)
                     .and_then(|captures| captures.get(1))
                     .and_then(|capture| normalize_inferred_type_name(capture.as_str()))
-            }) {
-                return Some(inferred);
-            }
+            })
+        {
+            return Some(inferred);
         }
         if line.contains("function") {
             break;
@@ -259,27 +259,25 @@ pub(in crate::resolution::name_matcher) fn infer_local_receiver_type(
     let mut scan_receiver = receiver_name;
     let mut component_scoped = false;
     let mut php_property = false;
-    if matches!(reference.language.as_str(), "cfml" | "cfscript") {
-        if let Some((scope, name)) = receiver_name.split_once('.') {
-            if matches!(
-                scope.to_ascii_lowercase().as_str(),
-                "variables" | "this" | "local" | "arguments"
-            ) {
-                scan_receiver = name;
-                component_scoped =
-                    scope.eq_ignore_ascii_case("variables") || scope.eq_ignore_ascii_case("this");
-            }
-        }
+    if matches!(reference.language.as_str(), "cfml" | "cfscript")
+        && let Some((scope, name)) = receiver_name.split_once('.')
+        && matches!(
+            scope.to_ascii_lowercase().as_str(),
+            "variables" | "this" | "local" | "arguments"
+        )
+    {
+        scan_receiver = name;
+        component_scoped =
+            scope.eq_ignore_ascii_case("variables") || scope.eq_ignore_ascii_case("this");
     }
 
-    if reference.language == Language::Php {
-        if let Some(property) = receiver_name.strip_prefix("this->") {
-            if !property.contains("->") {
-                scan_receiver = property;
-                component_scoped = true;
-                php_property = true;
-            }
-        }
+    if reference.language == Language::Php
+        && let Some(property) = receiver_name.strip_prefix("this->")
+        && !property.contains("->")
+    {
+        scan_receiver = property;
+        component_scoped = true;
+        php_property = true;
     }
 
     let patterns = if php_property {

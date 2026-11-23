@@ -243,10 +243,9 @@ fn find_covering_function_node<'t>(
         cur = n.parent();
     }
     let mut cursor = node.walk();
-    let fallback = node
-        .named_children(&mut cursor)
-        .find(|c| IR_FUNCTION_NODE_KINDS.contains(&c.kind()));
-    fallback
+
+    node.named_children(&mut cursor)
+        .find(|c| IR_FUNCTION_NODE_KINDS.contains(&c.kind()))
 }
 
 // =============================================================================

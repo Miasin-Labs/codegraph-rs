@@ -44,10 +44,10 @@ fn collect_decorator_names(node: SyntaxNode<'_>, source: &str) -> Option<Vec<Str
         let Some(child) = node.named_child(i) else {
             continue;
         };
-        if child.kind() == "decorator" {
-            if let Some(name) = decorator_name(child, source) {
-                names.push(name);
-            }
+        if child.kind() == "decorator"
+            && let Some(name) = decorator_name(child, source)
+        {
+            names.push(name);
         }
     }
 

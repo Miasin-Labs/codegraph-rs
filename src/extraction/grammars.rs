@@ -480,14 +480,15 @@ pub fn detect_language_with_overrides(
     };
     if let Some(lang) = language_for_extension_with_overrides(&ext, overrides) {
         // .h files could be C, C++, or Objective-C — check source content.
-        if lang == Language::C && ext == ".h" {
-            if let Some(source) = source {
-                if looks_like_cpp(source) {
-                    return Language::Cpp;
-                }
-                if looks_like_objc(source) {
-                    return Language::Objc;
-                }
+        if lang == Language::C
+            && ext == ".h"
+            && let Some(source) = source
+        {
+            if looks_like_cpp(source) {
+                return Language::Cpp;
+            }
+            if looks_like_objc(source) {
+                return Language::Objc;
             }
         }
         return lang;

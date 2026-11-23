@@ -40,13 +40,14 @@ pub(crate) fn cmd_install(
         return;
     }
 
-    if let Some(loc) = &location {
-        if loc != "global" && loc != "local" {
-            error_msg(&format!(
-                "--location must be \"global\" or \"local\" (got \"{loc}\")."
-            ));
-            process::exit(1);
-        }
+    if let Some(loc) = &location
+        && loc != "global"
+        && loc != "local"
+    {
+        error_msg(&format!(
+            "--location must be \"global\" or \"local\" (got \"{loc}\")."
+        ));
+        process::exit(1);
     }
 
     // Commander's `--no-permissions` makes `opts.permissions === false`;
@@ -90,13 +91,14 @@ pub(crate) fn cmd_install(
 /// `--target` subset). Prompts global-vs-local when not given. Does NOT
 /// delete the `.codegraph/` index — that's `codegraph uninit`.
 pub(crate) fn cmd_uninstall(target: Option<String>, location: Option<String>, yes: bool) {
-    if let Some(loc) = &location {
-        if loc != "global" && loc != "local" {
-            error_msg(&format!(
-                "--location must be \"global\" or \"local\" (got \"{loc}\")."
-            ));
-            process::exit(1);
-        }
+    if let Some(loc) = &location
+        && loc != "global"
+        && loc != "local"
+    {
+        error_msg(&format!(
+            "--location must be \"global\" or \"local\" (got \"{loc}\")."
+        ));
+        process::exit(1);
     }
 
     let opts = RunUninstallerOptions {

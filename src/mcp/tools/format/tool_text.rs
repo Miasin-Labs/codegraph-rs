@@ -30,10 +30,10 @@ impl ToolHandler {
                 node.file_path,
                 location
             ));
-            if let Some(sig) = &node.signature {
-                if !sig.is_empty() {
-                    lines.push(format!("  `{sig}`"));
-                }
+            if let Some(sig) = &node.signature
+                && !sig.is_empty()
+            {
+                lines.push(format!("  `{sig}`"));
             }
         }
 
@@ -134,18 +134,19 @@ impl ToolHandler {
             format!("**Location:** {}{}", node.file_path, location),
         ];
 
-        if let Some(sig) = &node.signature {
-            if !sig.is_empty() {
-                lines.push(format!("**Signature:** `{sig}`"));
-            }
+        if let Some(sig) = &node.signature
+            && !sig.is_empty()
+        {
+            lines.push(format!("**Signature:** `{sig}`"));
         }
 
         // Only include docstring if it's short and useful
-        if let Some(doc) = &node.docstring {
-            if !doc.is_empty() && doc.chars().count() < 200 {
-                lines.push(String::new());
-                lines.push(doc.clone());
-            }
+        if let Some(doc) = &node.docstring
+            && !doc.is_empty()
+            && doc.chars().count() < 200
+        {
+            lines.push(String::new());
+            lines.push(doc.clone());
         }
 
         if let Some(outline) = outline {

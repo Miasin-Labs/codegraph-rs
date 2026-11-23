@@ -388,19 +388,19 @@ impl<'a> Program<'a> {
             .map(|call| (unit, call.target))
             .collect();
         for op in &self.functions[id as usize].ir.body {
-            if let IrOp::Call { callee, .. } = op {
-                if let Some(target) = self.by_path_within(unit, row, callee) {
-                    out.push((unit, target));
-                }
+            if let IrOp::Call { callee, .. } = op
+                && let Some(target) = self.by_path_within(unit, row, callee)
+            {
+                out.push((unit, target));
             }
         }
         if linking == Linking::ByName {
             let file = &self.units[unit].fns.fns[row].file;
             for op in &self.functions[id as usize].ir.body {
-                if let IrOp::Call { callee, .. } = op {
-                    if let Some(found) = self.by_name_elsewhere(unit, file, callee) {
-                        out.push(found);
-                    }
+                if let IrOp::Call { callee, .. } = op
+                    && let Some(found) = self.by_name_elsewhere(unit, file, callee)
+                {
+                    out.push(found);
                 }
             }
         }
@@ -523,10 +523,11 @@ impl<'a> Program<'a> {
                 .iter()
                 .filter_map(|call| self.id_of(unit, call.target))
                 .collect();
-            if targets.is_empty() && chosen.is_empty() {
-                if let Some(target) = self.by_path_within(unit, row, callee) {
-                    targets.extend(self.id_of(unit, target));
-                }
+            if targets.is_empty()
+                && chosen.is_empty()
+                && let Some(target) = self.by_path_within(unit, row, callee)
+            {
+                targets.extend(self.id_of(unit, target));
             }
             if targets.is_empty() && linking == Linking::ByName {
                 let file = &self.units[unit].fns.fns[row].file;
@@ -658,10 +659,10 @@ fn function_node<'t>(root: Node<'t>, row: &FnRow) -> Option<Node<'t>> {
             node = node.parent()?;
         }
     };
-    if let (Some(start), Some(end)) = (row.start_byte, row.end_byte) {
-        if let Some(found) = root.descendant_for_byte_range(start, end).and_then(climb) {
-            return Some(found);
-        }
+    if let (Some(start), Some(end)) = (row.start_byte, row.end_byte)
+        && let Some(found) = root.descendant_for_byte_range(start, end).and_then(climb)
+    {
+        return Some(found);
     }
     let point = tree_sitter::Point {
         row: line,

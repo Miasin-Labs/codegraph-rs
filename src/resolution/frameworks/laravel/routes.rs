@@ -168,10 +168,10 @@ pub(super) fn extract(file: &str, source: &str, tree: &Tree) -> FrameworkExtract
 pub(super) fn post_extract(context: &dyn ResolutionContext) -> Vec<Node> {
     let mut queue: Vec<(String, Group)> = Vec::new();
     for file in context.get_all_files() {
-        if is_mount_root(&file) {
-            if let Some(scan) = scan_file(context, &file, &Group::default()) {
-                queue.extend(scan.mounts);
-            }
+        if is_mount_root(&file)
+            && let Some(scan) = scan_file(context, &file, &Group::default())
+        {
+            queue.extend(scan.mounts);
         }
     }
     let mut route_files: Vec<String> = context

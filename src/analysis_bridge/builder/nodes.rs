@@ -102,21 +102,21 @@ impl NodeInsert<'_> {
         {
             metadata.insert("test".to_string(), "true".to_string());
         }
-        if let Some(set) = self.enrichment.fields.get(aid) {
-            if !self.enrichment.engine_fields.contains_key(aid) {
-                let arr: Vec<&String> = set.iter().collect();
-                metadata.insert("fields".to_string(), serde_json::to_string(&arr)?);
-            }
+        if let Some(set) = self.enrichment.fields.get(aid)
+            && !self.enrichment.engine_fields.contains_key(aid)
+        {
+            let arr: Vec<&String> = set.iter().collect();
+            metadata.insert("fields".to_string(), serde_json::to_string(&arr)?);
         }
         if let Some(set) = self.enrichment.variants.get(aid) {
             let arr: Vec<&String> = set.iter().collect();
             metadata.insert("variants".to_string(), serde_json::to_string(&arr)?);
         }
-        if let Some(set) = self.enrichment.accessed_fields.get(aid) {
-            if !self.enrichment.engine_accessed.contains_key(aid) {
-                let arr: Vec<&String> = set.iter().collect();
-                metadata.insert("accessed_fields".to_string(), serde_json::to_string(&arr)?);
-            }
+        if let Some(set) = self.enrichment.accessed_fields.get(aid)
+            && !self.enrichment.engine_accessed.contains_key(aid)
+        {
+            let arr: Vec<&String> = set.iter().collect();
+            metadata.insert("accessed_fields".to_string(), serde_json::to_string(&arr)?);
         }
         if let Some(set) = self.enrichment.global_reads.get(aid) {
             let arr: Vec<&String> = set.iter().collect();

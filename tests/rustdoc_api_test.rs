@@ -147,7 +147,8 @@ impl Machine {
         )
         .unwrap();
         // The one test of this binary sets it, around the build only.
-        std::env::set_var("CODEGRAPH_DEPS_RUSTDOC_JSON_DIR", &self.json);
+        // SAFETY: the binary's only test, and no task of it runs while the variable changes.
+        unsafe { std::env::set_var("CODEGRAPH_DEPS_RUSTDOC_JSON_DIR", &self.json) };
         build_pending(
             &home,
             &registry,
@@ -157,7 +158,8 @@ impl Machine {
         )
         .await
         .unwrap();
-        std::env::remove_var("CODEGRAPH_DEPS_RUSTDOC_JSON_DIR");
+        // SAFETY: the binary's only test, and no task of it runs while the variable changes.
+        unsafe { std::env::remove_var("CODEGRAPH_DEPS_RUSTDOC_JSON_DIR") };
         let cg = CodeGraph::open(&self.app, &OpenOptions::default()).unwrap();
         cg.resolve_external(
             ExternalScope::AllUnresolved,

@@ -107,10 +107,10 @@ pub fn render(callable: &RustCallable) -> HarnessText {
     }
     out.push('\n');
     out.push_str("use libfuzzer_sys::fuzz_target;\n");
-    if let Some(import) = &callable.trait_import {
-        if !is_prelude_trait(import) {
-            let _ = writeln!(out, "#[allow(unused_imports)]\nuse {import};");
-        }
+    if let Some(import) = &callable.trait_import
+        && !is_prelude_trait(import)
+    {
+        let _ = writeln!(out, "#[allow(unused_imports)]\nuse {import};");
     }
     out.push('\n');
 

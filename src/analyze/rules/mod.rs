@@ -326,10 +326,10 @@ fn run(
         });
         let semantics = IndexSemantics::new(cg, project)?.with_dependencies(deps);
         let scan = scan(project, &semantics, rules, options);
-        if std::env::var_os("CODEGRAPH_TAINT_TRACE").is_some() {
-            if let Some(stats) = semantics.dependency_stats() {
-                eprintln!("taint: dependency summaries {stats:?}");
-            }
+        if std::env::var_os("CODEGRAPH_TAINT_TRACE").is_some()
+            && let Some(stats) = semantics.dependency_stats()
+        {
+            eprintln!("taint: dependency summaries {stats:?}");
         }
         scan
     };

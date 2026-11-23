@@ -45,15 +45,15 @@ impl FrameworkResolver for ReactResolver {
 
     fn detect(&self, context: &dyn ResolutionContext) -> bool {
         // Check for React in package.json
-        if let Some(package_json) = context.read_file("package.json") {
-            if let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&package_json) {
-                let deps = merged_deps(&pkg);
-                if ["react", "next", "react-native"]
-                    .iter()
-                    .any(|k| deps.contains_key(*k))
-                {
-                    return true;
-                }
+        if let Some(package_json) = context.read_file("package.json")
+            && let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&package_json)
+        {
+            let deps = merged_deps(&pkg);
+            if ["react", "next", "react-native"]
+                .iter()
+                .any(|k| deps.contains_key(*k))
+            {
+                return true;
             }
         }
 
@@ -70,44 +70,43 @@ impl FrameworkResolver for ReactResolver {
         context: &dyn ResolutionContext,
     ) -> Option<ResolvedRef> {
         // Pattern 1: Component references (PascalCase)
-        if is_pascal_case(&reference.reference_name) && !is_built_in_type(&reference.reference_name)
-        {
-            if let Some(result) =
+        if is_pascal_case(&reference.reference_name)
+            && !is_built_in_type(&reference.reference_name)
+            && let Some(result) =
                 resolve_component(&reference.reference_name, &reference.file_path, context)
-            {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 2: Hook references (use*)
-        if reference.reference_name.starts_with("use") && reference.reference_name.len() > 3 {
-            if let Some(result) = resolve_hook(&reference.reference_name, context) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.85,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+        if reference.reference_name.starts_with("use")
+            && reference.reference_name.len() > 3
+            && let Some(result) = resolve_hook(&reference.reference_name, context)
+        {
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.85,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         // Pattern 3: Context references
-        if reference.reference_name.ends_with("Context")
-            || reference.reference_name.ends_with("Provider")
+        if (reference.reference_name.ends_with("Context")
+            || reference.reference_name.ends_with("Provider"))
+            && let Some(result) = resolve_context(&reference.reference_name, context)
         {
-            if let Some(result) = resolve_context(&reference.reference_name, context) {
-                return Some(ResolvedRef {
-                    original: reference.clone(),
-                    target_node_id: result,
-                    confidence: 0.8,
-                    resolved_by: ResolvedBy::Framework,
-                });
-            }
+            return Some(ResolvedRef {
+                original: reference.clone(),
+                target_node_id: result,
+                confidence: 0.8,
+                resolved_by: ResolvedBy::Framework,
+            });
         }
 
         None
@@ -320,30 +319,30 @@ impl FrameworkResolver for ReactResolver {
         // Extract Next.js pages/routes (pages directory convention)
         if file_path.contains("pages/") || file_path.contains("app/") {
             // Default export in pages becomes a route
-            if content.contains("export default") {
-                if let Some(route_path) = file_path_to_route(file_path) {
-                    let idx = content.find("export default").unwrap();
-                    let line_num = line_at(idx);
+            if content.contains("export default")
+                && let Some(route_path) = file_path_to_route(file_path)
+            {
+                let idx = content.find("export default").unwrap();
+                let line_num = line_at(idx);
 
-                    let mut node = Node::new(
-                        format!("route:{file_path}:{route_path}:{line_num}"),
-                        NodeKind::Route,
-                        &route_path,
-                        format!("{file_path}::route:{route_path}"),
-                        file_path,
-                        if file_path.ends_with(".tsx") {
-                            Language::Tsx
-                        } else if file_path.ends_with(".ts") {
-                            Language::Typescript
-                        } else {
-                            Language::Javascript
-                        },
-                        line_num,
-                        line_num,
-                    );
-                    node.updated_at = now;
-                    nodes.push(node);
-                }
+                let mut node = Node::new(
+                    format!("route:{file_path}:{route_path}:{line_num}"),
+                    NodeKind::Route,
+                    &route_path,
+                    format!("{file_path}::route:{route_path}"),
+                    file_path,
+                    if file_path.ends_with(".tsx") {
+                        Language::Tsx
+                    } else if file_path.ends_with(".ts") {
+                        Language::Typescript
+                    } else {
+                        Language::Javascript
+                    },
+                    line_num,
+                    line_num,
+                );
+                node.updated_at = now;
+                nodes.push(node);
             }
         }
 

@@ -150,10 +150,10 @@ impl Builder<'_> {
     }
 
     fn set_canonical(&mut self, item: u32, canonical: String) {
-        if let Some(entry) = self.index.items.get_mut(item as usize) {
-            if entry.canonical.is_empty() {
-                entry.canonical = canonical;
-            }
+        if let Some(entry) = self.index.items.get_mut(item as usize)
+            && entry.canonical.is_empty()
+        {
+            entry.canonical = canonical;
         }
     }
 
@@ -512,10 +512,10 @@ impl Builder<'_> {
             };
             if self.index.types.contains_key(&key) {
                 // A local type whose own list lacks it (rare): attach there.
-                if let Some(index) = self.impl_block(id, Some(&key)) {
-                    if let Some(ty) = self.index.types.get_mut(&key) {
-                        ty.impls.push(index);
-                    }
+                if let Some(index) = self.impl_block(id, Some(&key))
+                    && let Some(ty) = self.index.types.get_mut(&key)
+                {
+                    ty.impls.push(index);
                 }
                 continue;
             }
@@ -609,19 +609,19 @@ impl Builder<'_> {
     fn bounds_of(&self, raw: &RawImpl, name: &str) -> Option<Vec<String>> {
         let mut bounds = Vec::new();
         let mut add = |bound: &RawBound| -> Option<()> {
-            if let RawBound::Trait { path, maybe } = bound {
-                if !maybe {
-                    bounds.push(self.canonical(path.id?)?);
-                }
+            if let RawBound::Trait { path, maybe } = bound
+                && !maybe
+            {
+                bounds.push(self.canonical(path.id?)?);
             }
             Some(())
         };
         for param in &raw.generics.params {
-            if param.name == name {
-                if let super::raw::RawParamKind::Type(param_bounds) = &param.kind {
-                    for bound in param_bounds {
-                        add(bound)?;
-                    }
+            if param.name == name
+                && let super::raw::RawParamKind::Type(param_bounds) = &param.kind
+            {
+                for bound in param_bounds {
+                    add(bound)?;
                 }
             }
         }
@@ -630,11 +630,10 @@ impl Builder<'_> {
                 ty,
                 bounds: predicate_bounds,
             } = predicate
+                && *ty == Ty::Generic(name.to_string())
             {
-                if *ty == Ty::Generic(name.to_string()) {
-                    for bound in predicate_bounds {
-                        add(bound)?;
-                    }
+                for bound in predicate_bounds {
+                    add(bound)?;
                 }
             }
         }

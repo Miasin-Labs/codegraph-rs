@@ -199,11 +199,11 @@ pub(super) fn get_git_visible_files(
     if git_root_resolved != root_resolved {
         // git check-ignore exits 0 if the path IS ignored, 1 if not
         let abs_root = root_resolved.to_string_lossy().into_owned();
-        if let Some(check) = run_git(root_dir, &["check-ignore", "-q", &abs_root], short) {
-            if check.status.success() {
-                // Directory is gitignored by parent repo — fall back to filesystem walk
-                return None;
-            }
+        if let Some(check) = run_git(root_dir, &["check-ignore", "-q", &abs_root], short)
+            && check.status.success()
+        {
+            // Directory is gitignored by parent repo — fall back to filesystem walk
+            return None;
         }
         // Not ignored — safe to use git ls-files
     }
@@ -328,9 +328,6 @@ mod tests {
 
     use super::*;
 
-    /// Serializes `PATH` mutation across the shim-based tests in this process.
-    static PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     fn git(root: &Path, args: &[&str]) {
         let status = codegraph_analysis::git_env::git()
             .args(args)
@@ -408,7 +405,6 @@ mod tests {
 
     #[test]
     fn include_ignored_survives_recurse_submodules_failure_on_old_git() {
-        let _guard = PATH_LOCK.lock().unwrap();
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         build_include_ignored_fixture(root);
@@ -427,23 +423,42 @@ mod tests {
 
         // Under the shim, `-c --recurse-submodules` dies. Without the fallback the
         // whole git-aware scan returns None (silently disabling includeIgnored);
-        // with the fallback dir_b/b.c is still discovered.
+        // with the fallback dir_b/b.c is still discovered. The scan runs in a
+        // copy of this test binary whose PATH starts at the shim: this process's
+        // environment is shared by every test thread and never changes.
         let shim_dir = install_recurse_submodules_shim(root);
-        let original_path = std::env::var_os("PATH");
-        let mut new_path = shim_dir.into_os_string();
-        if let Some(orig) = &original_path {
-            new_path.push(":");
-            new_path.push(orig);
+        let mut path = shim_dir.into_os_string();
+        if let Some(orig) = std::env::var_os("PATH") {
+            path.push(":");
+            path.push(orig);
         }
-        std::env::set_var("PATH", &new_path);
-        let under_shim = get_git_visible_files(root, &config);
-        // Restore PATH before asserting so a panic can't leak the shim.
-        match &original_path {
-            Some(orig) => std::env::set_var("PATH", orig),
-            None => std::env::remove_var("PATH"),
-        }
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--ignored", "--nocapture"])
+            .arg(format!(
+                "{}::scan_under_shim",
+                module_path!().split_once("::").map_or("", |(_, rest)| rest)
+            ))
+            .env("PATH", path)
+            .env(SHIM_ROOT_VAR, root)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "the scan under the shim failed or did not run:\n{stdout}"
+        );
+    }
 
-        let files = under_shim.expect("git-aware scan must survive old-git ls-files failure");
+    const SHIM_ROOT_VAR: &str = "CODEGRAPH_TEST_SHIM_ROOT";
+
+    /// The scan of `include_ignored_survives_recurse_submodules_failure_on_old_git`
+    /// that runs with the shim first on PATH (only from that test).
+    #[test]
+    #[ignore = "run by include_ignored_survives_recurse_submodules_failure_on_old_git"]
+    fn scan_under_shim() {
+        let root = std::path::PathBuf::from(std::env::var_os(SHIM_ROOT_VAR).expect(SHIM_ROOT_VAR));
+        let files = get_git_visible_files(&root, &ProjectConfig::load(&root))
+            .expect("git-aware scan must survive old-git ls-files failure");
         assert!(
             files.iter().any(|f| f == "dir_b/embedded/b.c"),
             "includeIgnored must still work when --recurse-submodules is unsupported: {files:?}"

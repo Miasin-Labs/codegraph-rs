@@ -36,11 +36,11 @@ pub fn redact(input: &str) -> (String, bool) {
     for rule in RULES.iter() {
         // A rule may rewrite a match to itself (an already-masked value), so
         // compare instead of trusting `Cow::Owned` as "changed".
-        if let Cow::Owned(next) = rule.apply(&text) {
-            if next != *text {
-                text = Cow::Owned(next);
-                hit = true;
-            }
+        if let Cow::Owned(next) = rule.apply(&text)
+            && next != *text
+        {
+            text = Cow::Owned(next);
+            hit = true;
         }
     }
     if let Some(masked) = mask_high_entropy(&text) {

@@ -169,15 +169,15 @@ fn cpp_call_result_type(
         return Some(name.as_str().to_string());
     }
 
-    if let Some((receiver, method)) = expression.rsplit_once('.') {
-        if !receiver.chars().any(|ch| matches!(ch, '.' | '(' | ':')) {
-            let receiver_type = infer_cpp_receiver_type(receiver, reference, context)?;
-            return lookup_callee_return_type(
-                &format!("{receiver_type}::{method}"),
-                reference,
-                context,
-            );
-        }
+    if let Some((receiver, method)) = expression.rsplit_once('.')
+        && !receiver.chars().any(|ch| matches!(ch, '.' | '(' | ':'))
+    {
+        let receiver_type = infer_cpp_receiver_type(receiver, reference, context)?;
+        return lookup_callee_return_type(
+            &format!("{receiver_type}::{method}"),
+            reference,
+            context,
+        );
     }
 
     if let Some(return_type) = lookup_callee_return_type(expression, reference, context) {

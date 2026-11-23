@@ -76,10 +76,10 @@ impl RepoLocator {
                 break;
             }
         }
-        if let Some((_, canonical)) = &found {
-            if Some(canonical) == self.home.as_ref() || canonical.parent().is_none() {
-                found = None;
-            }
+        if let Some((_, canonical)) = &found
+            && (Some(canonical) == self.home.as_ref() || canonical.parent().is_none())
+        {
+            found = None;
         }
         for dir in visited {
             self.roots.insert(dir, found.clone());
@@ -101,10 +101,10 @@ fn worktree_main(git_file: &Path) -> Option<PathBuf> {
 /// directory is gone resolves to its parent checkout lexically.
 fn strip_worktree_prefix(rel: &str) -> &str {
     for dir in WORKTREE_DIRS {
-        if let Some(rest) = rel.strip_prefix(dir) {
-            if let Some((_, inner)) = rest.split_once('/') {
-                return inner;
-            }
+        if let Some(rest) = rel.strip_prefix(dir)
+            && let Some((_, inner)) = rest.split_once('/')
+        {
+            return inner;
         }
     }
     rel

@@ -9,22 +9,16 @@ impl ReferenceResolver {
             .iter()
             .map(|resolved_ref| {
                 let mut kind = resolved_ref.original.reference_kind;
-                if kind == EdgeKind::Extends {
-                    if let Some(target_node) = self.get_node_by_id(&resolved_ref.target_node_id) {
-                        if target_node.kind == NodeKind::Interface
-                            || target_node.kind == NodeKind::Protocol
-                        {
-                            if let Some(source_node) =
-                                self.get_node_by_id(&resolved_ref.original.from_node_id)
-                            {
-                                if source_node.kind != NodeKind::Interface
-                                    && source_node.kind != NodeKind::Protocol
-                                {
-                                    kind = EdgeKind::Implements;
-                                }
-                            }
-                        }
-                    }
+                if kind == EdgeKind::Extends
+                    && let Some(target_node) = self.get_node_by_id(&resolved_ref.target_node_id)
+                    && (target_node.kind == NodeKind::Interface
+                        || target_node.kind == NodeKind::Protocol)
+                    && let Some(source_node) =
+                        self.get_node_by_id(&resolved_ref.original.from_node_id)
+                    && source_node.kind != NodeKind::Interface
+                    && source_node.kind != NodeKind::Protocol
+                {
+                    kind = EdgeKind::Implements;
                 }
                 // A call that names how it dispatches (Eloquent forwarding
                 // `Model::find()` to the model's query) runs on the class
@@ -34,15 +28,14 @@ impl ReferenceResolver {
                     .metadata
                     .as_ref()
                     .is_some_and(|metadata| metadata.contains_key("dispatch"));
-                if kind == EdgeKind::Calls && !dispatched {
-                    if let Some(target_node) = self.get_node_by_id(&resolved_ref.target_node_id) {
-                        if target_node.kind == NodeKind::Class
-                            || target_node.kind == NodeKind::Struct
-                            || target_node.kind == NodeKind::Union
-                        {
-                            kind = EdgeKind::Instantiates;
-                        }
-                    }
+                if kind == EdgeKind::Calls
+                    && !dispatched
+                    && let Some(target_node) = self.get_node_by_id(&resolved_ref.target_node_id)
+                    && (target_node.kind == NodeKind::Class
+                        || target_node.kind == NodeKind::Struct
+                        || target_node.kind == NodeKind::Union)
+                {
+                    kind = EdgeKind::Instantiates;
                 }
 
                 let mut metadata = resolved_ref.original.metadata.clone().unwrap_or_default();

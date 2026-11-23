@@ -356,12 +356,11 @@ impl<'a> TreeSitterExtractor<'a> {
         else if (node_type == "property_signature" || node_type == "method_signature")
             && self.is_inside_class_like_node()
             && is_type_annotation_language(self.language)
+            && let Some(parent_id) = self.node_stack.last().cloned()
         {
-            if let Some(parent_id) = self.node_stack.last().cloned() {
-                self.extract_type_annotations(node, &parent_id);
-            }
-            // don't skip_children — nested signatures still need traversal
+            self.extract_type_annotations(node, &parent_id);
         }
+        // don't skip_children — nested signatures still need traversal
 
         // Visit children (unless the extract method already visited them)
         if !skip_children {

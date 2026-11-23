@@ -24,10 +24,10 @@ pub(super) fn plan(req: &SourceFilesRequest<'_>) -> Plan {
             }
         }
     }
-    if held_paths.len() == req.ranked.sorted_files.len() {
-        if let Some(first) = req.ranked.sorted_files.first() {
-            held_paths.remove(first);
-        }
+    if held_paths.len() == req.ranked.sorted_files.len()
+        && let Some(first) = req.ranked.sorted_files.first()
+    {
+        held_paths.remove(first);
     }
     let back_references = req.prior.map_or_else(Vec::new, |prior| {
         req.ranked

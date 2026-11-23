@@ -215,20 +215,22 @@ pub(super) fn scan(source: &str, max_headings: usize) -> Scan {
         }
 
         if let Some(fence) = &open {
-            if let Some((marker, len, rest)) = fence_marker(text) {
-                if marker == fence.marker && len >= fence.len && rest.trim().is_empty() {
-                    let fence = open.take().expect("open fence");
-                    scan.fences.push(Fence {
-                        info: fence.info,
-                        open_line: fence.open_line,
-                        close_line: line_no,
-                        first_line: fence.open_line + 1,
-                        content: fence.content_start..line_start.max(fence.content_start),
-                        indent: fence.indent,
-                    });
-                    previous = None;
-                    previous_blank = true;
-                }
+            if let Some((marker, len, rest)) = fence_marker(text)
+                && marker == fence.marker
+                && len >= fence.len
+                && rest.trim().is_empty()
+            {
+                let fence = open.take().expect("open fence");
+                scan.fences.push(Fence {
+                    info: fence.info,
+                    open_line: fence.open_line,
+                    close_line: line_no,
+                    first_line: fence.open_line + 1,
+                    content: fence.content_start..line_start.max(fence.content_start),
+                    indent: fence.indent,
+                });
+                previous = None;
+                previous_blank = true;
             }
             continue;
         }
@@ -241,19 +243,19 @@ pub(super) fn scan(source: &str, max_headings: usize) -> Scan {
             continue;
         }
 
-        if let Some((marker, len, rest)) = fence_marker(text) {
-            if marker == b'~' || !rest.contains('`') {
-                open = Some(OpenFence {
-                    marker,
-                    len,
-                    indent,
-                    info: rest.trim().to_string(),
-                    open_line: line_no,
-                    content_start: offset.min(source.len()),
-                });
-                previous = None;
-                continue;
-            }
+        if let Some((marker, len, rest)) = fence_marker(text)
+            && (marker == b'~' || !rest.contains('`'))
+        {
+            open = Some(OpenFence {
+                marker,
+                len,
+                indent,
+                info: rest.trim().to_string(),
+                open_line: line_no,
+                content_start: offset.min(source.len()),
+            });
+            previous = None;
+            continue;
         }
 
         if text.starts_with("<!--") && !text.contains("-->") {

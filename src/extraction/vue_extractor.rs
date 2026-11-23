@@ -278,10 +278,10 @@ impl<'a> VueExtractor<'a> {
         // Offset edges (they reference line numbers)
         for mut edge in result.edges {
             // Line 0 means "unknown" and is not offset.
-            if let Some(line) = edge.line {
-                if line != 0 {
-                    edge.line = Some(line + block.start_line);
-                }
+            if let Some(line) = edge.line
+                && line != 0
+            {
+                edge.line = Some(line + block.start_line);
             }
             self.edges.push(edge);
         }
@@ -297,10 +297,10 @@ impl<'a> VueExtractor<'a> {
         // Carry over errors
         for mut error in result.errors {
             // Line 0 means "unknown" and is not offset.
-            if let Some(line) = error.line {
-                if line != 0 {
-                    error.line = Some(line + block.start_line);
-                }
+            if let Some(line) = error.line
+                && line != 0
+            {
+                error.line = Some(line + block.start_line);
             }
             self.errors.push(error);
         }

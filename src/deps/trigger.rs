@@ -161,11 +161,11 @@ pub fn queue_reresolution_with(
             }
         }
     }
-    if let Some(first) = first {
-        if let Some(at) = roots.iter().position(|root| root == first) {
-            let root = roots.remove(at);
-            roots.insert(0, root);
-        }
+    if let Some(first) = first
+        && let Some(at) = roots.iter().position(|root| root == first)
+    {
+        let root = roots.remove(at);
+        roots.insert(0, root);
     }
     roots
         .into_iter()

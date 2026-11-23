@@ -1,13 +1,9 @@
 use super::{MCPServer, blue, bold, cyan, dim, error_msg, get_glyphs, process, resolve_serve_path};
 
-pub(crate) async fn cmd_serve(path_arg: Option<&str>, mcp: bool, no_watch: bool) {
+/// `--no-watch` was applied by `main` (CODEGRAPH_NO_WATCH, set before the
+/// runtime started).
+pub(crate) async fn cmd_serve(path_arg: Option<&str>, mcp: bool) {
     let project_path = path_arg.map(resolve_serve_path);
-
-    // Commander sets watch=false when --no-watch is passed. Route it through
-    // the same env-var chokepoint the watcher and MCP server already honor.
-    if no_watch {
-        std::env::set_var("CODEGRAPH_NO_WATCH", "1");
-    }
 
     if mcp {
         let server = MCPServer::new(project_path.map(|p| p.to_string_lossy().to_string()));

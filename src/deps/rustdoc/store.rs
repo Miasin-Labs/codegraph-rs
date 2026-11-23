@@ -96,12 +96,11 @@ pub fn load(dir: &Path, krate: &str) -> Option<Arc<ApiIndex>> {
         .ok()
         .and_then(|m| m.modified().ok());
     modified?;
-    if let Ok(cache) = cache().lock() {
-        if let Some((when, index)) = cache.get(&path) {
-            if *when == modified {
-                return index.clone();
-            }
-        }
+    if let Ok(cache) = cache().lock()
+        && let Some((when, index)) = cache.get(&path)
+        && *when == modified
+    {
+        return index.clone();
     }
     let index = read(&path).map(Arc::new);
     if let Ok(mut cache) = cache().lock() {

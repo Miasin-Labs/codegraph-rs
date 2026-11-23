@@ -46,10 +46,10 @@ pub struct StopResult {
 }
 
 pub fn get_registry_dir() -> PathBuf {
-    if let Some(path) = std::env::var_os("CODEGRAPH_DAEMON_REGISTRY_DIR") {
-        if !path.is_empty() {
-            return PathBuf::from(path);
-        }
+    if let Some(path) = std::env::var_os("CODEGRAPH_DAEMON_REGISTRY_DIR")
+        && !path.is_empty()
+    {
+        return PathBuf::from(path);
     }
     crate::directory::codegraph_home().join("daemons")
 }

@@ -98,10 +98,10 @@ pub fn resolve_workspace_import(import_path: &str, ws: &WorkspacePackages) -> Op
     let best_name = best_name?;
     let dir = ws.by_name.get(best_name).expect("key just found");
     let subpath = &import_path[best_name.len()..]; // '' or '/widgets'
-    if subpath.is_empty() {
-        if let Some(entry) = ws.entry_by_name.get(best_name) {
-            return Some(entry.clone());
-        }
+    if subpath.is_empty()
+        && let Some(entry) = ws.entry_by_name.get(best_name)
+    {
+        return Some(entry.clone());
     }
     Some(collapse_slashes(&format!("{dir}{subpath}")))
 }
@@ -261,20 +261,20 @@ fn read_workspace_globs(project_root: &str) -> Vec<String> {
 
     // package.json `workspaces` (npm / yarn / bun): array, or Yarn's
     // `{ packages: [...], nohoist: [...] }` object form.
-    if let Ok(raw) = fs::read_to_string(Path::new(project_root).join("package.json")) {
-        if let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&raw) {
-            let ws = pkg.get("workspaces");
-            if let Some(arr) = ws.and_then(|w| w.as_array()) {
-                out.extend(arr.iter().filter_map(|w| w.as_str().map(String::from)));
-            } else if let Some(arr) = ws
-                .and_then(|w| w.get("packages"))
-                .and_then(|p| p.as_array())
-            {
-                out.extend(arr.iter().filter_map(|w| w.as_str().map(String::from)));
-            }
+    if let Ok(raw) = fs::read_to_string(Path::new(project_root).join("package.json"))
+        && let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&raw)
+    {
+        let ws = pkg.get("workspaces");
+        if let Some(arr) = ws.and_then(|w| w.as_array()) {
+            out.extend(arr.iter().filter_map(|w| w.as_str().map(String::from)));
+        } else if let Some(arr) = ws
+            .and_then(|w| w.get("packages"))
+            .and_then(|p| p.as_array())
+        {
+            out.extend(arr.iter().filter_map(|w| w.as_str().map(String::from)));
         }
-        // else: invalid package.json — not a workspace root
     }
+    // else: invalid package.json — not a workspace root
 
     // pnpm-workspace.yaml `packages:` list. Parsed with a minimal line
     // scanner so we don't pull in a YAML dependency.

@@ -41,10 +41,11 @@ fn parse_packages(packages: &Map<String, Value>, lockfile: &str, dir: &str) -> V
     // workspace member (entries whose key is not under node_modules).
     let mut declared: HashSet<String> = HashSet::new();
     for (key, entry) in packages {
-        if !key.starts_with("node_modules/") && !key.contains("/node_modules/") {
-            if let Some(obj) = entry.as_object() {
-                declared.extend(declared_dependency_names(obj));
-            }
+        if !key.starts_with("node_modules/")
+            && !key.contains("/node_modules/")
+            && let Some(obj) = entry.as_object()
+        {
+            declared.extend(declared_dependency_names(obj));
         }
     }
 

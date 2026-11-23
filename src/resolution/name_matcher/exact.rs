@@ -38,10 +38,9 @@ pub fn match_by_exact_name(
 
     if candidates.len() > 1
         && (reference.language == Language::Java || reference.language == Language::Kotlin)
+        && let Some(jvm_match) = jvm_scope::match_exact_name(reference, context, &candidates)
     {
-        if let Some(jvm_match) = jvm_scope::match_exact_name(reference, context, &candidates) {
-            return Some(jvm_match);
-        }
+        return Some(jvm_match);
     }
 
     guess_exact(reference, &candidates, context)

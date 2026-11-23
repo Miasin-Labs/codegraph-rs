@@ -325,7 +325,7 @@ impl LanguageModels {
     }
 
     /// Every model of a callable named `name`.
-    pub fn named(&self, name: &str) -> impl Iterator<Item = &Model> {
+    pub fn named(&self, name: &str) -> impl Iterator<Item = &Model> + use<'_> {
         self.by_name
             .get(name)
             .into_iter()

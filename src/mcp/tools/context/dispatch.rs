@@ -36,25 +36,25 @@ impl ToolHandler {
         if let Err(r) = self.validate_optional_path(args.get("projectPath"), "projectPath") {
             return r;
         }
-        if args.contains_key("path") {
-            if let Err(r) = self.validate_optional_path(args.get("path"), "path") {
-                return r;
-            }
+        if args.contains_key("path")
+            && let Err(r) = self.validate_optional_path(args.get("path"), "path")
+        {
+            return r;
         }
-        if args.contains_key("pattern") {
-            if let Err(r) = self.validate_optional_path(args.get("pattern"), "pattern") {
-                return r;
-            }
+        if args.contains_key("pattern")
+            && let Err(r) = self.validate_optional_path(args.get("pattern"), "pattern")
+        {
+            return r;
         }
-        if args.contains_key("graph") {
-            if let Err(r) = self.validate_optional_path(args.get("graph"), "graph") {
-                return r;
-            }
+        if args.contains_key("graph")
+            && let Err(r) = self.validate_optional_path(args.get("graph"), "graph")
+        {
+            return r;
         }
-        if args.contains_key("file") {
-            if let Err(r) = self.validate_optional_path(args.get("file"), "file") {
-                return r;
-            }
+        if args.contains_key("file")
+            && let Err(r) = self.validate_optional_path(args.get("file"), "file")
+        {
+            return r;
         }
 
         let project_path: Option<String> = args

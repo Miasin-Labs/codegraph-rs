@@ -88,12 +88,11 @@ fn lib_root(crate_dir: &Path) -> String {
             in_lib = line == "[lib]";
             continue;
         }
-        if let Some(value) = line.strip_prefix("path").map(str::trim_start) {
-            if in_lib {
-                if let Some(path) = value.strip_prefix('=') {
-                    return path.trim().trim_matches('"').to_string();
-                }
-            }
+        if let Some(value) = line.strip_prefix("path").map(str::trim_start)
+            && in_lib
+            && let Some(path) = value.strip_prefix('=')
+        {
+            return path.trim().trim_matches('"').to_string();
         }
     }
     "src/lib.rs".to_string()

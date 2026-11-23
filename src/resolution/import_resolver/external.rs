@@ -178,12 +178,11 @@ pub(super) fn is_external_import(
     // a monorepo even though they look like bare npm specifiers. Consult the
     // workspace map first so they aren't misclassified as external (#629). The
     // map is None for single-package repos, so this is a no-op there.
-    if let Some(ctx) = context {
-        if let Some(workspaces) = ctx.get_workspace_packages() {
-            if resolve_workspace_import(import_path, workspaces).is_some() {
-                return false;
-            }
-        }
+    if let Some(ctx) = context
+        && let Some(workspaces) = ctx.get_workspace_packages()
+        && resolve_workspace_import(import_path, workspaces).is_some()
+    {
+        return false;
     }
 
     // Common external patterns
@@ -261,10 +260,10 @@ pub(super) fn is_external_import(
         // In-module imports look like `<module-path>/sub/pkg` — local to
         // this project. Without the module-path check we'd flag every
         // cross-package call in a Go monorepo as external (issue #388).
-        if let Some(module) = context.and_then(|c| c.get_go_module()) {
-            if module.matching_root(import_path).is_some() {
-                return false;
-            }
+        if let Some(module) = context.and_then(|c| c.get_go_module())
+            && module.matching_root(import_path).is_some()
+        {
+            return false;
         }
         // `internal/` packages stay local even when go.mod is missing —
         // preserves the pre-#388 escape hatch for repos without a parsed module path.

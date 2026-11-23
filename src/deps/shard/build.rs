@@ -89,14 +89,12 @@ pub async fn build_shard(home: &DepsHome, request: &BuildRequest<'_>) -> BuildOu
 
     let selection = scope::select(key.ecosystem, request.source_dir, &request.limits);
     let dest = home.shard_dir(key);
-    if !request.force {
-        if let Some(existing) = ShardMeta::read(&dest) {
-            if is_up_to_date(&existing, key, &selection, &request.limits)
-                && rustdoc::attach::up_to_date(&existing.api, key, request.source_dir)
-            {
-                return BuildOutcome::UpToDate(existing);
-            }
-        }
+    if !request.force
+        && let Some(existing) = ShardMeta::read(&dest)
+        && is_up_to_date(&existing, key, &selection, &request.limits)
+        && rustdoc::attach::up_to_date(&existing.api, key, request.source_dir)
+    {
+        return BuildOutcome::UpToDate(existing);
     }
     if selection.files.is_empty() {
         return BuildOutcome::NoSources;

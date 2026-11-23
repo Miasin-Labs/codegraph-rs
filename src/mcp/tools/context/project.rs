@@ -45,10 +45,10 @@ impl ToolHandler {
         // a real project must still be allowed to resolve UP to its
         // .codegraph/ root below (issue #238).
         let pp = Path::new(project_path);
-        if pp.exists() {
-            if let Some(path_error) = validate_project_path(pp) {
-                return Err(CodeGraphError::other(path_error));
-            }
+        if pp.exists()
+            && let Some(path_error) = validate_project_path(pp)
+        {
+            return Err(CodeGraphError::other(path_error));
         }
 
         // Walk up parent directories to find nearest .codegraph/
@@ -62,10 +62,10 @@ impl ToolHandler {
         // default instance rather than opening a SECOND connection to the same
         // DB (issue #238). Deliberately not cached under projectPath — the
         // server owns and closes the default instance.
-        if let Some(cg) = &*self.cg.borrow() {
-            if cg.get_project_root() == resolved_root.as_path() {
-                return Ok(Rc::clone(cg));
-            }
+        if let Some(cg) = &*self.cg.borrow()
+            && cg.get_project_root() == resolved_root.as_path()
+        {
+            return Ok(Rc::clone(cg));
         }
 
         // Check if we already have this resolved root cached (different path,

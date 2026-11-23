@@ -224,10 +224,10 @@ fn read_session(
             cwd: Some(s.directory.clone()),
             ..Default::default()
         };
-        if let Some(input) = r.get::<_, Option<String>>(5)? {
-            if let Ok(value) = serde_json::from_str::<Value>(&input) {
-                fill_from_input(&mut raw, &value);
-            }
+        if let Some(input) = r.get::<_, Option<String>>(5)?
+            && let Ok(value) = serde_json::from_str::<Value>(&input)
+        {
+            fill_from_input(&mut raw, &value);
         }
         let output_bytes = r.get::<_, Option<i64>>(6)?.unwrap_or(0).max(0) as u64;
         let exit_code = r.get::<_, Option<i64>>(7).ok().flatten();

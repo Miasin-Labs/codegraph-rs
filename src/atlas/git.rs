@@ -114,10 +114,10 @@ impl GitDirs {
     /// Main checkout of a non-bare repository (the parent of its `.git`),
     /// else the shared git dir itself.
     fn repo_root(&self) -> PathBuf {
-        if self.common_dir.file_name() == Some(std::ffi::OsStr::new(".git")) {
-            if let Some(parent) = self.common_dir.parent() {
-                return parent.to_path_buf();
-            }
+        if self.common_dir.file_name() == Some(std::ffi::OsStr::new(".git"))
+            && let Some(parent) = self.common_dir.parent()
+        {
+            return parent.to_path_buf();
         }
         self.common_dir.clone()
     }

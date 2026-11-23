@@ -91,10 +91,10 @@ impl GraphQueryManager {
                 .queries
                 .get_outgoing_edges(node_id, Some(&[kind]), None)?;
             for edge in type_edges {
-                if let Some(type_node) = self.queries.get_node_by_id(&edge.target)? {
-                    if !types.iter().any(|t| t.id == type_node.id) {
-                        types.push(type_node);
-                    }
+                if let Some(type_node) = self.queries.get_node_by_id(&edge.target)?
+                    && !types.iter().any(|t| t.id == type_node.id)
+                {
+                    types.push(type_node);
                 }
             }
         }
@@ -145,11 +145,11 @@ impl GraphQueryManager {
                 .get_outgoing_edges(&file_node.id, Some(&[EdgeKind::Imports]), None)?;
 
         for edge in import_edges {
-            if let Some(target_node) = self.queries.get_node_by_id(&edge.target)? {
-                if target_node.file_path != file_path && seen.insert(target_node.file_path.clone())
-                {
-                    dependencies.push(target_node.file_path);
-                }
+            if let Some(target_node) = self.queries.get_node_by_id(&edge.target)?
+                && target_node.file_path != file_path
+                && seen.insert(target_node.file_path.clone())
+            {
+                dependencies.push(target_node.file_path);
             }
         }
 

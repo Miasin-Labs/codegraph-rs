@@ -259,10 +259,10 @@ impl<'a> AstroExtractor<'a> {
                 })
                 .collect();
             let without_complete = EXPR_RE.replace_all(line, "");
-            if let Some(open) = OPEN_EXPR_RE.captures(&without_complete) {
-                if let Some(text) = open.get(1) {
-                    expressions.push((text.as_str(), line.rfind('{').unwrap_or(0)));
-                }
+            if let Some(open) = OPEN_EXPR_RE.captures(&without_complete)
+                && let Some(text) = open.get(1)
+            {
+                expressions.push((text.as_str(), line.rfind('{').unwrap_or(0)));
             }
             for (expression, offset) in expressions {
                 for call in CALL_RE.captures_iter(expression) {

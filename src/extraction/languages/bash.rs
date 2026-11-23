@@ -143,20 +143,20 @@ impl LanguageExtractor for BashExtractor {
                 ..Default::default()
             },
         );
-        if imp.is_some() {
-            if let Some(parent_id) = ctx.node_stack().last().cloned() {
-                ctx.add_unresolved_reference(UnresolvedReference {
-                    from_node_id: parent_id,
-                    reference_name: path,
-                    reference_kind: EdgeKind::Imports,
-                    line: node.start_position().row as u32 + 1,
-                    column: node.start_position().column as u32,
-                    file_path: None,
-                    language: None,
-                    candidates: None,
-                    metadata: None,
-                });
-            }
+        if imp.is_some()
+            && let Some(parent_id) = ctx.node_stack().last().cloned()
+        {
+            ctx.add_unresolved_reference(UnresolvedReference {
+                from_node_id: parent_id,
+                reference_name: path,
+                reference_kind: EdgeKind::Imports,
+                line: node.start_position().row as u32 + 1,
+                column: node.start_position().column as u32,
+                file_path: None,
+                language: None,
+                candidates: None,
+                metadata: None,
+            });
         }
         true
     }

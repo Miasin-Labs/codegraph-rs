@@ -100,10 +100,10 @@ fn no_atlas_hint() -> String {
 /// A project by path (the nearest registered root at or above it) or name.
 fn resolve(atlas: &Atlas, arg: &str) -> Result<Project, String> {
     let path = resolve_absolute(Some(arg));
-    if path.exists() {
-        if let Some(project) = atlas.project_for_path(&path).map_err(|e| e.to_string())? {
-            return Ok(project);
-        }
+    if path.exists()
+        && let Some(project) = atlas.project_for_path(&path).map_err(|e| e.to_string())?
+    {
+        return Ok(project);
     }
     let mut named = atlas.projects_named(arg).map_err(|e| e.to_string())?;
     match named.len() {
@@ -556,10 +556,11 @@ fn git_line(p: &Project) -> String {
         if let Some(repo) = &p.repo_root {
             parts.push(format!("worktree of {}", short_path(repo)));
         }
-    } else if p.checkout_root.is_some() && !p.is_checkout() {
-        if let Some(checkout) = &p.checkout_root {
-            parts.push(format!("inside checkout {}", short_path(checkout)));
-        }
+    } else if p.checkout_root.is_some()
+        && !p.is_checkout()
+        && let Some(checkout) = &p.checkout_root
+    {
+        parts.push(format!("inside checkout {}", short_path(checkout)));
     }
     parts.join(" · ")
 }

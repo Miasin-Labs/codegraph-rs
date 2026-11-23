@@ -180,10 +180,10 @@ pub(super) fn run_files(
             .chain(&rule_marks.sources)
             .chain(&rule_marks.sanitizers);
         for m in marked {
-            if let Some(candidate) = m.candidate {
-                if seen.insert(candidate) {
-                    seeds.push(candidate);
-                }
+            if let Some(candidate) = m.candidate
+                && seen.insert(candidate)
+            {
+                seeds.push(candidate);
             }
             marked_files.insert(m.file);
         }
@@ -419,10 +419,10 @@ fn collect_marks(
                 ) else {
                     continue;
                 };
-                if let Some(candidate) = candidate_of(table, file_index, file, &from) {
-                    if candidate_of(table, file_index, file, &to) == Some(candidate) {
-                        marks.propagators.push((from, to, file_index, candidate));
-                    }
+                if let Some(candidate) = candidate_of(table, file_index, file, &from)
+                    && candidate_of(table, file_index, file, &to) == Some(candidate)
+                {
+                    marks.propagators.push((from, to, file_index, candidate));
                 }
             }
         }

@@ -332,10 +332,10 @@ impl FrameworkResolver for TauriBridgeResolver {
             return true;
         }
         // Fallback 1: root package.json depends on @tauri-apps/api.
-        if let Some(pkg) = context.read_file("package.json") {
-            if pkg.contains("\"@tauri-apps/api\"") {
-                return true;
-            }
+        if let Some(pkg) = context.read_file("package.json")
+            && pkg.contains("\"@tauri-apps/api\"")
+        {
+            return true;
         }
         // Fallback 2 (definitive for monorepos): any tracked Rust file uses
         // tauri::command.
@@ -343,10 +343,10 @@ impl FrameworkResolver for TauriBridgeResolver {
             if !f.ends_with(".rs") {
                 continue;
             }
-            if let Some(src) = context.read_file(f) {
-                if src.contains("tauri::command") {
-                    return true;
-                }
+            if let Some(src) = context.read_file(f)
+                && src.contains("tauri::command")
+            {
+                return true;
             }
         }
         false

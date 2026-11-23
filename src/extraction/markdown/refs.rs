@@ -141,13 +141,14 @@ fn is_placeholder(name: &str) -> bool {
 pub(super) fn find_references(source: &str, file_path: &str, own_rfc: Option<u32>) -> Vec<Found> {
     let mut found = Vec::new();
     let rfc = |number: &str, offset: usize, found: &mut Vec<Found>| {
-        if let Ok(number) = number.parse::<u32>() {
-            if number > 0 && Some(number) != own_rfc {
-                found.push(Found {
-                    name: format!("{RFC_PREFIX}{number}"),
-                    offset,
-                });
-            }
+        if let Ok(number) = number.parse::<u32>()
+            && number > 0
+            && Some(number) != own_rfc
+        {
+            found.push(Found {
+                name: format!("{RFC_PREFIX}{number}"),
+                offset,
+            });
         }
     };
     for caps in RFC_TEXT.captures_iter(source) {

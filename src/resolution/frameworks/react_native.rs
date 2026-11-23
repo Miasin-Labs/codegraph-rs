@@ -490,29 +490,27 @@ impl FrameworkResolver for ReactNativeBridgeResolver {
         static TURBO_RE: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"TurboModuleRegistry\.(?:get|getEnforcing)\s*<").unwrap());
 
-        if let Some(pkg) = context.read_file("package.json") {
-            if PKG_RE.is_match(&pkg) {
-                return true;
-            }
+        if let Some(pkg) = context.read_file("package.json")
+            && PKG_RE.is_match(&pkg)
+        {
+            return true;
         }
         // Fallback: scan a small number of files for the macro markers — only
         // looking at the first ones returned by get_all_files to keep detect()
         // fast on huge repos.
         let files = context.get_all_files();
         for f in files.iter().take(200) {
-            if f.ends_with(".mm") || f.ends_with(".m") {
-                if let Some(src) = context.read_file(f) {
-                    if OBJC_RE.is_match(&src) {
-                        return true;
-                    }
-                }
+            if (f.ends_with(".mm") || f.ends_with(".m"))
+                && let Some(src) = context.read_file(f)
+                && OBJC_RE.is_match(&src)
+            {
+                return true;
             }
-            if f.ends_with(".ts") || f.ends_with(".tsx") {
-                if let Some(src) = context.read_file(f) {
-                    if TURBO_RE.is_match(&src) {
-                        return true;
-                    }
-                }
+            if (f.ends_with(".ts") || f.ends_with(".tsx"))
+                && let Some(src) = context.read_file(f)
+                && TURBO_RE.is_match(&src)
+            {
+                return true;
             }
         }
         false

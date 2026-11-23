@@ -201,10 +201,11 @@ pub fn suite_spec(lang: &CodeqlLanguage, suite: &str) -> String {
         return format!("codeql/{0}-queries:codeql-suites/{0}-{name}.qls", lang.id);
     }
     let path = Path::new(suite);
-    if !suite.contains(':') && path.exists() {
-        if let Ok(absolute) = path.canonicalize() {
-            return absolute.to_string_lossy().into_owned();
-        }
+    if !suite.contains(':')
+        && path.exists()
+        && let Ok(absolute) = path.canonicalize()
+    {
+        return absolute.to_string_lossy().into_owned();
     }
     suite.to_string()
 }

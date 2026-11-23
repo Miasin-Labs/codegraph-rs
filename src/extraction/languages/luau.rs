@@ -88,11 +88,11 @@ impl LanguageExtractor for LuauExtractor {
             .iter()
             .position(|c| c.start_byte() == params.start_byte());
         let ret = idx.and_then(|i| kids.get(i + 1));
-        if let Some(ret) = ret {
-            if ret.kind() != "block" {
-                sig.push_str(": ");
-                sig.push_str(get_node_text(*ret, source));
-            }
+        if let Some(ret) = ret
+            && ret.kind() != "block"
+        {
+            sig.push_str(": ");
+            sig.push_str(get_node_text(*ret, source));
         }
         Some(sig)
     }

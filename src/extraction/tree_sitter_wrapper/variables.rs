@@ -59,11 +59,11 @@ impl<'a> TreeSitterExtractor<'a> {
                 }
                 let name = get_node_text(name_node, self.source).to_string();
                 // Arrow functions / function expressions: extract as function instead of variable
-                if let Some(value) = value_node {
-                    if value.kind() == "arrow_function" || value.kind() == "function_expression" {
-                        self.extract_function(value, None);
-                        continue;
-                    }
+                if let Some(value) = value_node
+                    && (value.kind() == "arrow_function" || value.kind() == "function_expression")
+                {
+                    self.extract_function(value, None);
+                    continue;
                 }
 
                 // Capture first 100 chars of initializer for context (stored in signature for searchability)
@@ -113,19 +113,16 @@ impl<'a> TreeSitterExtractor<'a> {
                 // call whose returned object we extract method-by-method below (walking
                 // the whole call would re-visit those method arrows and mis-attribute
                 // their inner calls to the file/module scope).
-                if let Some(value) = value_node {
-                    if value.kind() != "object"
-                        && value.kind() != "object_expression"
-                        && !(extract_object_methods && value.kind() == "call_expression")
-                    {
-                        self.visit_function_body(value, "");
-                    }
+                if let Some(value) = value_node
+                    && value.kind() != "object"
+                    && value.kind() != "object_expression"
+                    && !(extract_object_methods && value.kind() == "call_expression")
+                {
+                    self.visit_function_body(value, "");
                 }
 
-                if extract_object_methods {
-                    if let Some(obj) = object_of_fns {
-                        self.extract_object_literal_functions(obj);
-                    }
+                if extract_object_methods && let Some(obj) = object_of_fns {
+                    self.extract_object_literal_functions(obj);
                 }
             }
         } else if matches!(self.language, Language::Python | Language::Ruby) {
@@ -133,25 +130,24 @@ impl<'a> TreeSitterExtractor<'a> {
             let left = get_child_by_field(node, "left").or_else(|| node.named_child(0));
             let right = get_child_by_field(node, "right").or_else(|| node.named_child(1));
 
-            if let Some(left) = left {
-                if left.kind() == "identifier"
-                    || (self.language == Language::Ruby && left.kind() == "constant")
-                {
-                    let name = get_node_text(left, self.source).to_string();
-                    // Python constants are usually UPPER_CASE
-                    let init_sig = right.map(|r| init_signature(get_node_text(r, self.source)));
+            if let Some(left) = left
+                && (left.kind() == "identifier"
+                    || (self.language == Language::Ruby && left.kind() == "constant"))
+            {
+                let name = get_node_text(left, self.source).to_string();
+                // Python constants are usually UPPER_CASE
+                let init_sig = right.map(|r| init_signature(get_node_text(r, self.source)));
 
-                    self.create_node(
-                        kind,
-                        &name,
-                        node,
-                        NodeExtra {
-                            docstring,
-                            signature: init_sig,
-                            ..Default::default()
-                        },
-                    );
-                }
+                self.create_node(
+                    kind,
+                    &name,
+                    node,
+                    NodeExtra {
+                        docstring,
+                        signature: init_sig,
+                        ..Default::default()
+                    },
+                );
             }
         } else if self.language == Language::Go {
             // Go: var_declaration, short_var_declaration, const_declaration.
@@ -176,59 +172,59 @@ impl<'a> TreeSitterExtractor<'a> {
 
             for spec in specs {
                 let name_node = spec.named_child(0);
-                if let Some(name_node) = name_node {
-                    if name_node.kind() == "identifier" {
-                        let name = get_node_text(name_node, self.source).to_string();
-                        let value_node = if spec.named_child_count() > 1 {
-                            spec.named_child(spec.named_child_count() as u32 - 1)
-                        } else {
-                            None
-                        };
-                        let init_sig =
-                            value_node.map(|v| init_signature(get_node_text(v, self.source)));
-                        let spec_kind = if node.kind() == "const_declaration" {
-                            NodeKind::Constant
-                        } else {
-                            NodeKind::Variable
-                        };
-                        // Go export rule = leading uppercase. The is_exported
-                        // hook reads the `name` field, so feed it the SPEC
-                        // (whose `name` field IS the identifier) — NOT the
-                        // declaration node (no `name` field -> always false).
-                        // Recompute per-spec here; do NOT reuse the shared
-                        // declaration-level `is_exported` above (which other
-                        // languages compute off the declaration node).
-                        let spec_exported = ext.is_exported(spec, self.source).unwrap_or(false);
+                if let Some(name_node) = name_node
+                    && name_node.kind() == "identifier"
+                {
+                    let name = get_node_text(name_node, self.source).to_string();
+                    let value_node = if spec.named_child_count() > 1 {
+                        spec.named_child(spec.named_child_count() as u32 - 1)
+                    } else {
+                        None
+                    };
+                    let init_sig =
+                        value_node.map(|v| init_signature(get_node_text(v, self.source)));
+                    let spec_kind = if node.kind() == "const_declaration" {
+                        NodeKind::Constant
+                    } else {
+                        NodeKind::Variable
+                    };
+                    // Go export rule = leading uppercase. The is_exported
+                    // hook reads the `name` field, so feed it the SPEC
+                    // (whose `name` field IS the identifier) — NOT the
+                    // declaration node (no `name` field -> always false).
+                    // Recompute per-spec here; do NOT reuse the shared
+                    // declaration-level `is_exported` above (which other
+                    // languages compute off the declaration node).
+                    let spec_exported = ext.is_exported(spec, self.source).unwrap_or(false);
 
-                        let var_node = self.create_node(
-                            spec_kind,
-                            &name,
-                            spec,
-                            NodeExtra {
-                                docstring: docstring.clone(),
-                                signature: init_sig,
-                                is_exported: Some(spec_exported),
-                                ..Default::default()
-                            },
-                        );
+                    let var_node = self.create_node(
+                        spec_kind,
+                        &name,
+                        spec,
+                        NodeExtra {
+                            docstring: docstring.clone(),
+                            signature: init_sig,
+                            is_exported: Some(spec_exported),
+                            ..Default::default()
+                        },
+                    );
 
-                        // Walk the initializer so composite literals and calls
-                        // in a package-level `var c = pkg.New()` (including a
-                        // grouped `var ( logger = pkg.NewLogger("x") )`) are
-                        // extracted as instantiates/calls dependencies — the
-                        // body walker only covers initializers inside functions,
-                        // not these top-level declarations. Scope the walk to the
-                        // declared symbol so a call inside the initializer
-                        // attributes to the var instead of leaking to the file
-                        // node (which reads as "no caller"), issue #693.
-                        if let Some(value_field) = get_child_by_field(spec, "value") {
-                            if let Some(ref var_node) = var_node {
-                                self.node_stack.push(var_node.id.clone());
-                                self.visit_function_body(value_field, &var_node.id);
-                                self.node_stack.pop();
-                            } else {
-                                self.visit_function_body(value_field, "");
-                            }
+                    // Walk the initializer so composite literals and calls
+                    // in a package-level `var c = pkg.New()` (including a
+                    // grouped `var ( logger = pkg.NewLogger("x") )`) are
+                    // extracted as instantiates/calls dependencies — the
+                    // body walker only covers initializers inside functions,
+                    // not these top-level declarations. Scope the walk to the
+                    // declared symbol so a call inside the initializer
+                    // attributes to the var instead of leaking to the file
+                    // node (which reads as "no caller"), issue #693.
+                    if let Some(value_field) = get_child_by_field(spec, "value") {
+                        if let Some(ref var_node) = var_node {
+                            self.node_stack.push(var_node.id.clone());
+                            self.visit_function_body(value_field, &var_node.id);
+                            self.node_stack.pop();
+                        } else {
+                            self.visit_function_body(value_field, "");
                         }
                     }
                 }

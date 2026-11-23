@@ -156,10 +156,10 @@ fn resolve_registry_handler(
                     && candidate.start_line <= class.end_line
             })
             .collect();
-        if let Some(wanted) = chained.filter(|method| is_class_entry(method)) {
-            if let Some(method) = methods.iter().find(|method| method.name == wanted) {
-                return Some(method.clone());
-            }
+        if let Some(wanted) = chained.filter(|method| is_class_entry(method))
+            && let Some(method) = methods.iter().find(|method| method.name == wanted)
+        {
+            return Some(method.clone());
         }
         return methods
             .iter()
