@@ -219,7 +219,7 @@ fn a_call_into_another_workspace_crate_is_a_caller() {
     );
     write(
         "core/src/lib.rs",
-        "pub fn double(n: u32) -> u32 {\n    n * 2\n}\n",
+        "pub fn double(n: u32) -> u32 {\n    n * 2\n}\n\nmod inner {\n    pub fn triple(n: u32) -> u32 {\n        n * 3\n    }\n}\n\npub use inner::triple;\n",
     );
     write(
         "app/Cargo.toml",
@@ -227,7 +227,7 @@ fn a_call_into_another_workspace_crate_is_a_caller() {
     );
     write(
         "app/src/lib.rs",
-        "pub fn quadruple(n: u32) -> u32 {\n    core_fx::double(core_fx::double(n))\n}\n",
+        "pub fn quadruple(n: u32) -> u32 {\n    core_fx::double(core_fx::double(n))\n}\n\npub fn sextuple(n: u32) -> u32 {\n    core_fx::triple(core_fx::double(n))\n}\n",
     );
     let files = vec!["core/src/lib.rs".to_string(), "app/src/lib.rs".to_string()];
     let outcome = sync(root, &files, &options.mir);
@@ -248,7 +248,10 @@ fn a_call_into_another_workspace_crate_is_a_caller() {
         .collect();
     assert_eq!(
         callers,
-        [("app_fx::quadruple", "app/src/lib.rs", 2)],
+        [
+            ("app_fx::quadruple", "app/src/lib.rs", 2),
+            ("app_fx::sextuple", "app/src/lib.rs", 6)
+        ],
         "{callers:?}"
     );
     let graph = flow(
@@ -260,6 +263,28 @@ fn a_call_into_another_workspace_crate_is_a_caller() {
     .unwrap();
     assert_eq!(graph.calls.len(), 1, "{:?}", graph.calls);
     assert_eq!(graph.calls[0].call_lines, [2, 2]);
+    // A re-exported function is named where it is defined, as its own body is: the name finds it.
+    let graph = flow(
+        root,
+        "app/src/lib.rs",
+        &Selector::Name("sextuple".into()),
+        &options,
+    )
+    .unwrap();
+    let triple = graph
+        .calls
+        .iter()
+        .find(|c| c.name.ends_with("triple"))
+        .expect("triple");
+    assert_eq!(triple.name, "core_fx::inner::triple");
+    let body = flow(
+        root,
+        "core/src/lib.rs",
+        &Selector::Name(triple.name.clone()),
+        &options,
+    )
+    .unwrap();
+    assert_eq!(body.function, "core_fx::inner::triple");
 }
 
 #[test]

@@ -28,7 +28,7 @@ use std::process::{Command, exit};
 
 use rustc_hir::def::DefKind;
 use rustc_hir::{CoroutineDesugaring, CoroutineKind, CoroutineSource};
-use rustc_middle::ty::print::{with_no_trimmed_paths, with_resolve_crate_name};
+use rustc_middle::ty::print::{with_no_trimmed_paths, with_no_visible_paths, with_resolve_crate_name};
 use rustc_middle::ty::{self as mty, TyCtxt};
 use rustc_public::rustc_internal;
 use rustc_span::DesugaringKind;
@@ -864,7 +864,9 @@ impl Cfg<'_, '_> {
             return None;
         }
         let line = tcx.sess.source_map().lookup_char_pos(span.lo()).line;
-        let name = with_resolve_crate_name!(with_no_trimmed_paths!(tcx.def_path_str(id)));
+        // The path it is defined at, as its own crate's bodies are named: another crate's item would
+        // print through its public re-export (`krate::Api` for `krate::m::Api`).
+        let name = with_resolve_crate_name!(with_no_trimmed_paths!(with_no_visible_paths!(tcx.def_path_str(id))));
         Some(obj! {"name" => name, "file" => file.to_string_lossy().into_owned(), "line" => line})
     }
 
