@@ -86,8 +86,8 @@ fn pascal_utypes_fixture_extracts_constants() {
     let constants = filter_kind(&result, NodeKind::Constant);
     assert_eq!(constants.len(), 2);
     let constant_names = names(&constants);
-    assert!(constant_names.contains(&"C_MAX_RETRIES".to_string()));
-    assert!(constant_names.contains(&"C_DEFAULT_NAME".to_string()));
+    assert!(constant_names.iter().any(|i| i == "C_MAX_RETRIES"));
+    assert!(constant_names.iter().any(|i| i == "C_DEFAULT_NAME"));
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn pascal_utypes_fixture_extracts_type_aliases() {
     let result = extract("UTypes.pas", UTYPES_PAS);
 
     let aliases = filter_kind(&result, NodeKind::TypeAlias);
-    assert!(names(&aliases).contains(&"TUserName".to_string()));
+    assert!(names(&aliases).iter().any(|i| i == "TUserName"));
 }
 
 #[test]
@@ -103,13 +103,13 @@ fn pascal_utypes_fixture_extracts_records_as_classes_with_fields() {
     let result = extract("UTypes.pas", UTYPES_PAS);
 
     let classes = filter_kind(&result, NodeKind::Class);
-    assert!(names(&classes).contains(&"TPoint2D".to_string()));
+    assert!(names(&classes).iter().any(|i| i == "TPoint2D"));
 
     // TPoint2D fields
     let fields = filter_kind(&result, NodeKind::Field);
     let field_names = names(&fields);
-    assert!(field_names.contains(&"X".to_string()));
-    assert!(field_names.contains(&"Y".to_string()));
+    assert!(field_names.iter().any(|i| i == "X"));
+    assert!(field_names.iter().any(|i| i == "Y"));
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn pascal_utypes_fixture_extracts_nested_types() {
     let result = extract("UTypes.pas", UTYPES_PAS);
 
     let classes = filter_kind(&result, NodeKind::Class);
-    assert!(names(&classes).contains(&"TAddress".to_string()));
+    assert!(names(&classes).iter().any(|i| i == "TAddress"));
 }
 
 // =============================================================================

@@ -847,8 +847,8 @@ mod tests {
         assert_eq!(&args[..2], ["-A", "clippy::all"]);
         let pos = |flag: &str| args.iter().position(|a| a == flag).unwrap();
         assert!(pos("clippy::correctness") < pos("clippy::empty_docs"));
-        assert!(args.contains(&"unused_must_use".to_string()));
-        assert!(args.contains(&"clippy::indexing_slicing".to_string()));
+        assert!(args.iter().any(|i| i == "unused_must_use"));
+        assert!(args.iter().any(|i| i == "clippy::indexing_slicing"));
         assert_eq!(args.len() % 2, 0);
     }
 

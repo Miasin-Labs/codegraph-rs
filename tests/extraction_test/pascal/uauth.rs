@@ -102,9 +102,9 @@ fn pascal_uauth_fixture_extracts_all_expected_nodes() {
     let methods = filter_kind(&result, NodeKind::Method);
     assert!(methods.len() >= 6);
     let method_names = names(&methods);
-    assert!(method_names.contains(&"Create".to_string()));
-    assert!(method_names.contains(&"Destroy".to_string()));
-    assert!(method_names.contains(&"Login".to_string()));
+    assert!(method_names.iter().any(|i| i == "Create"));
+    assert!(method_names.iter().any(|i| i == "Destroy"));
+    assert!(method_names.iter().any(|i| i == "Login"));
 
     // Fields
     let fields = filter_kind(&result, NodeKind::Field);
@@ -119,8 +119,8 @@ fn pascal_uauth_fixture_extracts_all_expected_nodes() {
     let props = filter_kind(&result, NodeKind::Property);
     assert_eq!(props.len(), 2);
     let prop_names = names(&props);
-    assert!(prop_names.contains(&"Token".to_string()));
-    assert!(prop_names.contains(&"LoginCount".to_string()));
+    assert!(prop_names.iter().any(|i| i == "Token"));
+    assert!(prop_names.iter().any(|i| i == "LoginCount"));
 }
 
 #[test]
@@ -145,6 +145,6 @@ fn pascal_uauth_fixture_extracts_calls_from_implementation() {
     let result = extract("UAuth.pas", UAUTH_PAS);
 
     let call_names = ref_names(&refs_of_kind(&result, EdgeKind::Calls));
-    assert!(call_names.contains(&"Inc".to_string()));
-    assert!(call_names.contains(&"Validate".to_string()));
+    assert!(call_names.iter().any(|i| i == "Inc"));
+    assert!(call_names.iter().any(|i| i == "Validate"));
 }

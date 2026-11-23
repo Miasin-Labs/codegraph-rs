@@ -688,14 +688,14 @@ mod tests {
     #[test]
     fn stems_ing_suffix() {
         let v = get_stem_variants("caching");
-        assert!(v.contains(&"cach".to_string()));
-        assert!(v.contains(&"cache".to_string()));
+        assert!(v.iter().any(|i| i == "cach"));
+        assert!(v.iter().any(|i| i == "cache"));
     }
 
     #[test]
     fn stems_doubled_consonant_ing() {
         let v = get_stem_variants("running");
-        assert!(v.contains(&"run".to_string()));
+        assert!(v.iter().any(|i| i == "run"));
     }
 
     #[test]
@@ -705,7 +705,11 @@ mod tests {
 
     #[test]
     fn stems_ment_suffix() {
-        assert!(get_stem_variants("management").contains(&"manage".to_string()));
+        assert!(
+            get_stem_variants("management")
+                .iter()
+                .any(|i| i == "manage")
+        );
     }
 
     #[test]
@@ -715,29 +719,29 @@ mod tests {
 
     #[test]
     fn stems_es_suffix() {
-        assert!(get_stem_variants("classes").contains(&"class".to_string()));
+        assert!(get_stem_variants("classes").iter().any(|i| i == "class"));
     }
 
     #[test]
     fn stems_plural_s_but_not_ss() {
-        assert!(get_stem_variants("errors").contains(&"error".to_string()));
+        assert!(get_stem_variants("errors").iter().any(|i| i == "error"));
         assert!(get_stem_variants("class").is_empty());
     }
 
     #[test]
     fn stems_ed_suffix_including_ied() {
         let v = get_stem_variants("carried");
-        assert!(v.contains(&"carry".to_string()));
+        assert!(v.iter().any(|i| i == "carry"));
         let v = get_stem_variants("handled");
-        assert!(v.contains(&"handle".to_string()));
+        assert!(v.iter().any(|i| i == "handle"));
     }
 
     #[test]
     fn stems_er_suffix() {
         let v = get_stem_variants("builder");
-        assert!(v.contains(&"build".to_string()));
+        assert!(v.iter().any(|i| i == "build"));
         let v = get_stem_variants("getter");
-        assert!(v.contains(&"get".to_string()));
+        assert!(v.iter().any(|i| i == "get"));
     }
 
     #[test]
@@ -754,18 +758,18 @@ mod tests {
     #[test]
     fn extracts_compound_and_split_parts() {
         let terms = extract_search_terms("getUserName");
-        assert!(terms.contains(&"getusername".to_string()));
-        assert!(terms.contains(&"get".to_string()));
-        assert!(terms.contains(&"user".to_string()));
-        assert!(terms.contains(&"name".to_string()));
+        assert!(terms.iter().any(|i| i == "getusername"));
+        assert!(terms.iter().any(|i| i == "get"));
+        assert!(terms.iter().any(|i| i == "user"));
+        assert!(terms.iter().any(|i| i == "name"));
     }
 
     #[test]
     fn extracts_snake_case_compound_and_parts() {
         let terms = extract_search_terms("scrape_loop");
-        assert!(terms.contains(&"scrape_loop".to_string()));
-        assert!(terms.contains(&"scrape".to_string()));
-        assert!(terms.contains(&"loop".to_string()));
+        assert!(terms.iter().any(|i| i == "scrape_loop"));
+        assert!(terms.iter().any(|i| i == "scrape"));
+        assert!(terms.iter().any(|i| i == "loop"));
     }
 
     #[test]
@@ -777,8 +781,8 @@ mod tests {
     #[test]
     fn includes_stem_variants_by_default_and_skips_when_disabled() {
         let with_stems = extract_search_terms("caching");
-        assert!(with_stems.contains(&"caching".to_string()));
-        assert!(with_stems.contains(&"cache".to_string()));
+        assert!(with_stems.iter().any(|i| i == "caching"));
+        assert!(with_stems.iter().any(|i| i == "cache"));
 
         let without = extract_search_terms_opts("caching", false);
         assert_eq!(without, vec!["caching".to_string()]);
@@ -787,8 +791,8 @@ mod tests {
     #[test]
     fn splits_dot_notation() {
         let terms = extract_search_terms_opts("config.loader", false);
-        assert!(terms.contains(&"config".to_string()));
-        assert!(terms.contains(&"loader".to_string()));
+        assert!(terms.iter().any(|i| i == "config"));
+        assert!(terms.iter().any(|i| i == "loader"));
     }
 
     // === score_path_relevance ===

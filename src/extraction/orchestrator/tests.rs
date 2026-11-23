@@ -19,14 +19,14 @@ fn hash_content_is_sha256_hex() {
 #[test]
 fn default_ignore_patterns_include_dirs_and_globs() {
     let patterns = default_ignore_patterns();
-    assert!(patterns.contains(&"node_modules/".to_string()));
-    assert!(patterns.contains(&"__pycache__/".to_string()));
-    assert!(patterns.contains(&"*.egg-info/".to_string()));
-    assert!(patterns.contains(&"cmake-build-*/".to_string()));
-    assert!(patterns.contains(&"bazel-*/".to_string()));
+    assert!(patterns.iter().any(|i| i == "node_modules/"));
+    assert!(patterns.iter().any(|i| i == "__pycache__/"));
+    assert!(patterns.iter().any(|i| i == "*.egg-info/"));
+    assert!(patterns.iter().any(|i| i == "cmake-build-*/"));
+    assert!(patterns.iter().any(|i| i == "bazel-*/"));
     // first-party-prone names must NOT be listed
-    assert!(!patterns.contains(&"src/".to_string()));
-    assert!(!patterns.contains(&"lib/".to_string()));
+    assert!(!patterns.iter().any(|i| i == "src/"));
+    assert!(!patterns.iter().any(|i| i == "lib/"));
 }
 
 #[test]
@@ -82,9 +82,9 @@ fn framework_registry_matches_ts_order_and_names() {
     // 28 framework resolvers + the Tauri IPC bridge (upstream #1543 / PR #878).
     assert_eq!(names.len(), 29);
     assert_eq!(names[0], "laravel");
-    assert!(names.contains(&"express".to_string()));
-    assert!(names.contains(&"django".to_string()));
-    assert!(names.contains(&"fabric-view".to_string()));
-    assert!(names.contains(&"salesforce".to_string()));
-    assert!(names.contains(&"tauri-ipc".to_string()));
+    assert!(names.iter().any(|i| i == "express"));
+    assert!(names.iter().any(|i| i == "django"));
+    assert!(names.iter().any(|i| i == "fabric-view"));
+    assert!(names.iter().any(|i| i == "salesforce"));
+    assert!(names.iter().any(|i| i == "tauri-ipc"));
 }

@@ -64,9 +64,9 @@ import './styles.css';
     let imports = import_nodes(&result);
     assert_eq!(imports.len(), 3);
     let import_names = names(&imports);
-    assert!(import_names.contains(&"react".to_string()));
-    assert!(import_names.contains(&"./components".to_string()));
-    assert!(import_names.contains(&"./styles.css".to_string()));
+    assert!(import_names.iter().any(|i| i == "react"));
+    assert!(import_names.iter().any(|i| i == "./components"));
+    assert!(import_names.iter().any(|i| i == "./styles.css"));
 }
 
 #[test]

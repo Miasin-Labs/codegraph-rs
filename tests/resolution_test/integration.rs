@@ -15,7 +15,7 @@ async fn creates_resolver_that_detects_react_from_project() {
 
     let resolver = fx.resolver();
     let frameworks = resolver.get_detected_frameworks();
-    assert!(frameworks.contains(&"react".to_string()));
+    assert!(frameworks.iter().any(|i| i == "react"));
 }
 
 #[tokio::test(flavor = "current_thread")]

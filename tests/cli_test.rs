@@ -960,7 +960,11 @@ fn a_nested_worktree_never_writes_the_main_checkouts_index() {
     let index = run_cli(&worktree.join("src"), &["index", "--force"]);
     assert!(index.status.success(), "{}", combined_output(&index));
     let (_, _, worktree_paths) = index_contents(&worktree);
-    assert!(worktree_paths.contains(&"src/worktree_only.ts".to_string()));
+    assert!(
+        worktree_paths
+            .iter()
+            .any(|i: &String| i == "src/worktree_only.ts")
+    );
     assert_eq!(index_contents(&main), contents_before);
     assert!(run_status_json(&worktree)["worktreeMismatch"].is_null());
 }

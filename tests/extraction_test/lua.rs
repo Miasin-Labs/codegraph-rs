@@ -24,8 +24,8 @@ local function helper(x) return x * 2 end
 ";
     let result = extract("init.lua", code);
     let funcs = names(&filter_kind(&result, NodeKind::Function));
-    assert!(funcs.contains(&"configure".to_string()));
-    assert!(funcs.contains(&"helper".to_string()));
+    assert!(funcs.iter().any(|i| i == "configure"));
+    assert!(funcs.iter().any(|i| i == "helper"));
     let configure = result
         .nodes
         .iter()
@@ -60,8 +60,8 @@ local count = 0
 ";
     let result = extract("mod.lua", code);
     let vars = names(&filter_kind(&result, NodeKind::Variable));
-    assert!(vars.contains(&"M".to_string()));
-    assert!(vars.contains(&"count".to_string()));
+    assert!(vars.iter().any(|i| i == "M"));
+    assert!(vars.iter().any(|i| i == "count"));
 }
 
 #[test]
@@ -73,9 +73,9 @@ require(\"side.effect\")
 ";
     let result = extract("net.lua", code);
     let imports = names(&import_nodes(&result));
-    assert!(imports.contains(&"socket".to_string()));
-    assert!(imports.contains(&"resty.http".to_string()));
-    assert!(imports.contains(&"side.effect".to_string()));
+    assert!(imports.iter().any(|i| i == "socket"));
+    assert!(imports.iter().any(|i| i == "resty.http"));
+    assert!(imports.iter().any(|i| i == "side.effect"));
 
     assert!(find_ref(&result, EdgeKind::Imports, "socket").is_some());
 }
@@ -93,7 +93,7 @@ fn lua_keeps_extracting_require_across_many_sequential_parses() {
     }
     let last = last.unwrap();
     let imports = names(&import_nodes(&last));
-    assert!(imports.contains(&"module.7".to_string()));
+    assert!(imports.iter().any(|i| i == "module.7"));
 }
 
 #[test]

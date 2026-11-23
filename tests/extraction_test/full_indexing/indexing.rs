@@ -88,7 +88,7 @@ async fn full_indexing_tracks_file_hashes_for_incremental_updates() {
     fs::write(src_dir.join("main.ts"), "export const x = 2;").unwrap();
 
     let changes = orch.get_changed_files().expect("get_changed_files");
-    assert!(changes.modified.contains(&"src/main.ts".to_string()));
+    assert!(changes.modified.iter().any(|i| i == "src/main.ts"));
 }
 
 #[tokio::test(flavor = "current_thread")]

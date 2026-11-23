@@ -34,9 +34,13 @@ import 'package:flutter/material.dart';
     let imports = import_nodes(&result);
     assert_eq!(imports.len(), 3);
     let import_names = names(&imports);
-    assert!(import_names.contains(&"dart:async".to_string()));
-    assert!(import_names.contains(&"dart:convert".to_string()));
-    assert!(import_names.contains(&"package:flutter/material.dart".to_string()));
+    assert!(import_names.iter().any(|i| i == "dart:async"));
+    assert!(import_names.iter().any(|i| i == "dart:convert"));
+    assert!(
+        import_names
+            .iter()
+            .any(|i| i == "package:flutter/material.dart")
+    );
 }
 
 #[test]

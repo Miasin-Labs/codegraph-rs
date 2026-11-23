@@ -98,7 +98,7 @@ mod end_to_end {
             .into_iter()
             .map(|r| r.node.name)
             .collect();
-        assert!(fetch_user_callers.contains(&"loginFlow".to_string()));
+        assert!(fetch_user_callers.iter().any(|i| i == "loginFlow"));
 
         cg.close();
     }

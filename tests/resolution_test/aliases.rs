@@ -74,10 +74,18 @@ async fn resolves_aliased_import_to_alias_mapped_file() {
     let utils_callers = incoming(&q, &utils_pick.id, EdgeKind::Calls);
     let legacy_callers = incoming(&q, &legacy_pick.id, EdgeKind::Calls);
     assert!(!utils_callers.is_empty());
-    assert!(source_files(&q, &utils_callers).contains(&"src/main.ts".to_string()));
+    assert!(
+        source_files(&q, &utils_callers)
+            .iter()
+            .any(|i| i == "src/main.ts")
+    );
     // The legacy node should NOT have a caller from src/main.ts — the alias
     // correctly picked the utils version.
-    assert!(!source_files(&q, &legacy_callers).contains(&"src/main.ts".to_string()));
+    assert!(
+        !source_files(&q, &legacy_callers)
+            .iter()
+            .any(|i| i == "src/main.ts")
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -129,7 +137,7 @@ async fn falls_back_gracefully_when_tsconfig_is_absent() {
         .unwrap();
 
     let callers = incoming(&q, &a_fn.id, EdgeKind::Calls);
-    assert!(source_files(&q, &callers).contains(&"src/b.ts".to_string()));
+    assert!(source_files(&q, &callers).iter().any(|i| i == "src/b.ts"));
 }
 
 // =============================================================================

@@ -311,7 +311,7 @@ impl VerdictStore {
             .map(|mut stats| {
                 stats.projects = projects.get(&stats.rule).map_or(0, |p| p.len());
                 let judged = stats.tp + stats.fp;
-                stats.precision = (judged > 0).then(|| stats.tp as f64 / judged as f64);
+                stats.precision = (judged > 0).then_some(stats.tp as f64 / judged as f64);
                 stats
             })
             .collect();

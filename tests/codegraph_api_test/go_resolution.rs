@@ -265,8 +265,8 @@ mod go_resolution {
         );
         let cg = index(dir.path()).await;
         let targets = call_target_files(&cg, "UseShared");
-        assert!(targets.contains(&"a/pkg/shared.go".to_string()), "targets={targets:?}");
-        assert!(!targets.contains(&"b/pkg/other.go".to_string()), "targets={targets:?}");
+        assert!(targets.iter().any(|i| i == "a/pkg/shared.go"), "targets={targets:?}");
+        assert!(!targets.iter().any(|i| i == "b/pkg/other.go"), "targets={targets:?}");
         cg.close();
     }
 
@@ -284,8 +284,8 @@ mod go_resolution {
         );
         let cg = index(dir.path()).await;
         let targets = call_target_files(&cg, "UseInit");
-        assert!(targets.contains(&"a/pkg/init.go".to_string()), "targets={targets:?}");
-        assert!(!targets.contains(&"c/pkg/init.go".to_string()), "targets={targets:?}");
+        assert!(targets.iter().any(|i| i == "a/pkg/init.go"), "targets={targets:?}");
+        assert!(!targets.iter().any(|i| i == "c/pkg/init.go"), "targets={targets:?}");
         cg.close();
     }
 
@@ -302,7 +302,7 @@ mod go_resolution {
         );
         let cg = index(dir.path()).await;
         let targets = call_target_files(&cg, "UseSdk");
-        assert!(targets.contains(&"sdk/pkg/thing.go".to_string()), "targets={targets:?}");
+        assert!(targets.iter().any(|i| i == "sdk/pkg/thing.go"), "targets={targets:?}");
         cg.close();
     }
 
@@ -317,7 +317,7 @@ mod go_resolution {
         );
         let cg = index(dir.path()).await;
         let targets = call_target_files(&cg, "UseHelper");
-        assert!(targets.contains(&"pkga/helper.go".to_string()), "targets={targets:?}");
+        assert!(targets.iter().any(|i| i == "pkga/helper.go"), "targets={targets:?}");
         cg.close();
     }
 
@@ -333,8 +333,8 @@ mod go_resolution {
         );
         let cg = index(dir.path()).await;
         let targets = call_target_files(&cg, "UseFuncX");
-        assert!(targets.contains(&"pkga/top.go".to_string()), "targets={targets:?}");
-        assert!(!targets.contains(&"pkga/subpkg/sub.go".to_string()), "targets={targets:?}");
+        assert!(targets.iter().any(|i| i == "pkga/top.go"), "targets={targets:?}");
+        assert!(!targets.iter().any(|i| i == "pkga/subpkg/sub.go"), "targets={targets:?}");
         cg.close();
     }
 
@@ -368,7 +368,7 @@ mod go_resolution {
             .filter_map(|e| cg.get_node(&e.target).unwrap())
             .map(|n| n.file_path.replace('\\', "/"))
             .collect();
-        assert!(targets.contains(&"a/pkg/logger.go".to_string()), "targets={targets:?}");
+        assert!(targets.iter().any(|i| i == "a/pkg/logger.go"), "targets={targets:?}");
         cg.close();
     }
 }

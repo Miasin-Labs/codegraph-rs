@@ -685,7 +685,7 @@ mod tests {
         let dir = get_codegraph_dir(tmp.path());
         fs::write(dir.join("data.bin"), vec![0u8; 100]).unwrap();
         let files = list_directory_contents(tmp.path());
-        assert!(files.contains(&"data.bin".to_string()));
+        assert!(files.iter().any(|i| i == "data.bin"));
         assert!(get_directory_size(tmp.path()) >= 100);
     }
 }

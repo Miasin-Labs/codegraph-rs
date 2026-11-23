@@ -123,7 +123,8 @@ fn node_writes_populate_name_segment_vocabulary() {
     assert!(
         q.get_names_for_segment("checkout", 10)
             .unwrap()
-            .contains(&"CheckoutService".to_string())
+            .iter()
+            .any(|i: &String| i == "CheckoutService")
     );
     assert!(
         q.get_names_for_segment("ts", 10).unwrap().is_empty(),
@@ -1943,7 +1944,7 @@ fn external_edges_round_trip_and_restore_to_unresolved_references() {
         .collect();
     assert_eq!(names.len(), 2);
     assert!(
-        names.contains(&"dep::from_str calls 7".to_string()),
+        names.iter().any(|i| i == "dep::from_str calls 7"),
         "{names:?}"
     );
     assert_eq!(q.get_all_external_edges().unwrap().len(), 1);

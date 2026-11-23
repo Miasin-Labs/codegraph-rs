@@ -103,7 +103,9 @@ async fn follows_export_const_alias_across_a_file() {
 
     let callers = incoming(&q, &real_impl.id, EdgeKind::Calls);
     assert!(
-        source_files(&q, &callers).contains(&"consumer.ts".to_string()),
+        source_files(&q, &callers)
+            .iter()
+            .any(|i| i == "consumer.ts"),
         "consumerFn should be a caller of realImpl through the alias"
     );
 }
@@ -156,7 +158,9 @@ async fn follows_local_export_rename_clause() {
 
     let callers = incoming(&q, &real_impl.id, EdgeKind::Calls);
     assert!(
-        source_files(&q, &callers).contains(&"consumer.ts".to_string()),
+        source_files(&q, &callers)
+            .iter()
+            .any(|i| i == "consumer.ts"),
         "consumerFn should reach realImpl through the local export clause"
     );
 }
@@ -214,7 +218,9 @@ async fn follows_function_ref_in_object_literal_property() {
 
     let callers = incoming(&q, &real_impl.id, EdgeKind::Calls);
     assert!(
-        source_files(&q, &callers).contains(&"consumer.ts".to_string()),
+        source_files(&q, &callers)
+            .iter()
+            .any(|i| i == "consumer.ts"),
         "consumerFn should reach realImpl through the object-literal property"
     );
 }
@@ -267,7 +273,7 @@ async fn follows_same_file_alias_binding() {
 
     let callers = incoming(&q, &real_impl.id, EdgeKind::Calls);
     assert!(
-        source_files(&q, &callers).contains(&"impl.ts".to_string()),
+        source_files(&q, &callers).iter().any(|i| i == "impl.ts"),
         "consumerFn should reach realImpl through the same-file alias"
     );
 }
@@ -320,12 +326,16 @@ async fn genuine_wrapper_keeps_pointing_at_the_wrapper() {
 
     let real_callers = incoming(&q, &real_impl.id, EdgeKind::Calls);
     assert!(
-        !source_files(&q, &real_callers).contains(&"consumer.ts".to_string()),
+        !source_files(&q, &real_callers)
+            .iter()
+            .any(|i| i == "consumer.ts"),
         "consumerFn calls the wrapper, not realImpl"
     );
     let wrapper_callers = incoming(&q, &wrapper.id, EdgeKind::Calls);
     assert!(
-        source_files(&q, &wrapper_callers).contains(&"consumer.ts".to_string()),
+        source_files(&q, &wrapper_callers)
+            .iter()
+            .any(|i| i == "consumer.ts"),
         "consumerFn should be a caller of the wrapper"
     );
 }
@@ -393,7 +403,9 @@ async fn no_hop_when_the_aliased_name_is_ambiguous_across_files() {
     for shared in [&shared_one, &shared_two] {
         let callers = incoming(&q, &shared.id, EdgeKind::Calls);
         assert!(
-            !source_files(&q, &callers).contains(&"consumer.ts".to_string()),
+            !source_files(&q, &callers)
+                .iter()
+                .any(|i| i == "consumer.ts"),
             "ambiguous alias must not invent a hop to {}",
             shared.file_path
         );

@@ -45,9 +45,13 @@ using Microsoft.Extensions.DependencyInjection;
     let imports = import_nodes(&result);
     assert_eq!(imports.len(), 3);
     let import_names = names(&imports);
-    assert!(import_names.contains(&"System".to_string()));
-    assert!(import_names.contains(&"System.Threading.Tasks".to_string()));
-    assert!(import_names.contains(&"Microsoft.Extensions.DependencyInjection".to_string()));
+    assert!(import_names.iter().any(|i| i == "System"));
+    assert!(import_names.iter().any(|i| i == "System.Threading.Tasks"));
+    assert!(
+        import_names
+            .iter()
+            .any(|i| i == "Microsoft.Extensions.DependencyInjection")
+    );
 }
 
 // --- PHP imports ---

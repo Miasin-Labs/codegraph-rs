@@ -45,9 +45,9 @@ import java.io.IOException;
     let imports = import_nodes(&result);
     assert_eq!(imports.len(), 3);
     let import_names = names(&imports);
-    assert!(import_names.contains(&"java.util.List".to_string()));
-    assert!(import_names.contains(&"java.util.Map".to_string()));
-    assert!(import_names.contains(&"java.io.IOException".to_string()));
+    assert!(import_names.iter().any(|i| i == "java.util.List"));
+    assert!(import_names.iter().any(|i| i == "java.util.Map"));
+    assert!(import_names.iter().any(|i| i == "java.io.IOException"));
 }
 
 // --- C# imports ---

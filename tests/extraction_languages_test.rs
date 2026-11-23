@@ -361,11 +361,11 @@ fn run() -> Result<(), Error> {
         .map(|r| r.reference_name.clone())
         .collect();
     assert!(
-        calls.contains(&"extractor.extract_modules".to_string()),
+        calls.iter().any(|i| i == "extractor.extract_modules"),
         "missing extractor.extract_modules in {calls:?}"
     );
     assert!(
-        calls.contains(&"extractor.write_modules".to_string()),
+        calls.iter().any(|i| i == "extractor.write_modules"),
         "missing extractor.write_modules in {calls:?}"
     );
 }

@@ -2169,34 +2169,34 @@ mod tests {
         let symbols = extract_symbols_from_query(
             "How does UserService call sign_in after MAX_RETRIES with the REST api?",
         );
-        assert!(symbols.contains(&"UserService".to_string()));
-        assert!(symbols.contains(&"sign_in".to_string()));
-        assert!(symbols.contains(&"MAX_RETRIES".to_string()));
-        assert!(symbols.contains(&"REST".to_string()));
-        assert!(symbols.contains(&"api".to_string()));
+        assert!(symbols.iter().any(|i| i == "UserService"));
+        assert!(symbols.iter().any(|i| i == "sign_in"));
+        assert!(symbols.iter().any(|i| i == "MAX_RETRIES"));
+        assert!(symbols.iter().any(|i| i == "REST"));
+        assert!(symbols.iter().any(|i| i == "api"));
         // Common words filtered out
-        assert!(!symbols.contains(&"does".to_string()));
-        assert!(!symbols.contains(&"call".to_string()));
-        assert!(!symbols.contains(&"with".to_string()));
-        assert!(!symbols.contains(&"the".to_string()));
-        assert!(!symbols.contains(&"after".to_string()));
+        assert!(!symbols.iter().any(|i| i == "does"));
+        assert!(!symbols.iter().any(|i| i == "call"));
+        assert!(!symbols.iter().any(|i| i == "with"));
+        assert!(!symbols.iter().any(|i| i == "the"));
+        assert!(!symbols.iter().any(|i| i == "after"));
     }
 
     #[test]
     fn extracts_dot_notation_full_and_parts() {
         let symbols = extract_symbols_from_query("why is app.isPackaged false");
-        assert!(symbols.contains(&"app.isPackaged".to_string()));
-        assert!(symbols.contains(&"app".to_string()));
-        assert!(symbols.contains(&"isPackaged".to_string()));
+        assert!(symbols.iter().any(|i| i == "app.isPackaged"));
+        assert!(symbols.iter().any(|i| i == "app"));
+        assert!(symbols.iter().any(|i| i == "isPackaged"));
     }
 
     #[test]
     fn filters_common_words_case_insensitively() {
         let symbols = extract_symbols_from_query("Request handling FLOW data");
-        assert!(!symbols.contains(&"Request".to_string()));
-        assert!(!symbols.contains(&"handling".to_string()));
-        assert!(!symbols.contains(&"FLOW".to_string()));
-        assert!(!symbols.contains(&"data".to_string()));
+        assert!(!symbols.iter().any(|i| i == "Request"));
+        assert!(!symbols.iter().any(|i| i == "handling"));
+        assert!(!symbols.iter().any(|i| i == "FLOW"));
+        assert!(!symbols.iter().any(|i| i == "data"));
     }
 
     #[test]

@@ -380,18 +380,18 @@ mod tests {
     #[test]
     fn literal_terms_extract_signals_and_quotes() {
         let terms = literal_terms("TODO FIXME `exact log message` throw new Error");
-        assert!(terms.contains(&"todo".to_string()));
-        assert!(terms.contains(&"fixme".to_string()));
-        assert!(terms.contains(&"exact log message".to_string()));
-        assert!(terms.contains(&"throw new error".to_string()));
+        assert!(terms.iter().any(|i| i == "todo"));
+        assert!(terms.iter().any(|i| i == "fixme"));
+        assert!(terms.iter().any(|i| i == "exact log message"));
+        assert!(terms.iter().any(|i| i == "throw new error"));
     }
 
     #[test]
     fn literal_terms_extract_short_raw_queries() {
         let terms = literal_terms("persist project cache gaps");
-        assert!(terms.contains(&"persist".to_string()));
-        assert!(terms.contains(&"project".to_string()));
-        assert!(terms.contains(&"cache".to_string()));
-        assert!(terms.contains(&"gaps".to_string()) || terms.contains(&"gap".to_string()));
+        assert!(terms.iter().any(|i| i == "persist"));
+        assert!(terms.iter().any(|i| i == "project"));
+        assert!(terms.iter().any(|i| i == "cache"));
+        assert!(terms.iter().any(|i| i == "gaps") || terms.iter().any(|i| i == "gap"));
     }
 }

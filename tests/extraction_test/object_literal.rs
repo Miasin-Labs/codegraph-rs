@@ -25,9 +25,9 @@ fn object_literal_extracts_zustand_store_actions_as_function_nodes() {
     ";
     let result = extract("store.ts", code);
     let fn_names = names(&filter_kind(&result, NodeKind::Function));
-    assert!(fn_names.contains(&"fetchUser".to_string()));
-    assert!(fn_names.contains(&"switchOrganization".to_string()));
-    assert!(fn_names.contains(&"reset".to_string()));
+    assert!(fn_names.iter().any(|i| i == "fetchUser"));
+    assert!(fn_names.iter().any(|i| i == "switchOrganization"));
+    assert!(fn_names.iter().any(|i| i == "reset"));
 
     // Each action's body was walked: fetchUser references its sibling `reset`,
     // so an in-store calls edge will resolve once the pipeline runs.
@@ -76,7 +76,7 @@ fn object_literal_extracts_actions_through_a_middleware_wrapper() {
     ";
     let result = extract("counter.ts", code);
     let fn_names = names(&filter_kind(&result, NodeKind::Function));
-    assert!(fn_names.contains(&"increment".to_string()));
+    assert!(fn_names.iter().any(|i| i == "increment"));
 }
 
 #[test]
@@ -93,7 +93,7 @@ fn object_literal_extracts_actions_when_the_initializer_returns_via_a_block() {
     ";
     let result = extract("thing.ts", code);
     let fn_names = names(&filter_kind(&result, NodeKind::Function));
-    assert!(fn_names.contains(&"bump".to_string()));
+    assert!(fn_names.iter().any(|i| i == "bump"));
 }
 
 #[test]
@@ -117,5 +117,5 @@ fn object_literal_still_extracts_the_existing_direct_object_shape() {
     ";
     let result = extract("actions.ts", code);
     let fn_names = names(&filter_kind(&result, NodeKind::Function));
-    assert!(fn_names.contains(&"load".to_string()));
+    assert!(fn_names.iter().any(|i| i == "load"));
 }

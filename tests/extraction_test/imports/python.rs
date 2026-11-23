@@ -34,8 +34,8 @@ import sys
     let imports = import_nodes(&result);
     assert_eq!(imports.len(), 2);
     let import_names = names(&imports);
-    assert!(import_names.contains(&"os".to_string()));
-    assert!(import_names.contains(&"sys".to_string()));
+    assert!(import_names.iter().any(|i| i == "os"));
+    assert!(import_names.iter().any(|i| i == "sys"));
 }
 
 #[test]

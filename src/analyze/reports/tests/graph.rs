@@ -109,7 +109,8 @@ fn capabilities_report_lists_all_six_with_cascades() {
     assert!(
         call_graph
             .disables
-            .contains(&"virtualValidation".to_string()),
+            .iter()
+            .any(|i: &String| i == "virtualValidation"),
         "disabling callGraph cascades: {call_graph:?}"
     );
 }

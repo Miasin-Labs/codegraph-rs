@@ -157,9 +157,9 @@ interface WebSocket {
         .filter(|n| n.kind == NodeKind::Method && n.qualified_name.starts_with("WebSocket::"))
         .map(|n| n.name.clone())
         .collect();
-    assert!(method_names.contains(&"request".to_string()));
-    assert!(method_names.contains(&"send".to_string()));
-    assert!(method_names.contains(&"cancel".to_string()));
+    assert!(method_names.iter().any(|i| i == "request"));
+    assert!(method_names.iter().any(|i| i == "send"));
+    assert!(method_names.iter().any(|i| i == "cancel"));
 }
 
 #[test]

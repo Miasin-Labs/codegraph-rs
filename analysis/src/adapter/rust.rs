@@ -1529,7 +1529,7 @@ mod tests {
         let kd = e.kind_data();
         let en = kd.enum_.expect("enum kind data");
         assert_eq!(en.variant_count, Some(3));
-        assert!(en.variants.contains(&"Red".to_string()));
+        assert!(en.variants.iter().any(|i: &String| i == "Red"));
     }
 
     #[test]

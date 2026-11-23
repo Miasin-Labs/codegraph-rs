@@ -87,7 +87,7 @@ async fn history_tests_and_diagnostics_are_default_tools() {
     let _env = env_write().await;
     let _guard = EnvVarGuard::unset("CODEGRAPH_MCP_TOOLS");
     let names: Vec<String> = get_static_tools().into_iter().map(|t| t.name).collect();
-    assert!(names.contains(&"codegraph_history".to_string()), "{names:?}");
-    assert!(names.contains(&"codegraph_tests".to_string()), "{names:?}");
-    assert!(names.contains(&"codegraph_diagnostics".to_string()), "{names:?}");
+    assert!(names.iter().any(|i| i == "codegraph_history"), "{names:?}");
+    assert!(names.iter().any(|i| i == "codegraph_tests"), "{names:?}");
+    assert!(names.iter().any(|i| i == "codegraph_diagnostics"), "{names:?}");
 }

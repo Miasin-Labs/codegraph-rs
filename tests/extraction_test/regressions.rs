@@ -15,8 +15,8 @@ define(['dep'], function (dep) {
 ";
     let result = extract("amd-module.js", code);
     let fns = names(&filter_kind(&result, NodeKind::Function));
-    assert!(fns.contains(&"innerHelper".to_string()));
-    assert!(fns.contains(&"compute".to_string()));
+    assert!(fns.iter().any(|i| i == "innerHelper"));
+    assert!(fns.iter().any(|i| i == "compute"));
 }
 
 #[test]

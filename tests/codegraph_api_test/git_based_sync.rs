@@ -18,7 +18,7 @@ mod git_based_sync {
                 .changed_file_paths
                 .as_deref()
                 .unwrap_or(&[])
-                .contains(&"src/index.ts".to_string())
+                .iter().any(|i: &String| i == "src/index.ts")
         );
     }
 
@@ -39,7 +39,7 @@ mod git_based_sync {
                 .changed_file_paths
                 .as_deref()
                 .unwrap_or(&[])
-                .contains(&"src/new.ts".to_string())
+                .iter().any(|i: &String| i == "src/new.ts")
         );
 
         // Verify the function was indexed
@@ -68,8 +68,8 @@ mod git_based_sync {
 
         // status must not keep flagging it as a pending addition...
         let changes = cg.get_changed_files().unwrap();
-        assert!(!changes.added.contains(&"src/new.ts".to_string()));
-        assert!(!changes.modified.contains(&"src/new.ts".to_string()));
+        assert!(!changes.added.iter().any(|i: &String| i == "src/new.ts"));
+        assert!(!changes.modified.iter().any(|i: &String| i == "src/new.ts"));
 
         // ...and a second sync must be a no-op for it.
         let second = cg.sync(&IndexOptions::default()).await.unwrap();
@@ -90,7 +90,7 @@ mod git_based_sync {
         write(&file_path, "export function renamedFunc() { return 7; }");
 
         let changes = cg.get_changed_files().unwrap();
-        assert!(changes.modified.contains(&"src/new.ts".to_string()));
+        assert!(changes.modified.iter().any(|i: &String| i == "src/new.ts"));
 
         let result = cg.sync(&IndexOptions::default()).await.unwrap();
         assert_eq!(result.files_modified, 1);
@@ -207,7 +207,7 @@ mod git_based_sync {
         assert!(!status.contains("src/index.ts"));
 
         let changes = cg.get_changed_files().unwrap();
-        assert!(changes.modified.contains(&"src/index.ts".to_string()));
+        assert!(changes.modified.iter().any(|i: &String| i == "src/index.ts"));
     }
 
     // =========================================================================
@@ -260,7 +260,7 @@ mod git_based_sync {
 
         let changes = cg.get_changed_files().unwrap();
         assert!(
-            changes.modified.contains(&"src/index.ts".to_string()),
+            changes.modified.iter().any(|i: &String| i == "src/index.ts"),
             "subdir project edit must be reported project-relative: {changes:?}"
         );
 

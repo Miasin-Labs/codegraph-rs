@@ -596,15 +596,15 @@ mod tests {
             );
             assert!(!f.starts_with("nested") && !f.starts_with("_tools"));
         }
-        assert!(s.files.contains(&"a.go".to_string()));
-        assert!(s.files.contains(&"errors_unix.go".to_string()));
-        assert!(s.files.contains(&"internal/x/x.go".to_string()));
+        assert!(s.files.iter().any(|i| i == "a.go"));
+        assert!(s.files.iter().any(|i| i == "errors_unix.go"));
+        assert!(s.files.iter().any(|i| i == "internal/x/x.go"));
         assert_eq!(
-            s.files.contains(&"sys_windows.go".to_string()),
+            s.files.iter().any(|i| i == "sys_windows.go"),
             host_os == "windows"
         );
         assert_eq!(
-            s.files.contains(&"sys_linux_amd64.go".to_string()),
+            s.files.iter().any(|i| i == "sys_linux_amd64.go"),
             host_os == "linux" && host_arch == "amd64"
         );
     }

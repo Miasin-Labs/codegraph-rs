@@ -335,7 +335,7 @@ fn traverses_graph_from_a_starting_node() {
         .unwrap();
 
     assert!(!subgraph.nodes.is_empty());
-    assert!(subgraph.roots.contains(&MAIN.to_string()));
+    assert!(subgraph.roots.iter().any(|i| i == MAIN));
 }
 
 #[test]
@@ -417,7 +417,7 @@ fn dfs_traversal_covers_outgoing_reachable_nodes() {
 
     assert!(subgraph.nodes.contains_key(MAIN));
     assert!(subgraph.nodes.contains_key(PROCESS_VALUE));
-    assert!(subgraph.roots.contains(&FILE_MAIN.to_string()));
+    assert!(subgraph.roots.iter().any(|i| i == FILE_MAIN));
 }
 
 // =============================================================================
@@ -571,7 +571,7 @@ fn gets_callers_of_a_function() {
     let callers = traverser.get_callers(FORMAT_VALUE, 1).unwrap();
 
     // processValue calls formatValue
-    assert!(names(&callers).contains(&"processValue".to_string()));
+    assert!(names(&callers).iter().any(|i| i == "processValue"));
 }
 
 #[test]
@@ -581,7 +581,7 @@ fn gets_callees_of_a_function() {
 
     let callees = traverser.get_callees(PROCESS_VALUE, 1).unwrap();
 
-    assert!(names(&callees).contains(&"formatValue".to_string()));
+    assert!(names(&callees).iter().any(|i| i == "formatValue"));
 }
 
 #[test]
@@ -650,14 +650,14 @@ fn traverses_callers_and_callees_by_batched_bfs_layers() {
     let traverser = fx.traverser();
 
     let callees = names(&traverser.get_callees("fn:root", 2).unwrap());
-    assert!(callees.contains(&"middleA".to_string()));
-    assert!(callees.contains(&"middleB".to_string()));
-    assert!(callees.contains(&"leaf".to_string()));
+    assert!(callees.iter().any(|i| i == "middleA"));
+    assert!(callees.iter().any(|i| i == "middleB"));
+    assert!(callees.iter().any(|i| i == "leaf"));
 
     let callers = names(&traverser.get_callers("fn:leaf", 2).unwrap());
-    assert!(callers.contains(&"middleA".to_string()));
-    assert!(callers.contains(&"middleB".to_string()));
-    assert!(callers.contains(&"root".to_string()));
+    assert!(callers.iter().any(|i| i == "middleA"));
+    assert!(callers.iter().any(|i| i == "middleB"));
+    assert!(callers.iter().any(|i| i == "root"));
 }
 
 // =============================================================================
@@ -950,8 +950,8 @@ fn gets_file_dependencies() {
 
     let deps = manager.get_file_dependencies("src/main.ts").unwrap();
 
-    assert!(deps.contains(&"src/derived.ts".to_string()));
-    assert!(deps.contains(&"src/utils.ts".to_string()));
+    assert!(deps.iter().any(|i| i == "src/derived.ts"));
+    assert!(deps.iter().any(|i| i == "src/utils.ts"));
     // Deduplicated: utils.ts appears once despite two imported symbols
     assert_eq!(deps.len(), 2);
 }
@@ -1102,7 +1102,7 @@ fn gets_module_structure() {
 
     let src = structure.get("src").expect("src directory present");
     assert_eq!(src.len(), 4);
-    assert!(src.contains(&"src/main.ts".to_string()));
+    assert!(src.iter().any(|i| i == "src/main.ts"));
 }
 
 #[test]

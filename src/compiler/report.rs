@@ -88,7 +88,7 @@ impl StrategyCounts {
     /// Share of the judged edges the compiler agreed with.
     pub fn precision(&self) -> Option<f64> {
         let judged = self.confirmed + self.corrected + self.refuted;
-        (judged > 0).then(|| self.confirmed as f64 / judged as f64)
+        (judged > 0).then_some(self.confirmed as f64 / judged as f64)
     }
 }
 

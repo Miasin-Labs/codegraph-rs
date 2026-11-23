@@ -40,9 +40,9 @@ fn cpp_imports_multiple_includes() {
     let imports = import_nodes(&result);
     assert_eq!(imports.len(), 3);
     let import_names = names(&imports);
-    assert!(import_names.contains(&"iostream".to_string()));
-    assert!(import_names.contains(&"vector".to_string()));
-    assert!(import_names.contains(&"config.h".to_string()));
+    assert!(import_names.iter().any(|i| i == "iostream"));
+    assert!(import_names.iter().any(|i| i == "vector"));
+    assert!(import_names.iter().any(|i| i == "config.h"));
 }
 
 #[test]

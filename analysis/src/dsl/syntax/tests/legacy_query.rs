@@ -60,7 +60,7 @@ fn test_query_fn_callees() {
     let result = run_query(r#"fn("foo") | callees"#, &graph, &QueryConfig::default()).unwrap();
     let names = node_names(&graph, &result.nodes);
     assert!(
-        names.contains(&"bar".to_string()),
+        names.iter().any(|i| i == "bar"),
         "expected 'bar' in callees of foo, got: {names:?}"
     );
 }
@@ -71,7 +71,7 @@ fn test_query_fn_callers() {
     let result = run_query(r#"fn("baz") | callers"#, &graph, &QueryConfig::default()).unwrap();
     let names = node_names(&graph, &result.nodes);
     assert!(
-        names.contains(&"bar".to_string()),
+        names.iter().any(|i| i == "bar"),
         "expected 'bar' in callers of baz, got: {names:?}"
     );
 }
@@ -86,8 +86,8 @@ fn test_query_depth() {
     )
     .unwrap();
     let names = node_names(&graph, &result.nodes);
-    assert!(names.contains(&"bar".to_string()), "got: {names:?}");
-    assert!(names.contains(&"baz".to_string()), "got: {names:?}");
+    assert!(names.iter().any(|i| i == "bar"), "got: {names:?}");
+    assert!(names.iter().any(|i| i == "baz"), "got: {names:?}");
 }
 
 #[test]
@@ -111,7 +111,7 @@ fn test_query_type_select() {
     let graph = build_sample_graph();
     let result = run_query(r#"type("Config")"#, &graph, &QueryConfig::default()).unwrap();
     let names = node_names(&graph, &result.nodes);
-    assert!(names.contains(&"Config".to_string()), "got: {names:?}");
+    assert!(names.iter().any(|i| i == "Config"), "got: {names:?}");
     assert!(!result.nodes.is_empty());
 }
 
@@ -125,7 +125,7 @@ fn test_query_cycle_safe() {
     )
     .unwrap();
     let names = node_names(&graph, &result.nodes);
-    assert!(names.contains(&"pong".to_string()), "got: {names:?}");
+    assert!(names.iter().any(|i| i == "pong"), "got: {names:?}");
     assert!(!result.cycles_detected.is_empty());
 }
 
@@ -153,7 +153,7 @@ fn test_taint_basic() {
     let result = run_query(r#"fn("a") | taint "x""#, &graph, &config).unwrap();
     let names = node_names(&graph, &result.nodes);
     for name in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"] {
-        assert!(names.contains(&name.to_string()), "got: {names:?}");
+        assert!(names.iter().any(|i| i == name), "got: {names:?}");
     }
     assert_eq!(result.nodes.len(), 10);
 }
@@ -163,8 +163,8 @@ fn test_taint_cycle_safe() {
     let graph = build_mutual_recursion_graph();
     let result = run_query(r#"fn("ping") | taint "n""#, &graph, &QueryConfig::default()).unwrap();
     let names = node_names(&graph, &result.nodes);
-    assert!(names.contains(&"ping".to_string()), "got: {names:?}");
-    assert!(names.contains(&"pong".to_string()), "got: {names:?}");
+    assert!(names.iter().any(|i| i == "ping"), "got: {names:?}");
+    assert!(names.iter().any(|i| i == "pong"), "got: {names:?}");
     assert!(!result.cycles_detected.is_empty());
 }
 

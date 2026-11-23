@@ -276,7 +276,7 @@ fn list_directory_contents_skips_symlinks() {
     std::os::unix::fs::symlink(outside.path(), dir.join("sneaky-dir")).unwrap();
 
     let files = list_directory_contents(project.path());
-    assert!(files.contains(&"real.txt".to_string()));
+    assert!(files.iter().any(|i| i == "real.txt"));
     assert!(!files.iter().any(|f| f.contains("sneaky")));
     assert!(!files.iter().any(|f| f.contains("outside.txt")));
 }

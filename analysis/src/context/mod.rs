@@ -473,10 +473,10 @@ mod tests {
     #[test]
     fn extract_identifiers_drops_stop_words() {
         let toks = extract_identifiers("how does the foo_bar work with Baz");
-        assert!(toks.contains(&"foo_bar".to_string()));
-        assert!(toks.contains(&"Baz".to_string()));
-        assert!(!toks.contains(&"the".to_string()));
-        assert!(!toks.contains(&"how".to_string()));
+        assert!(toks.iter().any(|i| i == "foo_bar"));
+        assert!(toks.iter().any(|i| i == "Baz"));
+        assert!(!toks.iter().any(|i| i == "the"));
+        assert!(!toks.iter().any(|i| i == "how"));
     }
 
     #[test]

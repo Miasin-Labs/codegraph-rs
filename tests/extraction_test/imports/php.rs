@@ -35,8 +35,16 @@ fn php_imports_grouped_use() {
     let imports = import_nodes(&result);
     assert_eq!(imports.len(), 2);
     let import_names = names(&imports);
-    assert!(import_names.contains(&"Illuminate\\Database\\Model".to_string()));
-    assert!(import_names.contains(&"Illuminate\\Database\\Builder".to_string()));
+    assert!(
+        import_names
+            .iter()
+            .any(|i| i == "Illuminate\\Database\\Model")
+    );
+    assert!(
+        import_names
+            .iter()
+            .any(|i| i == "Illuminate\\Database\\Builder")
+    );
 }
 
 #[test]
@@ -50,9 +58,13 @@ use Closure;
     let imports = import_nodes(&result);
     assert_eq!(imports.len(), 3);
     let import_names = names(&imports);
-    assert!(import_names.contains(&"Illuminate\\Support\\Collection".to_string()));
-    assert!(import_names.contains(&"Illuminate\\Support\\Str".to_string()));
-    assert!(import_names.contains(&"Closure".to_string()));
+    assert!(
+        import_names
+            .iter()
+            .any(|i| i == "Illuminate\\Support\\Collection")
+    );
+    assert!(import_names.iter().any(|i| i == "Illuminate\\Support\\Str"));
+    assert!(import_names.iter().any(|i| i == "Closure"));
 }
 
 // --- Ruby imports ---

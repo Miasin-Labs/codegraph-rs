@@ -42,7 +42,7 @@ fn liquid_imports_multiple() {
     let imports = import_nodes(&result);
     assert_eq!(imports.len(), 3);
     let import_names = names(&imports);
-    assert!(import_names.contains(&"header".to_string()));
-    assert!(import_names.contains(&"loading-spinner".to_string()));
-    assert!(import_names.contains(&"cart-drawer".to_string()));
+    assert!(import_names.iter().any(|i| i == "header"));
+    assert!(import_names.iter().any(|i| i == "loading-spinner"));
+    assert!(import_names.iter().any(|i| i == "cart-drawer"));
 }

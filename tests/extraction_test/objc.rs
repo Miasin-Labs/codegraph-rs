@@ -59,8 +59,8 @@ fn objc_extracts_classes_methods_functions_and_imports() {
     assert!(functions.iter().any(|f| f.name == "helperFunction"));
 
     let imports = names(&import_nodes(&result));
-    assert!(imports.contains(&"Foundation/Foundation.h".to_string()));
-    assert!(imports.contains(&"MyClass.h".to_string()));
+    assert!(imports.iter().any(|i| i == "Foundation/Foundation.h"));
+    assert!(imports.iter().any(|i| i == "MyClass.h"));
 }
 
 #[test]
@@ -68,8 +68,8 @@ fn objc_records_inheritance_and_protocol_conformance() {
     let result = extract("App.m", OBJC_SAMPLE);
     let extends_refs = ref_names(&refs_of_kind(&result, EdgeKind::Extends));
     let implements_refs = ref_names(&refs_of_kind(&result, EdgeKind::Implements));
-    assert!(extends_refs.contains(&"NSObject".to_string()));
-    assert!(implements_refs.contains(&"NSCopying".to_string()));
+    assert!(extends_refs.iter().any(|i| i == "NSObject"));
+    assert!(implements_refs.iter().any(|i| i == "NSCopying"));
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn objc_records_message_sends_and_c_calls() {
     let result = extract("App.m", OBJC_SAMPLE);
     let calls = ref_names(&refs_of_kind(&result, EdgeKind::Calls));
     for expected in ["NSLog", "doWork", "MyClass.shared", "obj.greet"] {
-        assert!(calls.contains(&expected.to_string()), "missing {expected}");
+        assert!(calls.iter().any(|i| i == expected), "missing {expected}");
     }
 }
 
@@ -105,7 +105,7 @@ fn objc_reconstructs_multi_keyword_selectors_at_the_call_site() {
         "d.setObject:forKey:withRetry:",
         "touchesBegan:withEvent:",
     ] {
-        assert!(calls.contains(&expected.to_string()), "missing {expected}");
+        assert!(calls.iter().any(|i| i == expected), "missing {expected}");
     }
 }
 

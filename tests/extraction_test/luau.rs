@@ -62,10 +62,10 @@ local count = 0
 ";
     let result = extract("mod.luau", code);
     let imports = names(&import_nodes(&result));
-    assert!(imports.contains(&"http".to_string())); // string require
-    assert!(imports.contains(&"Signal".to_string())); // Roblox instance-path require
+    assert!(imports.iter().any(|i| i == "http")); // string require
+    assert!(imports.iter().any(|i| i == "Signal")); // Roblox instance-path require
     let vars = names(&filter_kind(&result, NodeKind::Variable));
-    assert!(vars.contains(&"count".to_string()));
+    assert!(vars.iter().any(|i| i == "count"));
 }
 
 // =============================================================================

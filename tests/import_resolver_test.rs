@@ -505,8 +505,8 @@ fn should_discover_include_directories_from_compile_commands_json() {
 
     // Should find include and src/lib (relative to project root)
     // /usr/include is absolute and outside project, should be excluded
-    assert!(dirs.contains(&"include".to_string()));
-    assert!(dirs.contains(&"src/lib".to_string()));
+    assert!(dirs.iter().any(|i| i == "include"));
+    assert!(dirs.iter().any(|i| i == "src/lib"));
     assert!(!dirs.iter().any(|d| d.contains("usr")));
 }
 
@@ -528,9 +528,9 @@ fn should_fall_back_to_heuristic_include_dirs_when_no_compile_commands_json() {
     clear_cpp_include_dir_cache();
     let dirs = load_cpp_include_dirs(root.to_str().unwrap());
 
-    assert!(dirs.contains(&"include".to_string()));
-    assert!(dirs.contains(&"src".to_string()));
-    assert!(!dirs.contains(&"docs".to_string()));
+    assert!(dirs.iter().any(|i| i == "include"));
+    assert!(dirs.iter().any(|i| i == "src"));
+    assert!(!dirs.iter().any(|i| i == "docs"));
 }
 
 // Documents the cross-language `.h` behavior. Objective-C and C++ share
@@ -560,8 +560,8 @@ fn heuristic_claims_any_top_level_dir_containing_h_files_including_obj_c() {
     let dirs = load_cpp_include_dirs(root.to_str().unwrap());
 
     // Both included — Obj-C dirs are intentionally allowed.
-    assert!(dirs.contains(&"cppmod".to_string()));
-    assert!(dirs.contains(&"iosmod".to_string()));
+    assert!(dirs.iter().any(|i| i == "cppmod"));
+    assert!(dirs.iter().any(|i| i == "iosmod"));
 }
 
 #[test]
@@ -576,7 +576,7 @@ fn load_cpp_include_dirs_is_cached_per_project_root() {
 
     clear_cpp_include_dir_cache();
     let first = load_cpp_include_dirs(root.to_str().unwrap());
-    assert!(first.contains(&"include".to_string()));
+    assert!(first.iter().any(|i| i == "include"));
 
     // Add a new header dir AFTER the first load: the cached answer sticks
     // until the cache is cleared (mirrors the TS per-run cache).
@@ -587,7 +587,7 @@ fn load_cpp_include_dirs_is_cached_per_project_root() {
 
     clear_cpp_include_dir_cache();
     let third = load_cpp_include_dirs(root.to_str().unwrap());
-    assert!(third.contains(&"extra".to_string()));
+    assert!(third.iter().any(|i| i == "extra"));
 }
 
 // =============================================================================

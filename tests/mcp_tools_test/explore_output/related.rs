@@ -59,7 +59,7 @@ async fn explore_folds_in_one_hop_neighbours_of_its_files_as_related_rows() {
     assert_eq!(printer["symbol"], "printReport");
     assert_eq!(printer["line"], 3);
     assert!(
-        !related_paths(structured).contains(&"src/lonely.ts".to_string()),
+        !related_paths(structured).iter().any(|i| i == "src/lonely.ts"),
         "an unlinked file is not related: {structured}"
     );
     let ranked: Vec<&str> = structured["sourceFiles"]
@@ -121,7 +121,7 @@ async fn related_windows_honour_the_session_ledger() {
     );
     let structured = result.structured_content.as_ref().expect("structured explore");
     assert!(
-        related_paths(structured).contains(&"src/report/printer.ts".to_string()),
+        related_paths(structured).iter().any(|i| i == "src/report/printer.ts"),
         "the row stays — it is metadata, not source: {structured}"
     );
     assert!(

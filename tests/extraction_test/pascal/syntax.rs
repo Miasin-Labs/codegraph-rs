@@ -58,8 +58,8 @@ fn pascal_extracts_uses_as_individual_imports() {
     let imports = import_nodes(&result);
     assert_eq!(imports.len(), 2);
     let import_names = names(&imports);
-    assert!(import_names.contains(&"System.SysUtils".to_string()));
-    assert!(import_names.contains(&"System.Classes".to_string()));
+    assert!(import_names.iter().any(|i| i == "System.SysUtils"));
+    assert!(import_names.iter().any(|i| i == "System.Classes"));
 }
 
 #[test]
@@ -124,8 +124,8 @@ fn pascal_extracts_records_as_class_nodes() {
     let fields = filter_kind(&result, NodeKind::Field);
     assert_eq!(fields.len(), 2);
     let field_names = names(&fields);
-    assert!(field_names.contains(&"X".to_string()));
-    assert!(field_names.contains(&"Y".to_string()));
+    assert!(field_names.iter().any(|i| i == "X"));
+    assert!(field_names.iter().any(|i| i == "Y"));
 }
 
 #[test]
@@ -201,8 +201,8 @@ fn pascal_extracts_constants() {
     let constants = filter_kind(&result, NodeKind::Constant);
     assert_eq!(constants.len(), 2);
     let constant_names = names(&constants);
-    assert!(constant_names.contains(&"MAX_RETRIES".to_string()));
-    assert!(constant_names.contains(&"APP_NAME".to_string()));
+    assert!(constant_names.iter().any(|i| i == "MAX_RETRIES"));
+    assert!(constant_names.iter().any(|i| i == "APP_NAME"));
 }
 
 #[test]

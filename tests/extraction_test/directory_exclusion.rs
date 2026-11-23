@@ -18,7 +18,7 @@ async fn directory_exclusion_excludes_directories_listed_in_gitignore() {
 
     let files = scan_directory(temp_dir.path(), None);
 
-    assert!(files.contains(&"src/index.ts".to_string()));
+    assert!(files.iter().any(|i| i == "src/index.ts"));
     assert!(files.iter().all(|f| !f.contains("node_modules")));
 }
 
@@ -41,7 +41,7 @@ async fn directory_exclusion_excludes_nested_node_modules_via_a_root_gitignore()
 
     let files = scan_directory(temp_dir.path(), None);
 
-    assert!(files.contains(&"packages/app/src/index.ts".to_string()));
+    assert!(files.iter().any(|i| i == "packages/app/src/index.ts"));
     assert!(files.iter().all(|f| !f.contains("node_modules")));
 }
 
@@ -72,8 +72,12 @@ async fn directory_exclusion_excludes_tracked_files_listed_in_codegraphignore() 
 
     let files = scan_directory(root, None);
 
-    assert!(files.contains(&"src/main.rs".to_string()));
-    assert!(!files.contains(&"research/decompiled-references/all/generated.c".to_string()));
+    assert!(files.iter().any(|i| i == "src/main.rs"));
+    assert!(
+        !files
+            .iter()
+            .any(|i| i == "research/decompiled-references/all/generated.c")
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -95,9 +99,9 @@ async fn directory_exclusion_applies_a_nested_gitignore_only_to_its_own_subtree(
 
     let files = scan_directory(temp_dir.path(), None);
 
-    assert!(files.contains(&"app/src/keep.ts".to_string()));
-    assert!(!files.contains(&"app/src/skip.ts".to_string()));
-    assert!(files.contains(&"other/src/skip.ts".to_string()));
+    assert!(files.iter().any(|i| i == "app/src/keep.ts"));
+    assert!(!files.iter().any(|i| i == "app/src/skip.ts"));
+    assert!(files.iter().any(|i| i == "other/src/skip.ts"));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -112,8 +116,8 @@ async fn directory_exclusion_nested_gitignore_negation_reincludes_file() {
 
     let files = scan_directory(temp_dir.path(), None);
 
-    assert!(files.contains(&"app/keep.ts".to_string()), "got {files:?}");
-    assert!(!files.contains(&"app/drop.ts".to_string()), "got {files:?}");
+    assert!(files.iter().any(|i| i == "app/keep.ts"), "got {files:?}");
+    assert!(!files.iter().any(|i| i == "app/drop.ts"), "got {files:?}");
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -128,7 +132,7 @@ async fn directory_exclusion_always_skips_git_directories() {
 
     let files = scan_directory(temp_dir.path(), None);
 
-    assert!(files.contains(&"src/index.ts".to_string()));
+    assert!(files.iter().any(|i| i == "src/index.ts"));
     assert!(files.iter().all(|f| !f.contains(".git")));
 }
 
@@ -184,11 +188,11 @@ fn directory_scan_indexes_file_level_context_and_shebang_scripts() {
         "ci/test",
     ] {
         assert!(
-            files.contains(&expected.to_string()),
+            files.iter().any(|i| i == expected),
             "missing {expected}: {files:?}"
         );
     }
-    assert!(!files.contains(&"Makefile".to_string()));
+    assert!(!files.iter().any(|i| i == "Makefile"));
 }
 
 #[cfg(unix)]
@@ -206,7 +210,7 @@ async fn directory_scan_skips_symlinked_source_files_outside_root() {
 
     let files = scan_directory(temp_dir.path(), None);
 
-    assert!(!files.contains(&"src/secret.ts".to_string()));
+    assert!(!files.iter().any(|i| i == "src/secret.ts"));
 }
 
 #[cfg(unix)]
@@ -226,8 +230,8 @@ async fn git_directory_scan_skips_tracked_symlinked_source_files_outside_root() 
 
     let files = scan_directory(root, None);
 
-    assert!(files.contains(&"real.ts".to_string()));
-    assert!(!files.contains(&"secret.ts".to_string()));
+    assert!(files.iter().any(|i| i == "real.ts"));
+    assert!(!files.iter().any(|i| i == "secret.ts"));
 }
 
 #[cfg(unix)]

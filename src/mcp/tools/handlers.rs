@@ -146,9 +146,9 @@ mod tests {
     fn symbol_token_extraction_strips_extensions_and_dedupes() {
         let toks =
             extract_symbol_tokens("AuthService loginUser session-manager Create.cs loginUser");
-        assert!(toks.contains(&"AuthService".to_string()));
-        assert!(toks.contains(&"loginUser".to_string()));
-        assert!(toks.contains(&"Create".to_string()));
+        assert!(toks.iter().any(|i| i == "AuthService"));
+        assert!(toks.iter().any(|i| i == "loginUser"));
+        assert!(toks.iter().any(|i| i == "Create"));
         // hyphenated term fails the identifier regex
         assert!(!toks.iter().any(|t| t.contains('-')));
         // deduped

@@ -51,8 +51,8 @@ fn go_extracts_every_entry_in_a_grouped_var_block() {
     let code = "package main\n\nvar (\n  A = 1\n  b = 2\n)";
     let result = extract("main.go", code);
     let names = names(&filter_kind(&result, NodeKind::Variable));
-    assert!(names.contains(&"A".to_string()), "names={names:?}");
-    assert!(names.contains(&"b".to_string()), "names={names:?}");
+    assert!(names.iter().any(|i| i == "A"), "names={names:?}");
+    assert!(names.iter().any(|i| i == "b"), "names={names:?}");
 }
 
 #[test]

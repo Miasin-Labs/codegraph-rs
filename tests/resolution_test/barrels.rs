@@ -82,8 +82,8 @@ async fn resolves_bare_directory_import_to_index_ts_629() {
 
     let callers = incoming(&q, &real_helper.id, EdgeKind::Calls);
     let files = source_files(&q, &callers);
-    assert!(files.contains(&"src/main.ts".to_string()));
-    assert!(files.contains(&"src/main2.ts".to_string()));
+    assert!(files.iter().any(|i| i == "src/main.ts"));
+    assert!(files.iter().any(|i| i == "src/main2.ts"));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -154,5 +154,9 @@ async fn resolves_workspace_package_subpath_barrel_629() {
         .unwrap();
 
     let callers = incoming(&q, &widget.id, EdgeKind::References);
-    assert!(source_files(&q, &callers).contains(&"app/App.svelte".to_string()));
+    assert!(
+        source_files(&q, &callers)
+            .iter()
+            .any(|i| i == "app/App.svelte")
+    );
 }

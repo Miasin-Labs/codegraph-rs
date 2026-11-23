@@ -131,17 +131,17 @@ enum Mode {
     let implements = ref_names(&refs_of_kind(&result, EdgeKind::Implements));
     for t in ["Clone", "Debug", "PartialEq", "Default"] {
         assert!(
-            implements.contains(&t.to_string()),
+            implements.iter().any(|i| i == t),
             "missing derive {t}: {implements:?}"
         );
     }
     // A path trait resolves to its last segment.
     assert!(
-        implements.contains(&"Serialize".to_string()),
+        implements.iter().any(|i| i == "Serialize"),
         "path-derive Serialize missing: {implements:?}"
     );
     assert!(
-        !implements.contains(&"serde".to_string()),
+        !implements.iter().any(|i| i == "serde"),
         "path qualifier leaked: {implements:?}"
     );
 }
@@ -161,11 +161,11 @@ fn build_pipeline() {
     let refs = ref_names(&refs_of_kind(&result, EdgeKind::References));
     // The unit-struct binding links to the struct.
     assert!(
-        refs.contains(&"ConstantFoldPass".to_string()),
+        refs.iter().any(|i| i == "ConstantFoldPass"),
         "value-path ref missing: {refs:?}"
     );
     // Lowercase locals and literals are not referenced (no edge noise).
-    assert!(!refs.contains(&"some_local".to_string()), "{refs:?}");
+    assert!(!refs.iter().any(|i| i == "some_local"), "{refs:?}");
 }
 
 #[test]
@@ -191,7 +191,7 @@ impl Greet for BraceStruct { fn hi(&self) -> String { "brace".into() } }
     let struct_names = names(&filter_kind(&result, NodeKind::Struct));
     for expected in ["UnitStruct", "TupleStruct", "BraceStruct"] {
         assert!(
-            struct_names.contains(&expected.to_string()),
+            struct_names.iter().any(|i| i == expected),
             "missing struct {expected}: {struct_names:?}"
         );
     }
@@ -232,21 +232,18 @@ pub fn cast<T: Tr>(x: <T as Tr>::Output) {}
         "fmt::Result",
         "D::Error",
     ] {
-        assert!(
-            refs.contains(&whole.to_string()),
-            "missing {whole}: {refs:?}"
-        );
+        assert!(refs.iter().any(|i| i == whole), "missing {whole}: {refs:?}");
     }
     for part in ["Formatter", "Error", "Item"] {
         assert!(
-            !refs.contains(&part.to_string()),
+            !refs.iter().any(|i| i == part),
             "bare {part} leaked: {refs:?}"
         );
     }
     // The bound type is still referenced; a qualified path's types are
     // walked one by one.
-    assert!(refs.contains(&"Feed".to_string()), "{refs:?}");
-    assert!(refs.contains(&"Tr".to_string()), "{refs:?}");
+    assert!(refs.iter().any(|i| i == "Feed"), "{refs:?}");
+    assert!(refs.iter().any(|i| i == "Tr"), "{refs:?}");
 }
 
 /// An impl whose Self type is defined in another file (`impl Visitor for
@@ -352,12 +349,12 @@ pub fn run(s: &S) {
     assert_eq!(calls_from("TABLE"), ["build", "helper"]);
     assert_eq!(calls_from("ZERO"), ["helper"]);
     assert!(
-        calls_from("run").contains(&"s.get".to_string()),
+        calls_from("run").iter().any(|i: &String| i == "s.get"),
         "{:?}",
         calls_from("run")
     );
     assert!(
-        calls_from("run").contains(&"parse".to_string()),
+        calls_from("run").iter().any(|i: &String| i == "parse"),
         "{:?}",
         calls_from("run")
     );

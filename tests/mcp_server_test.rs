@@ -1287,8 +1287,8 @@ async fn a_session_in_a_nested_worktree_reads_the_main_index_but_never_writes_it
     .unwrap();
 
     let paths = indexed_paths(&main);
-    assert!(paths.contains(&"src/alpha.ts".to_string()), "{paths:?}");
-    assert!(!paths.contains(&"src/late.ts".to_string()), "{paths:?}");
+    assert!(paths.iter().any(|i| i == "src/alpha.ts"), "{paths:?}");
+    assert!(!paths.iter().any(|i| i == "src/late.ts"), "{paths:?}");
     assert!(!main.join(".codegraph/diagnostics").exists());
 
     // Control: a session in the main checkout itself does catch up.
@@ -1309,7 +1309,7 @@ async fn a_session_in_a_nested_worktree_reads_the_main_index_but_never_writes_it
     })
     .await
     .unwrap();
-    assert!(indexed_paths(&main).contains(&"src/late.ts".to_string()));
+    assert!(indexed_paths(&main).iter().any(|i| i == "src/late.ts"));
 }
 
 /// An outdated index is upgraded by a background sync — but never one

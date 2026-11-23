@@ -121,15 +121,15 @@ async fn resolves_callers_of_store_actions_across_files() {
         .filter_map(|e| q.get_node_by_id(&e.source).ok().flatten())
         .map(|n| n.name)
         .collect();
-    assert!(fetch_user_callers.contains(&"loginFlow".to_string()));
+    assert!(fetch_user_callers.iter().any(|i| i == "loginFlow"));
 
     let reset_callers: Vec<String> = incoming(&q, &reset.id, EdgeKind::Calls)
         .iter()
         .filter_map(|e| q.get_node_by_id(&e.source).ok().flatten())
         .map(|n| n.name)
         .collect();
-    assert!(reset_callers.contains(&"hardReset".to_string()));
-    assert!(reset_callers.contains(&"fetchUser".to_string()));
+    assert!(reset_callers.iter().any(|i| i == "hardReset"));
+    assert!(reset_callers.iter().any(|i| i == "fetchUser"));
 }
 
 // =============================================================================

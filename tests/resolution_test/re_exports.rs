@@ -64,7 +64,11 @@ async fn chases_a_3_hop_barrel_chain_wildcard_named_declaration() {
         .unwrap();
 
     let callers = incoming(&q, &sign_in.id, EdgeKind::Calls);
-    assert!(source_files(&q, &callers).contains(&"src/main.ts".to_string()));
+    assert!(
+        source_files(&q, &callers)
+            .iter()
+            .any(|i| i == "src/main.ts")
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -125,5 +129,9 @@ async fn follows_a_renamed_named_re_export() {
         .unwrap();
 
     let callers = incoming(&q, &sign_in.id, EdgeKind::Calls);
-    assert!(source_files(&q, &callers).contains(&"src/main.ts".to_string()));
+    assert!(
+        source_files(&q, &callers)
+            .iter()
+            .any(|i| i == "src/main.ts")
+    );
 }

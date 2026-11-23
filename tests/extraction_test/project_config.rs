@@ -61,13 +61,10 @@ async fn project_config_include_and_exclude_override_git_scope_with_exclude_winn
     git(root, &["commit", "-q", "-m", "fixture"]);
 
     let files = scan_directory(root, None);
-    assert!(files.contains(&"src/main.ts".to_string()), "{files:?}");
-    assert!(files.contains(&"private/keep.ts".to_string()), "{files:?}");
-    assert!(!files.contains(&"private/drop.ts".to_string()), "{files:?}");
-    assert!(
-        !files.contains(&"src/vendor/sdk.ts".to_string()),
-        "{files:?}"
-    );
+    assert!(files.iter().any(|i| i == "src/main.ts"), "{files:?}");
+    assert!(files.iter().any(|i| i == "private/keep.ts"), "{files:?}");
+    assert!(!files.iter().any(|i| i == "private/drop.ts"), "{files:?}");
+    assert!(!files.iter().any(|i| i == "src/vendor/sdk.ts"), "{files:?}");
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -93,7 +90,7 @@ async fn project_config_include_ignored_revives_only_opted_in_embedded_repositor
 
     let files = scan_directory(root, None);
     assert!(
-        files.contains(&"children/service/main.rs".to_string()),
+        files.iter().any(|i| i == "children/service/main.rs"),
         "{files:?}"
     );
 }

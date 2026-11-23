@@ -45,8 +45,8 @@ fn git_submodules_indexes_files_inside_git_submodules_issue_147() {
 
     let files = scan_directory(&main_dir, None);
 
-    assert!(files.contains(&"app.ts".to_string()));
-    assert!(files.contains(&"libs/lib/lib.ts".to_string()));
+    assert!(files.iter().any(|i| i == "app.ts"));
+    assert!(files.iter().any(|i| i == "libs/lib/lib.ts"));
 }
 
 // =============================================================================
@@ -95,8 +95,8 @@ fn nested_repos_indexes_files_in_embedded_git_repos_run_from_a_git_super_repo_is
     let files = scan_directory(&root, None);
 
     // Both committed and untracked source from the nested repos must be found.
-    assert!(files.contains(&"sub_repo1/src/one.ts".to_string()));
-    assert!(files.contains(&"sub_repo2/src/two.ts".to_string()));
+    assert!(files.iter().any(|i| i == "sub_repo1/src/one.ts"));
+    assert!(files.iter().any(|i| i == "sub_repo2/src/two.ts"));
 }
 
 #[test]
@@ -120,8 +120,8 @@ fn nested_repos_respects_each_embedded_repos_own_gitignore() {
 
     let files = scan_directory(&root, None);
 
-    assert!(files.contains(&"sub_repo/src/real.ts".to_string()));
-    assert!(!files.contains(&"sub_repo/src/generated.ts".to_string()));
+    assert!(files.iter().any(|i| i == "sub_repo/src/real.ts"));
+    assert!(!files.iter().any(|i| i == "sub_repo/src/generated.ts"));
 }
 
 // =============================================================================

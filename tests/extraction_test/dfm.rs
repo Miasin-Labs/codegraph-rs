@@ -20,8 +20,8 @@ end";
     let components = filter_kind(&result, NodeKind::Component);
     assert_eq!(components.len(), 2);
     let component_names = names(&components);
-    assert!(component_names.contains(&"Form1".to_string()));
-    assert!(component_names.contains(&"Button1".to_string()));
+    assert!(component_names.iter().any(|i| i == "Form1"));
+    assert!(component_names.iter().any(|i| i == "Button1"));
 
     let button = components
         .iter()
@@ -115,7 +115,7 @@ end";
 
     let components = filter_kind(&result, NodeKind::Component);
     assert_eq!(components.len(), 2);
-    assert!(names(&components).contains(&"Form1".to_string()));
+    assert!(names(&components).iter().any(|i| i == "Form1"));
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn dfm_mainform_fixture_extracts_all_components() {
         "pnlStatus",
     ] {
         assert!(
-            component_names.contains(&expected.to_string()),
+            component_names.iter().any(|i| i == expected),
             "missing {expected}"
         );
     }

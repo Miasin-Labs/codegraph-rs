@@ -27,9 +27,9 @@ import (
     let imports = import_nodes(&result);
     assert_eq!(imports.len(), 3);
     let import_names = names(&imports);
-    assert!(import_names.contains(&"fmt".to_string()));
-    assert!(import_names.contains(&"os".to_string()));
-    assert!(import_names.contains(&"encoding/json".to_string()));
+    assert!(import_names.iter().any(|i| i == "fmt"));
+    assert!(import_names.iter().any(|i| i == "os"));
+    assert!(import_names.iter().any(|i| i == "encoding/json"));
 }
 
 #[test]

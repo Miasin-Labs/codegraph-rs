@@ -873,11 +873,11 @@ mod tests {
         let err = resolve_recursive(&deps, "fn:A", None).expect_err("must detect cycle");
         let SymbolError::Cycle { path } = err;
         assert!(
-            path.contains(&"fn:A".to_string()),
+            path.iter().any(|i: &String| i == "fn:A"),
             "cycle path missing A: {path:?}"
         );
         assert!(
-            path.contains(&"fn:B".to_string()),
+            path.iter().any(|i: &String| i == "fn:B"),
             "cycle path missing B: {path:?}"
         );
         // Closes the loop: starts and ends at the offending symbol.

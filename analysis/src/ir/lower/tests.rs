@@ -157,7 +157,7 @@ fn java_members_and_elements_are_places() {
         .iter()
         .filter_map(|v| v.place.as_ref().map(|p| p.to_string()))
         .collect();
-    assert!(places.contains(&"req.param.x".to_string()), "{places:?}");
+    assert!(places.iter().any(|i| i == "req.param.x"), "{places:?}");
     let writes: Vec<String> = ir
         .body
         .iter()

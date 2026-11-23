@@ -40,9 +40,9 @@ require_relative 'helper'
     let imports = import_nodes(&result);
     assert_eq!(imports.len(), 3);
     let import_names = names(&imports);
-    assert!(import_names.contains(&"json".to_string()));
-    assert!(import_names.contains(&"yaml".to_string()));
-    assert!(import_names.contains(&"helper".to_string()));
+    assert!(import_names.iter().any(|i| i == "json"));
+    assert!(import_names.iter().any(|i| i == "yaml"));
+    assert!(import_names.iter().any(|i| i == "helper"));
 }
 
 // --- Ruby modules ---

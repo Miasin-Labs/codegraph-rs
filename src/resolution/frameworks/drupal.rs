@@ -200,8 +200,8 @@ fn extract_drupal_routes(file_path: &str, content: &str) -> FrameworkExtractionR
                 line_num: i as u32 + 1,
             });
             current_path = None;
-            handler_refs = Vec::new();
-            methods = Vec::new();
+            handler_refs.clear();
+            methods.clear();
             continue;
         }
 

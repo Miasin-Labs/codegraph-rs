@@ -63,11 +63,11 @@ __int64 __fastcall sub_E2F10(__int64 a1, int a2, unsigned __int8 *a3)
     assert_eq!(func.map(|n| n.name.as_str()), Some("sub_E2F10"));
 
     let call_names = ref_names(&refs_of_kind(&result, EdgeKind::Calls));
-    assert!(call_names.contains(&"sub_E15B0".to_string()));
-    assert!(call_names.contains(&"tag_strlen".to_string()));
-    assert!(!call_names.contains(&"if".to_string()));
-    assert!(!call_names.contains(&"_DWORD".to_string()));
-    assert!(!call_names.contains(&"LODWORD".to_string()));
+    assert!(call_names.iter().any(|i| i == "sub_E15B0"));
+    assert!(call_names.iter().any(|i| i == "tag_strlen"));
+    assert!(!call_names.iter().any(|i| i == "if"));
+    assert!(!call_names.iter().any(|i| i == "_DWORD"));
+    assert!(!call_names.iter().any(|i| i == "LODWORD"));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -103,8 +103,8 @@ __int64 __fastcall clang_Type_getNullability(
 
     let result = extract(path, code);
     let call_names = ref_names(&refs_of_kind(&result, EdgeKind::Calls));
-    assert!(call_names.contains(&"sub_B16670".to_string()));
-    assert!(!call_names.contains(&"HIBYTE".to_string()));
+    assert!(call_names.iter().any(|i| i == "sub_B16670"));
+    assert!(!call_names.iter().any(|i| i == "HIBYTE"));
     assert!(
         result
             .nodes
@@ -146,7 +146,7 @@ __int64 __fastcall sub_4400(__int64 a1)
 
     let result = extract("all/sub_4400.c", code);
     let call_names = ref_names(&refs_of_kind(&result, EdgeKind::Calls));
-    assert!(call_names.contains(&"sub_5500".to_string()));
+    assert!(call_names.iter().any(|i| i == "sub_5500"));
     for pseudo in [
         "__debugbreak",
         "__break",
@@ -158,7 +158,7 @@ __int64 __fastcall sub_4400(__int64 a1)
         "__attribute__",
     ] {
         assert!(
-            !call_names.contains(&pseudo.to_string()),
+            !call_names.iter().any(|i| i == pseudo),
             "{pseudo} leaked as a call: {call_names:?}"
         );
     }
@@ -177,9 +177,9 @@ __int64 __fastcall sub_6600(__int64 a1)
 
     let result = extract("all/sub_6600.c", code);
     let data_names = names(&filter_kind(&result, NodeKind::DataSymbol));
-    assert!(data_names.contains(&"algn_811D3B0".to_string()));
-    assert!(data_names.contains(&"funcs_80D7A54".to_string()));
-    assert!(data_names.contains(&"tbyte_401000".to_string()));
+    assert!(data_names.iter().any(|i| i == "algn_811D3B0"));
+    assert!(data_names.iter().any(|i| i == "funcs_80D7A54"));
+    assert!(data_names.iter().any(|i| i == "tbyte_401000"));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -208,13 +208,13 @@ LABEL_3:
     let result = extract("all/sub_7000.c", code);
 
     let data_names = names(&filter_kind(&result, NodeKind::DataSymbol));
-    assert!(data_names.contains(&"mem:a1+148".to_string()));
-    assert!(data_names.contains(&"mem:a1+152".to_string()));
-    assert!(data_names.contains(&"mem:a1+156".to_string()));
-    assert!(data_names.contains(&"callarg:memcpy:8:2".to_string()));
-    assert!(data_names.contains(&"label:LABEL_3".to_string()));
-    assert!(data_names.contains(&"switch:11".to_string()));
-    assert!(data_names.contains(&"jpt_401000".to_string()));
+    assert!(data_names.iter().any(|i| i == "mem:a1+148"));
+    assert!(data_names.iter().any(|i| i == "mem:a1+152"));
+    assert!(data_names.iter().any(|i| i == "mem:a1+156"));
+    assert!(data_names.iter().any(|i| i == "callarg:memcpy:8:2"));
+    assert!(data_names.iter().any(|i| i == "label:LABEL_3"));
+    assert!(data_names.iter().any(|i| i == "switch:11"));
+    assert!(data_names.iter().any(|i| i == "jpt_401000"));
 
     let has_memory_write = result.edges.iter().any(|edge| {
         edge.kind == EdgeKind::Writes

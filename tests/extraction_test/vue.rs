@@ -154,11 +154,11 @@ import MyButton from './MyButton.vue';
     let result = extract("Host.vue", code);
     let refs = ref_names(&refs_of_kind(&result, EdgeKind::References));
 
-    assert!(refs.contains(&"UserCard".to_string())); // PascalCase tag
-    assert!(refs.contains(&"MyButton".to_string())); // kebab <my-button> → MyButton
-    assert!(!refs.contains(&"Transition".to_string())); // Vue built-in skipped
-    assert!(!refs.contains(&"Div".to_string())); // native HTML element skipped
-    assert!(!refs.contains(&"Span".to_string()));
+    assert!(refs.iter().any(|i| i == "UserCard")); // PascalCase tag
+    assert!(refs.iter().any(|i| i == "MyButton")); // kebab <my-button> → MyButton
+    assert!(!refs.iter().any(|i| i == "Transition")); // Vue built-in skipped
+    assert!(!refs.iter().any(|i| i == "Div")); // native HTML element skipped
+    assert!(!refs.iter().any(|i| i == "Span"));
 }
 
 #[test]

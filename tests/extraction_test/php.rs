@@ -53,10 +53,7 @@ class ContactController extends Controller
         "\\App\\Models\\Contact::query",
         "\\App\\Models\\Contact::query().findOrFail",
     ] {
-        assert!(
-            calls.contains(&expected.to_string()),
-            "{expected}: {calls:?}"
-        );
+        assert!(calls.iter().any(|i| i == expected), "{expected}: {calls:?}");
     }
 }
 
@@ -86,8 +83,8 @@ class ChildController extends BaseController implements Serializable, JsonSerial
     let implements_refs = refs_of_kind(&result, EdgeKind::Implements);
     assert_eq!(implements_refs.len(), 2);
     let impl_names = ref_names(&implements_refs);
-    assert!(impl_names.contains(&"Serializable".to_string()));
-    assert!(impl_names.contains(&"JsonSerializable".to_string()));
+    assert!(impl_names.iter().any(|i| i == "Serializable"));
+    assert!(impl_names.iter().any(|i| i == "JsonSerializable"));
 }
 
 // =============================================================================

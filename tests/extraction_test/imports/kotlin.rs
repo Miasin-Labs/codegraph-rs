@@ -38,9 +38,13 @@ import okhttp3.OkHttpClient
     let imports = import_nodes(&result);
     assert_eq!(imports.len(), 3);
     let import_names = names(&imports);
-    assert!(import_names.contains(&"java.io.IOException".to_string()));
-    assert!(import_names.contains(&"kotlin.test.assertFailsWith".to_string()));
-    assert!(import_names.contains(&"okhttp3.OkHttpClient".to_string()));
+    assert!(import_names.iter().any(|i| i == "java.io.IOException"));
+    assert!(
+        import_names
+            .iter()
+            .any(|i| i == "kotlin.test.assertFailsWith")
+    );
+    assert!(import_names.iter().any(|i| i == "okhttp3.OkHttpClient"));
 }
 
 // --- Java imports ---

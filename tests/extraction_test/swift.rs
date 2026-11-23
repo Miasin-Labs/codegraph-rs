@@ -106,16 +106,16 @@ protocol UploadConvertible: URLRequestConvertible {
     let extends_names = ref_names(&extends_refs);
 
     // DataRequest extends Request
-    assert!(extends_names.contains(&"Request".to_string()));
+    assert!(extends_names.iter().any(|i| i == "Request"));
     // UploadRequest extends DataRequest and Sendable
-    assert!(extends_names.contains(&"DataRequest".to_string()));
-    assert!(extends_names.contains(&"Sendable".to_string()));
+    assert!(extends_names.iter().any(|i| i == "DataRequest"));
+    assert!(extends_names.iter().any(|i| i == "Sendable"));
     // AFError extends Error
-    assert!(extends_names.contains(&"Error".to_string()));
+    assert!(extends_names.iter().any(|i| i == "Error"));
     // HTTPMethod extends RawRepresentable
-    assert!(extends_names.contains(&"RawRepresentable".to_string()));
+    assert!(extends_names.iter().any(|i| i == "RawRepresentable"));
     // UploadConvertible extends URLRequestConvertible
-    assert!(extends_names.contains(&"URLRequestConvertible".to_string()));
+    assert!(extends_names.iter().any(|i| i == "URLRequestConvertible"));
 }
 
 // =============================================================================

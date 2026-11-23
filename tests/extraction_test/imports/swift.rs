@@ -34,9 +34,9 @@ import Alamofire
     let imports = import_nodes(&result);
     assert_eq!(imports.len(), 3);
     let import_names = names(&imports);
-    assert!(import_names.contains(&"Foundation".to_string()));
-    assert!(import_names.contains(&"UIKit".to_string()));
-    assert!(import_names.contains(&"Alamofire".to_string()));
+    assert!(import_names.iter().any(|i| i == "Foundation"));
+    assert!(import_names.iter().any(|i| i == "UIKit"));
+    assert!(import_names.iter().any(|i| i == "Alamofire"));
 }
 
 // --- Kotlin imports ---

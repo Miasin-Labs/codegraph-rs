@@ -198,14 +198,18 @@ mod tests {
     #[test]
     fn cocoa_style_object_for_key_includes_object() {
         assert!(
-            swift_base_names_for_objc_selector("objectForKey:").contains(&"object".to_string())
+            swift_base_names_for_objc_selector("objectForKey:")
+                .iter()
+                .any(|i| i == "object")
         );
     }
 
     #[test]
     fn cocoa_style_string_with_format_includes_string() {
         assert!(
-            swift_base_names_for_objc_selector("stringWithFormat:").contains(&"string".to_string())
+            swift_base_names_for_objc_selector("stringWithFormat:")
+                .iter()
+                .any(|i| i == "string")
         );
     }
 
@@ -235,19 +239,29 @@ mod tests {
 
     #[test]
     fn init_with_name_includes_init() {
-        assert!(swift_base_names_for_objc_selector("initWithName:").contains(&"init".to_string()));
+        assert!(
+            swift_base_names_for_objc_selector("initWithName:")
+                .iter()
+                .any(|i| i == "init")
+        );
     }
 
     #[test]
     fn init_with_name_age_includes_init() {
         assert!(
-            swift_base_names_for_objc_selector("initWithName:age:").contains(&"init".to_string())
+            swift_base_names_for_objc_selector("initWithName:age:")
+                .iter()
+                .any(|i| i == "init")
         );
     }
 
     #[test]
     fn set_name_includes_property_name() {
-        assert!(swift_base_names_for_objc_selector("setName:").contains(&"name".to_string()));
+        assert!(
+            swift_base_names_for_objc_selector("setName:")
+                .iter()
+                .any(|i| i == "name")
+        );
     }
 
     #[test]

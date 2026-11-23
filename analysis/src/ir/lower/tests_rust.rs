@@ -78,10 +78,10 @@ fn format_macros_read_their_arguments_and_placeholders() {
             _ => None,
         })
         .collect();
-    assert!(reads.contains(&"a".to_string()), "{reads:?}");
-    assert!(reads.contains(&"b".to_string()), "{reads:?}");
-    assert!(!reads.contains(&"trim".to_string()));
-    assert!(!reads.contains(&"c".to_string()));
+    assert!(reads.iter().any(|i| i == "a"), "{reads:?}");
+    assert!(reads.iter().any(|i| i == "b"), "{reads:?}");
+    assert!(!reads.iter().any(|i| i == "trim"));
+    assert!(!reads.iter().any(|i| i == "c"));
     // The block's last expression is the function's value.
     assert_eq!(returns(&ir).first(), Some(&Some(Operand::var("q"))));
 }

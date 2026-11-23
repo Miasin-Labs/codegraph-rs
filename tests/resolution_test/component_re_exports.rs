@@ -62,7 +62,11 @@ async fn follows_default_re_export_of_a_svelte_component_629() {
         .unwrap();
 
     let callers = incoming(&q, &real_button.id, EdgeKind::References);
-    assert!(source_files(&q, &callers).contains(&"src/Bar.svelte".to_string()));
+    assert!(
+        source_files(&q, &callers)
+            .iter()
+            .any(|i| i == "src/Bar.svelte")
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -118,7 +122,11 @@ async fn resolves_barrel_import_from_vue_sfc_script_block_629() {
         .unwrap();
 
     let callers = incoming(&q, &real_run.id, EdgeKind::Calls);
-    assert!(source_files(&q, &callers).contains(&"src/App.vue".to_string()));
+    assert!(
+        source_files(&q, &callers)
+            .iter()
+            .any(|i| i == "src/App.vue")
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -181,7 +189,11 @@ async fn follows_vue_component_in_template_through_default_re_export_barrel_629(
         .unwrap();
 
     let callers = incoming(&q, &widget.id, EdgeKind::References);
-    assert!(source_files(&q, &callers).contains(&"src/App.vue".to_string()));
+    assert!(
+        source_files(&q, &callers)
+            .iter()
+            .any(|i| i == "src/App.vue")
+    );
 }
 
 // =============================================================================

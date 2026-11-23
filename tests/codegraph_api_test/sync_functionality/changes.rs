@@ -9,7 +9,7 @@ async fn get_changed_files_detects_added_files() {
     );
 
     let changes = cg.get_changed_files().unwrap();
-    assert!(changes.added.contains(&"src/new.ts".to_string()));
+    assert!(changes.added.iter().any(|i: &String| i == "src/new.ts"));
     assert!(changes.modified.is_empty());
     assert!(changes.removed.is_empty());
 }
@@ -26,7 +26,7 @@ async fn get_changed_files_detects_modified_files() {
 
     let changes = cg.get_changed_files().unwrap();
     assert!(changes.added.is_empty());
-    assert!(changes.modified.contains(&"src/index.ts".to_string()));
+    assert!(changes.modified.iter().any(|i: &String| i == "src/index.ts"));
     assert!(changes.removed.is_empty());
 }
 
@@ -40,5 +40,5 @@ async fn get_changed_files_detects_removed_files() {
     let changes = cg.get_changed_files().unwrap();
     assert!(changes.added.is_empty());
     assert!(changes.modified.is_empty());
-    assert!(changes.removed.contains(&"src/index.ts".to_string()));
+    assert!(changes.removed.iter().any(|i: &String| i == "src/index.ts"));
 }

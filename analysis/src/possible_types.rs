@@ -500,7 +500,7 @@ mod tests {
         let callee_node = graph.get_node(&callee_id).unwrap();
         let inputs_json = callee_node.metadata.get("possible_input_types").unwrap();
         let inputs: Vec<String> = serde_json::from_str(inputs_json).unwrap();
-        assert!(inputs.contains(&"Config".to_string()));
+        assert!(inputs.iter().any(|i| i == "Config"));
     }
 
     #[test]
@@ -535,8 +535,8 @@ mod tests {
         let process_node = graph.get_node(&process_id).unwrap();
         let inputs_json = process_node.metadata.get("possible_input_types").unwrap();
         let inputs: Vec<String> = serde_json::from_str(inputs_json).unwrap();
-        assert!(inputs.contains(&"HttpService".to_string()));
-        assert!(inputs.contains(&"GrpcService".to_string()));
+        assert!(inputs.iter().any(|i| i == "HttpService"));
+        assert!(inputs.iter().any(|i| i == "GrpcService"));
     }
 
     #[test]
