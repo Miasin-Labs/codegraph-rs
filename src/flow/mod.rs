@@ -2,6 +2,7 @@
 //! file has: rustc's MIR (the MIR layer) for Rust, LLVM IR (clang with the file's compile command)
 //! for C and C++, else the syntax graph. Detail: docs/architecture/flow.md.
 
+mod c;
 pub mod graph;
 mod rust;
 mod syntax;
@@ -65,6 +66,9 @@ pub fn flow(
         .unwrap_or_default();
     match extension {
         "rs" => rust::flow(project_root, relative, selector, options),
+        "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" => {
+            c::flow(project_root, relative, selector, options)
+        }
         _ => Err(FlowError::NoBackend(format!(
             "no control-flow backend for .{extension} files"
         ))),

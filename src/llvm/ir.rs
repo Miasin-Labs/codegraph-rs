@@ -99,6 +99,7 @@ pub fn graph_from_ir(ir: &str, file: &Path, target: &Selector) -> Result<FlowGra
         dataflow: None,
         merged_into: Vec::new(),
         calls: Vec::new(),
+        facts: 0,
     })
 }
 
