@@ -97,7 +97,7 @@ pub fn graph_from_ir(ir: &str, file: &Path, target: &Selector) -> Result<FlowGra
         source: "LLVM IR -O0".to_string(),
         negation_folded: false,
         dataflow: None,
-        merged_into: Vec::new(),
+        merged_into: std::collections::BTreeMap::new(),
         calls: Vec::new(),
         facts: 0,
     })

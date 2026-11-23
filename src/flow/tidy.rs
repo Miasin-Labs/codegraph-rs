@@ -495,16 +495,13 @@ fn finish(
             b.label = format!("panic: {}", &b.label["assert: ".len()..]);
         }
     }
-    let mut merged: Vec<(BlockId, BlockId)> = graph.merged_into.clone();
-    let mut gone: Vec<(&BlockId, &BlockId)> = merged_into.iter().collect();
-    gone.sort();
-    for (&gone, &into) in gone {
+    let mut merged = graph.merged_into.clone();
+    for (&gone, &into) in &merged_into {
         let mut into = into;
         while let Some(&further) = merged_into.get(&into) {
             into = further;
         }
-        merged.retain(|(from, _)| *from != gone);
-        merged.push((gone, into));
+        merged.insert(gone, into);
     }
     let has_exit = kept.iter().any(|b| b.kind == "exit");
     if !has_exit {
@@ -793,4 +790,353 @@ fn operand_at(row: &str, start: usize) -> String {
         .collect::<String>()
         .trim()
         .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    fn block(
+        id: BlockId,
+        kind: &str,
+        label: &str,
+        succ: &[(BlockId, &str)],
+        lines: Option<[u32; 2]>,
+    ) -> Block {
+        Block {
+            id,
+            lines,
+            kind: kind.into(),
+            label: label.into(),
+            succ: succ
+                .iter()
+                .map(|&(to, label)| Block::edge(to, label))
+                .collect(),
+            ..Block::default()
+        }
+    }
+
+    fn graph(file: &str, blocks: Vec<Block>) -> FlowGraph {
+        FlowGraph {
+            function: "f".into(),
+            file: file.into(),
+            line: 1,
+            entry: 0,
+            blocks,
+            source: String::new(),
+            negation_folded: true,
+            dataflow: None,
+            merged_into: BTreeMap::new(),
+            calls: Vec::new(),
+            facts: 0,
+        }
+    }
+
+    fn labels(graph: &FlowGraph) -> String {
+        graph
+            .blocks
+            .iter()
+            .map(|b| b.label.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn switches(graph: &FlowGraph) -> Vec<&Block> {
+        graph.blocks.iter().filter(|b| b.kind == "switch").collect()
+    }
+
+    /// `for x in it { if a || !matches!(y, 1 | 2) { continue; } body(); }` as MIR lays it out: the
+    /// macro's value switches carry no line, and the `continue` is the edge back to the loop head.
+    #[test]
+    fn a_macro_condition_in_a_loop_keeps_its_continue_edge_and_the_body() {
+        let tidy = tidy(
+            graph(
+                "/nonexistent.rs",
+                vec![
+                    block(0, "call", "call into_iter(..)", &[(1, "")], Some([1, 1])),
+                    block(
+                        1,
+                        "switch",
+                        "switch on next",
+                        &[(2, "Some"), (8, "None")],
+                        Some([2, 2]),
+                    ),
+                    block(
+                        2,
+                        "switch",
+                        "switch on a",
+                        &[(3, "false"), (1, "true")],
+                        Some([3, 3]),
+                    ),
+                    block(
+                        3,
+                        "switch",
+                        "switch on y",
+                        &[(5, "1"), (5, "2"), (4, "otherwise")],
+                        None,
+                    ),
+                    block(4, "goto", "goto", &[(6, "")], None),
+                    block(5, "goto", "goto", &[(6, "")], None),
+                    block(
+                        6,
+                        "switch",
+                        "switch on matched",
+                        &[(1, "false"), (7, "true")],
+                        None,
+                    ),
+                    block(7, "call", "call body(..)", &[(1, "")], Some([6, 6])),
+                    block(8, "return", "return", &[], Some([8, 8])),
+                ],
+            ),
+            false,
+            Level::Source,
+        );
+        assert!(
+            labels(&tidy).contains("body"),
+            "the loop body after the condition is reachable"
+        );
+        let condition = tidy
+            .blocks
+            .iter()
+            .find(|b| {
+                b.kind == "switch"
+                    && b.id != 2
+                    && b.succ.iter().any(|e| e.label == "false" && e.to == 1)
+            })
+            .expect("the macro's condition stays a branch");
+        let to = |label: &str| {
+            condition
+                .succ
+                .iter()
+                .find(|e| e.label == label)
+                .map(|e| e.to)
+        };
+        assert_eq!(
+            to("false"),
+            Some(1),
+            "the continue edge goes back to the loop head"
+        );
+        assert_ne!(to("true"), Some(1), "the other edge leads into the body");
+        assert!(tidy.blocks.iter().any(|b| Some(b.id) == to("true")));
+    }
+
+    /// `if !matches!(v, A) { report(); }` outside any loop: the bool the discriminant feeds has no
+    /// line, and the body between it and the join is real code.
+    #[test]
+    fn a_body_after_a_macro_condition_is_kept() {
+        let tidy = tidy(
+            graph(
+                "/nonexistent.rs",
+                vec![
+                    block(
+                        0,
+                        "switch",
+                        "switch on discriminant",
+                        &[(1, "A"), (2, "otherwise")],
+                        Some([5, 5]),
+                    ),
+                    block(1, "goto", "goto", &[(3, "")], None),
+                    block(2, "goto", "goto", &[(3, "")], None),
+                    block(
+                        3,
+                        "switch",
+                        "switch on matched",
+                        &[(5, "false"), (4, "true")],
+                        None,
+                    ),
+                    block(4, "call", "call report(..)", &[(5, "")], Some([6, 6])),
+                    block(5, "call", "call after(..)", &[(6, "")], Some([8, 8])),
+                    block(6, "return", "return", &[], Some([9, 9])),
+                ],
+            ),
+            false,
+            Level::Source,
+        );
+        assert!(labels(&tidy).contains("report"));
+        let boolean = tidy
+            .blocks
+            .iter()
+            .find(|b| b.kind == "switch" && b.succ.iter().any(|e| e.label == "true"))
+            .expect("the condition stays");
+        assert_eq!(boolean.succ.len(), 2);
+    }
+
+    #[test]
+    fn a_macros_diverging_call_sits_on_the_line_before_it() {
+        let tidy = tidy(
+            graph(
+                "/nonexistent.rs",
+                vec![
+                    block(
+                        0,
+                        "switch",
+                        "switch on cond",
+                        &[(1, "false"), (2, "true")],
+                        Some([7, 7]),
+                    ),
+                    block(1, "call", "call panic_fmt(..)", &[], None),
+                    block(2, "return", "return", &[], Some([8, 8])),
+                ],
+            ),
+            false,
+            Level::Source,
+        );
+        let panic = tidy
+            .blocks
+            .iter()
+            .find(|b| b.label.contains("panic_fmt"))
+            .expect("kept");
+        assert_eq!(panic.lines, Some([7, 7]));
+    }
+
+    /// `info!("listening")`: only the level gate has a line; the event after it has none, so the
+    /// whole macro collapses and the gate goes with it.
+    #[test]
+    fn a_tracing_macros_level_gate_does_not_stay_behind() {
+        let tidy = tidy(
+            graph(
+                "/nonexistent.rs",
+                vec![
+                    block(
+                        0,
+                        "call",
+                        "call <Level as PartialOrd<LevelFilter>>::le(..)",
+                        &[(1, "")],
+                        Some([3, 3]),
+                    ),
+                    block(
+                        1,
+                        "switch",
+                        "switch on _5",
+                        &[(2, "true"), (4, "false")],
+                        None,
+                    ),
+                    block(
+                        2,
+                        "call",
+                        "call DefaultCallsite::metadata(..)",
+                        &[(3, "")],
+                        None,
+                    ),
+                    block(3, "call", "call Arguments::from_str(..)", &[(4, "")], None),
+                    block(4, "call", "call work(..)", &[(5, "")], Some([5, 5])),
+                    block(5, "return", "return", &[], Some([6, 6])),
+                ],
+            ),
+            false,
+            Level::Source,
+        );
+        assert!(!labels(&tidy).contains("Level"));
+        assert!(labels(&tidy).contains("work"));
+        assert!(switches(&tidy).is_empty());
+    }
+
+    /// A branch on a scope's closing brace whose arms are empty and meet again, as rustc emits for
+    /// a drop flag; on an `if` line the same shape is a branch.
+    fn drop_flag_shape(line: &str, facts: bool) -> FlowGraph {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("f.rs");
+        std::fs::write(
+            &file,
+            [
+                "fn f() {",
+                "    first();",
+                line,
+                "    ;",
+                "    after();",
+                "}",
+            ]
+            .join("\n"),
+        )
+        .expect("write");
+        let mut flag = block(
+            1,
+            "switch",
+            "switch on _7",
+            &[(2, "true"), (3, "false")],
+            Some([3, 3]),
+        );
+        flag.drop_flag = facts && line.trim() == "}";
+        let mut raw = graph(
+            file.to_str().expect("utf-8"),
+            vec![
+                block(0, "call", "call first(..)", &[(1, "")], Some([2, 2])),
+                flag,
+                block(2, "goto", "goto", &[(4, "")], Some([3, 3])),
+                block(3, "goto", "goto", &[(4, "")], None),
+                block(4, "call", "call after(..)", &[(5, "")], Some([5, 5])),
+                block(5, "return", "return", &[], Some([6, 6])),
+            ],
+        );
+        raw.facts = u32::from(facts);
+        tidy(raw, false, Level::Source)
+    }
+
+    #[test]
+    fn a_drop_flag_on_a_closing_brace_is_no_branch() {
+        for facts in [false, true] {
+            let tidy = drop_flag_shape("    }", facts);
+            assert!(switches(&tidy).is_empty(), "facts: {facts}");
+            assert!(labels(&tidy).contains("first") && labels(&tidy).contains("after"));
+            assert_eq!(
+                switches(&drop_flag_shape("    if flag {", facts)).len(),
+                1,
+                "facts: {facts}"
+            );
+        }
+    }
+
+    #[test]
+    fn calls_keep_their_order_and_a_repeat_shows_its_count() {
+        let steps = [
+            "call _print(..)",
+            "call new_display(..)",
+            "call _print(..)",
+            "call _print(..)",
+            "return",
+        ];
+        let steps: Vec<String> = steps.iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            summarize(&steps),
+            "calls _print, new_display, _print ×2 · return"
+        );
+        let many: Vec<String> = (0..30).map(|i| format!("call f{i}(..)")).collect();
+        let label = summarize(&many);
+        assert!((0..30).all(|i| label.contains(&format!("f{i}"))) && !label.contains('…'));
+    }
+
+    #[test]
+    fn question_mark_and_for_plumbing_is_named_from_the_compilers_facts() {
+        let mut branch = block(1, "call", "call Try::branch(..)", &[(2, "")], Some([2, 2]));
+        branch.desugar = Some("?".into());
+        let mut question = block(
+            2,
+            "switch",
+            "switch on _3",
+            &[(3, "Continue"), (4, "Break")],
+            Some([2, 2]),
+        );
+        question.desugar = Some("?".into());
+        let mut raw = graph(
+            "/nonexistent.rs",
+            vec![
+                block(0, "call", "call parse(..)", &[(1, "")], Some([2, 2])),
+                branch,
+                question,
+                block(3, "return", "return", &[], Some([3, 3])),
+                block(4, "return", "return", &[], Some([2, 2])),
+            ],
+        );
+        raw.facts = 1;
+        let tidy = tidy(raw, false, Level::Source);
+        assert!(!labels(&tidy).contains("branch"));
+        let edges: Vec<&str> = tidy
+            .blocks
+            .iter()
+            .flat_map(|b| b.succ.iter().map(|e| e.label.as_str()))
+            .collect();
+        assert!(edges.contains(&"? returns early"), "{edges:?}");
+    }
 }

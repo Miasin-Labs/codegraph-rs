@@ -2,6 +2,8 @@
 //! graph, in one shape for every source. The JSON is API: codeflow renders it and runs its
 //! def-use and dominator analyses on it.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -33,8 +35,8 @@ pub struct FlowGraph {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dataflow: Option<Vec<Value>>,
     /// Blocks a view merged away, by the block they went into (the def-use events name blocks).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub merged_into: Vec<(BlockId, BlockId)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub merged_into: BTreeMap<BlockId, BlockId>,
     /// The project functions the graph calls, in first-call order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calls: Vec<Call>,

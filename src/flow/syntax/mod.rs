@@ -47,7 +47,7 @@ pub fn flow(
         source: format!("tree-sitter, syntax only: {reason}"),
         negation_folded: true,
         dataflow: None,
-        merged_into: Vec::new(),
+        merged_into: std::collections::BTreeMap::new(),
         calls: Vec::new(),
         facts: 0,
     })

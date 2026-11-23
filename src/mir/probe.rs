@@ -149,6 +149,23 @@ fn missed_by_sync(project_root: &Path, relative: &str) -> bool {
             .is_ok_and(|files| !files.contains_key(relative))
 }
 
+/// rustc's log from its first error on (at most 15 lines): the error that stopped the build, where
+/// the log's end holds only the summary.
+fn first_error(log: &Path) -> String {
+    let text = std::fs::read_to_string(log).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    let first = lines
+        .iter()
+        .position(|line| line.starts_with("error"))
+        .unwrap_or(0);
+    lines[first..]
+        .iter()
+        .take(15)
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Store `bodies` as the graphs of `relative`, unless the file changed while it compiled.
 fn store_bodies(
     project_root: &Path,
@@ -255,7 +272,7 @@ fn standalone(
                 let bodies = probe.into_bodies()?.unwrap_or_default();
                 return Ok((bodies, how));
             }
-            (Some(_), Err(_)) => last_error = cargo::tail(&log, 15),
+            (Some(_), Err(_)) => last_error = first_error(&log),
         }
     }
     Err(format!(
@@ -301,7 +318,7 @@ fn compile(
             "{} {} did not compile:\n{}",
             target.package,
             target.selector.join(" "),
-            cargo::tail(&log, 15)
+            first_error(&log)
         )),
     }
 }

@@ -107,7 +107,8 @@ fn build_error(error: &LookupError) -> String {
     let message = error.to_string();
     for line in message.lines() {
         let line = line.trim();
-        if line.starts_with("error") && !line.contains("could not compile") {
+        let summary = line.contains("could not compile") || line.contains("aborting due to");
+        if line.starts_with("error") && !summary {
             return format!(
                 "the crate does not build ({})",
                 line.chars().take(160).collect::<String>()
