@@ -16,8 +16,10 @@ use super::cfg::{BuildCfg, keep_built};
 use super::layout::{
     ModuleLocation,
     declared_module,
+    declares_module,
+    file_locations,
     inline_modules,
-    item_location,
+    item_locations,
     module_files,
     module_location,
 };
@@ -255,9 +257,12 @@ impl ModuleTree<'_> {
                 if node.qualified_name.split("::").count() != inline.len() + 1 {
                     return false;
                 }
-                let mut location = module_location(&node.file_path);
-                location.module.extend(inline);
-                location == *module
+                file_locations(context, &node.file_path)
+                    .into_iter()
+                    .any(|mut location| {
+                        location.module.extend(inline.iter().cloned());
+                        location == *module
+                    })
             })
             .cloned()
             .collect();
@@ -288,7 +293,7 @@ impl ModuleTree<'_> {
                 crate_key: module.crate_key.clone(),
                 module: file_module.to_vec(),
             };
-            for file in module_files(&file_location) {
+            for file in module_files(self.context, &file_location) {
                 let declared = self.context.get_rust_use_leaves(&file);
                 leaves.extend(
                     declared
@@ -409,7 +414,7 @@ fn has_module(context: &dyn ResolutionContext, location: &ModuleLocation, name: 
         || context
             .get_nodes_by_name_and_kind(name, NodeKind::Module)
             .iter()
-            .any(|node| node.language == Language::Rust && declared_module(node) == *location)
+            .any(|node| node.language == Language::Rust && declares_module(context, node, location))
 }
 
 /// The project module `module` re-exports as `name` (a `use` or glob
@@ -456,7 +461,7 @@ fn reexported_module_uncached(
     });
     REEXPORT_DEPTH.with(|cell| cell.set(depth));
     match found {
-        Resolution::Found(node) => Some(declared_module(&node)),
+        Resolution::Found(node) => Some(declared_module(context, &node)),
         _ => None,
     }
 }
@@ -514,10 +519,12 @@ fn is_local_module(context: &dyn ResolutionContext, module: &ModuleLocation, nam
     context
         .get_nodes_by_name_and_kind(name, NodeKind::Module)
         .iter()
-        .any(|node| node.language == Language::Rust && item_location(node).0 == *module)
+        .any(|node| {
+            node.language == Language::Rust && item_locations(context, node).0.contains(module)
+        })
         || module.walk(&[name]).is_some_and(|child| {
             module_file(context, &child).is_some()
-                || module_files(&child)
+                || module_files(context, &child)
                     .iter()
                     .any(|file| !context.get_rust_use_leaves(file).is_empty())
         })
@@ -531,7 +538,7 @@ fn imports_project_module(
     module: &ModuleLocation,
     name: &str,
 ) -> bool {
-    module_files(module).iter().any(|file| {
+    module_files(context, module).iter().any(|file| {
         context.get_rust_use_leaves(file).iter().any(|found| {
             found.inline_modules.is_empty()
                 && matches!(&found.leaf.binding,
@@ -550,7 +557,7 @@ pub(in crate::resolution::name_matcher) fn is_local_module_of_file(
     file: &str,
     name: &str,
 ) -> bool {
-    is_local_module(context, &module_location(file), name)
+    is_local_module(context, &module_location(context, file), name)
         // An inline `mod` of the file, for references inside it.
         || context
             .get_nodes_by_name_and_kind(name, NodeKind::Module)
@@ -564,7 +571,7 @@ pub(super) fn module_file(
     context: &dyn ResolutionContext,
     module: &ModuleLocation,
 ) -> Option<Node> {
-    module_files(module).iter().find_map(|file| {
+    module_files(context, module).iter().find_map(|file| {
         context
             .get_nodes_by_qualified_name(file)
             .into_iter()

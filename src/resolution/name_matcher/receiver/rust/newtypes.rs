@@ -143,7 +143,7 @@ impl Inference<'_> {
     /// the written type arguments `args`.
     fn project_newtype_field(&self, ty: &RustType, args: &[&str]) -> Option<Value> {
         let nodes = self.context.get_nodes_by_name(&ty.name);
-        let declaration = ty.struct_declaration(&nodes, self.reference)?;
+        let declaration = ty.struct_declaration(&nodes, self.reference, self.context)?;
         let source = self.context.read_file_arc(&declaration.file_path)?;
         let index = (declaration.start_line as usize).checked_sub(1)?;
         let lines = Lines::of(&source);

@@ -614,7 +614,14 @@ impl<'a> TreeSitterExtractor<'a> {
                                 ) =>
                             {
                                 let receiver_name = get_node_text(receiver, self.source);
-                                if !SKIP_RECEIVERS.contains(&receiver_name) {
+                                // Rust's only receiver keyword is `self`: a local
+                                // named `cls` or `this` is a value like any other.
+                                let skipped = if self.language == Language::Rust {
+                                    receiver_name == "self"
+                                } else {
+                                    SKIP_RECEIVERS.contains(&receiver_name)
+                                };
+                                if !skipped {
                                     callee_name = format!("{}.{}", receiver_name, method_name);
                                 } else {
                                     callee_name = method_name;

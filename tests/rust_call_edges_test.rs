@@ -471,7 +471,30 @@ async fn dependency_method_names_are_not_resolved_by_name_alone() {
              \x20   pub fn child(&self, index: usize) -> Node { Node }\n\
              }\n",
         ),
-        ("src/lib.rs", "mod graph;\nmod visit;\n"),
+        (
+            "src/lib.rs",
+            "mod graph;\nmod visit;\nmod types;\nmod scan;\nmod own;\n",
+        ),
+        (
+            "src/types.rs",
+            "pub struct Node;\nimpl Node {\n    pub fn walk(&self) {}\n}\n",
+        ),
+        (
+            "src/scan.rs",
+            "use treelike::Node;\n\
+             pub fn scan<F: Fn() -> Node>(make: F) {\n\
+             \x20   let n = make();\n\
+             \x20   n.walk();\n\
+             }\n",
+        ),
+        (
+            "src/own.rs",
+            "use crate::types::Node;\n\
+             pub fn own<F: Fn() -> Node>(make: F) {\n\
+             \x20   let n = make();\n\
+             \x20   n.walk();\n\
+             }\n",
+        ),
         (
             "src/graph.rs",
             "pub struct Graph;\n\
@@ -511,6 +534,14 @@ async fn dependency_method_names_are_not_resolved_by_name_alone() {
             .iter()
             .any(|edge| edge == "visit -> Graph::render_graph"),
         "a project-specific name still resolves by name: {edges:?}"
+    );
+    assert!(
+        !edges.iter().any(|edge| edge == "scan -> Node::walk"),
+        "`Node` names the dependency's type in scan.rs, not the project's: {edges:?}"
+    );
+    assert!(
+        edges.iter().any(|edge| edge == "own -> Node::walk"),
+        "`Node` names the project's type in own.rs: {edges:?}"
     );
     assert!(
         dir.path()

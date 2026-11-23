@@ -230,22 +230,32 @@ Detail: docs/architecture/resolution.md#rust-bare-names and following.
 - **No word-overlap or PascalCase guessing for Rust.** `recv.m()` resolves on
   the receiver's inferred type (`name_matcher/rust_method.rs`,
   `name_matcher/receiver/rust/`); `Type::m()` only on a project type named
-  `Type`; a type the project doesn't define runs no project method; a std
+  `Type`, the one the path names where it is written (its own `m`, else the
+  default body of a project trait it implements; an inherent method before a
+  trait impl's, read from the file's `impl` headers, `rust_generics::impl_blocks`);
+  a type the project doesn't define runs no project method; a std
   method name is never guessed. Evidence: docs/evidence.md#rust-bare-names.
 - **A chain ends at the first unknown or external link** — never guess the
   rest; a generic parameter is unknown unless its bounds name project traits.
-- **A bare name resolves as rustc scopes it** (`rust_path/bare.rs`): fn-local
-  `use`s, the file's `use`s, then the module's items and globs, to exactly one
-  item; a `use` of another crate's item binds nothing in the project. A path's
-  first segment is a module only where in scope (`is_local_module`).
+- **A bare name resolves as rustc scopes it** (`rust_path/bare.rs`): items
+  declared in an enclosing fn's body, fn-local `use`s, the file's `use`s, then
+  the module's items and globs, to exactly one item; a `use` of another
+  crate's item binds nothing in the project, and a name nothing binds never
+  lands in another crate or another fn's body (`same_crate`,
+  `block_scope_admits`). A path's first segment is a module only where in
+  scope (`is_local_module`).
 - **`cfg` alternatives are decided as a build decides them**
   (`rust_path/cfg.rs`): unconfigured cfgs off, 64-bit linux, `test` never
   decides; then default features for `use` alternatives only.
   Evidence: docs/evidence.md#rust-cfg.
 - **Module paths walk the module tree** (`name_matcher/rust_path/`): exactly
   one target or nothing; the sequential and snapshot resolvers share one
-  prefilter (`has_any_possible_match_by`).
-  Evidence: docs/evidence.md#rust-module-paths.
+  prefilter (`has_any_possible_match_by`). A file's module is where the `mod`
+  declarations reaching it put it (`rust_path/mounts.rs`): `#[path]` (relative
+  to the declaring file, read like a `mod.rs`), `mod m;` of a crate root
+  outside `src/` (every `tests/*.rs`, `examples/*.rs`, `benches/*.rs`,
+  `build.rs` is one), an `include!`d file as its includer's text; one file can
+  be a module of several crates. Evidence: docs/evidence.md#rust-module-paths.
 - **Call syntax decides what a call can run** (`name_matcher/rust_call.rs`):
   bare `f()` is never a method; locals shadow items; prelude names stay std's
   unless imported. `STD_METHOD_NAMES` is generated from rust-src: regenerate

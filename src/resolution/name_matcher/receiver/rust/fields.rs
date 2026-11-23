@@ -52,7 +52,7 @@ pub(in crate::resolution::name_matcher) fn self_field_receiver_type(
         return None;
     }
     let nodes = context.get_nodes_by_name(field);
-    let declaration = owner.field(field, &nodes, reference)?;
+    let declaration = owner.field(field, &nodes, reference, context)?;
     let written = declared_type(declaration, context)?;
     resolve_named(
         named_type(&written)?,

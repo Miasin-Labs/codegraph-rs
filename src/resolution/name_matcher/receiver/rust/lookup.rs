@@ -9,7 +9,12 @@ use super::bindings::assignment;
 use super::crates::project_crate_dir;
 use super::types::{Named, named_type, signature_return};
 use crate::resolution::line_index::Lines;
-use crate::resolution::name_matcher::rust_generics::{generic_bounds, supertraits};
+use crate::resolution::name_matcher::rust_generics::{
+    generic_bounds,
+    impl_block_at,
+    impl_blocks,
+    supertraits,
+};
 use crate::resolution::name_matcher::rust_path::{
     crate_key,
     fn_definition,
@@ -90,9 +95,9 @@ enum CrateScope {
 }
 
 impl CrateScope {
-    fn contains(&self, file_path: &str) -> bool {
+    fn contains(&self, context: &dyn ResolutionContext, file_path: &str) -> bool {
         match self {
-            CrateScope::Key(key) => crate_key(file_path) == *key,
+            CrateScope::Key(key) => crate_key(context, file_path) == *key,
             CrateScope::Dir(dir) => file_path.starts_with(dir.as_str()),
         }
     }
@@ -228,6 +233,11 @@ impl RustType {
         }
     }
 
+    /// The module tree found the definition this type names.
+    pub(in crate::resolution::name_matcher) fn is_defined(&self) -> bool {
+        matches!(self.home, Home::Defined { .. })
+    }
+
     fn is_external(&self) -> bool {
         matches!(self.home, Home::External { .. })
     }
@@ -296,7 +306,7 @@ impl RustType {
         if self.is_external() && placed.is_none() && is_rust_project_type(&self.name, context) {
             return Vec::new();
         }
-        let mut methods = methods_of(self, nodes, method, reference);
+        let mut methods = methods_of(self, nodes, method, reference, context);
         if self.is_external() {
             // Only a trait impl can add a method to another crate's type,
             // and a trait impl's method is never `pub`: a `pub` one is an
@@ -343,16 +353,58 @@ impl RustType {
             });
             methods.retain(|_| keep.next().unwrap_or(false));
             // An inherent method runs before a trait impl's of the same
-            // name; a trait impl's method is never `pub`.
-            let public = |node: &&Node| {
-                node.visibility
-                    .is_some_and(|vis| vis != Visibility::Private)
+            // name.
+            let inherent = |node: &&Node| {
+                impl_block_at(&node.file_path, node.start_line, context)
+                    .is_some_and(|block| block.trait_path.is_none())
             };
-            if methods.iter().any(public) {
-                methods.retain(public);
+            if methods.iter().any(inherent) {
+                methods.retain(inherent);
             }
         }
-        self.nearest(methods, reference)
+        self.nearest(methods, reference, context)
+    }
+
+    /// The method `method` a project trait this type implements provides,
+    /// when the type itself defines none: `impl LanguageExtractor for Ts {}`
+    /// leaves `ts.get_return_type()` to the trait's default body. The impl
+    /// is looked for where the type, the trait or the call is written;
+    /// `None` unless exactly one trait provides the method.
+    pub(in crate::resolution::name_matcher) fn provided_method<'a>(
+        &self,
+        method: &str,
+        nodes: &'a [Node],
+        context: &dyn ResolutionContext,
+        reference: &UnresolvedRef,
+    ) -> Option<&'a Node> {
+        let Home::Defined { file, qualified } = &self.home else {
+            return None;
+        };
+        let mut provided = nodes.iter().filter(|node| {
+            if node.name != method {
+                return false;
+            }
+            let Some(declared) = declaring_trait(node, context) else {
+                return false;
+            };
+            [file, &declared.file_path, &reference.file_path]
+                .into_iter()
+                .any(|at| {
+                    impl_blocks(at, context).iter().any(|block| {
+                        block.self_name == self.name
+                            && block.trait_path.as_deref().is_some_and(|path| {
+                                implements(path, at, &declared, context)
+                                    && type_definition(&self.name, at, context).is_none_or(|own| {
+                                        own.file_path == *file && own.qualified_name == *qualified
+                                    })
+                            })
+                    })
+                })
+        });
+        match (provided.next(), provided.next()) {
+            (Some(only), None) => Some(only),
+            _ => None,
+        }
     }
 
     /// The methods named `method` the trait `declared` (this type's node)
@@ -369,7 +421,7 @@ impl RustType {
         context: &dyn ResolutionContext,
         depth: u8,
     ) -> Vec<&'a Node> {
-        let mut methods = methods_of(self, nodes, method, reference);
+        let mut methods = methods_of(self, nodes, method, reference, context);
         methods.retain(|node| {
             node.file_path == declared.file_path
                 && declared.start_line <= node.start_line
@@ -415,6 +467,7 @@ impl RustType {
         field: &str,
         nodes: &'a [Node],
         reference: &UnresolvedRef,
+        context: &dyn ResolutionContext,
     ) -> Option<&'a Node> {
         let exact = format!("{}::{field}", self.name);
         let suffix = format!("::{exact}");
@@ -426,7 +479,7 @@ impl RustType {
                     && (node.qualified_name == exact || node.qualified_name.ends_with(&suffix))
             })
             .collect();
-        self.sort_by_home(&mut fields, reference);
+        self.sort_by_home(&mut fields, reference, context);
         fields.first().copied()
     }
 
@@ -436,6 +489,7 @@ impl RustType {
         &self,
         nodes: &'a [Node],
         reference: &UnresolvedRef,
+        context: &dyn ResolutionContext,
     ) -> Option<&'a Node> {
         let suffix = format!("::{}", self.name);
         let structs: Vec<&Node> = nodes
@@ -446,7 +500,7 @@ impl RustType {
                     && (node.qualified_name == self.name || node.qualified_name.ends_with(&suffix))
             })
             .collect();
-        match self.nearest(structs, reference).as_slice() {
+        match self.nearest(structs, reference, context).as_slice() {
             [declaration] => Some(declaration),
             _ => None,
         }
@@ -454,16 +508,21 @@ impl RustType {
 
     /// Sort `nodes` (definitions named like this type or its members) by
     /// how well they match its home, then by nearness to `reference`.
-    fn sort_by_home(&self, nodes: &mut [&Node], reference: &UnresolvedRef) {
-        let here = crate_key(&reference.file_path);
-        nodes.sort_by_cached_key(|node| self.rank(node, &reference.file_path, &here));
+    fn sort_by_home(
+        &self,
+        nodes: &mut [&Node],
+        reference: &UnresolvedRef,
+        context: &dyn ResolutionContext,
+    ) {
+        let here = crate_key(context, &reference.file_path);
+        nodes.sort_by_cached_key(|node| self.rank(node, &reference.file_path, &here, context));
     }
 
-    fn rank(&self, node: &Node, file: &str, here: &str) -> Rank {
+    fn rank(&self, node: &Node, file: &str, here: &str, context: &dyn ResolutionContext) -> Rank {
         let path = node.file_path.as_str();
         let (in_home, in_module, in_globs) = match &self.home {
             Home::Project { scope, module } => (
-                scope.contains(path),
+                scope.contains(context, path),
                 module
                     .as_deref()
                     .is_some_and(|module| file_is_module(path, module)),
@@ -475,7 +534,7 @@ impl RustType {
                 globs.iter().any(|module| file_is_module(path, module)),
             ),
             Home::Defined { file: defined, .. } => (
-                crate_key(path) == crate_key(defined),
+                crate_key(context, path) == crate_key(context, defined),
                 path == defined,
                 false,
             ),
@@ -491,24 +550,56 @@ impl RustType {
             outside_module: !in_module,
             other_file: path != file,
             outside_globs: !in_globs,
-            other_crate: crate_key(path) != here,
+            other_crate: crate_key(context, path) != here,
             distance: path.split('/').count().saturating_sub(shared),
         }
     }
 
     /// The nearest of `nodes` (all tied for nearest).
-    fn nearest<'a>(&self, mut nodes: Vec<&'a Node>, reference: &UnresolvedRef) -> Vec<&'a Node> {
-        let here = crate_key(&reference.file_path);
+    fn nearest<'a>(
+        &self,
+        mut nodes: Vec<&'a Node>,
+        reference: &UnresolvedRef,
+        context: &dyn ResolutionContext,
+    ) -> Vec<&'a Node> {
+        let here = crate_key(context, &reference.file_path);
         let Some(best) = nodes
             .iter()
-            .map(|node| self.rank(node, &reference.file_path, &here))
+            .map(|node| self.rank(node, &reference.file_path, &here, context))
             .min()
         else {
             return nodes;
         };
-        nodes.retain(|node| self.rank(node, &reference.file_path, &here) == best);
+        nodes.retain(|node| self.rank(node, &reference.file_path, &here, context) == best);
         nodes
     }
+}
+
+/// The project trait whose body declares the method `node`.
+fn declaring_trait(node: &Node, context: &dyn ResolutionContext) -> Option<Node> {
+    if node.language != Language::Rust || node.kind != NodeKind::Method {
+        return None;
+    }
+    let (owner, _) = node.qualified_name.rsplit_once("::")?;
+    let owner = owner.rsplit("::").next().unwrap_or(owner);
+    context
+        .get_nodes_in_file_named(&node.file_path, owner)
+        .into_iter()
+        .find(|candidate| {
+            candidate.kind == NodeKind::Trait
+                && candidate.start_line <= node.start_line
+                && node.start_line <= candidate.end_line
+        })
+}
+
+/// The trait path `written` in `file` names the trait `declared`.
+fn implements(written: &str, file: &str, declared: &Node, context: &dyn ResolutionContext) -> bool {
+    if written.rsplit("::").next() != Some(declared.name.as_str()) {
+        return false;
+    }
+    type_definition(written, file, context).is_none_or(|found| {
+        found.file_path == declared.file_path && found.qualified_name == declared.qualified_name
+    })
 }
 
 /// Two crate names a path may place one type in: equal, or both of the
@@ -645,7 +736,7 @@ fn resolve_path(path: &str, file: &str, context: &dyn ResolutionContext) -> Reso
     let module = (segments.len() >= 3).then(|| segments[segments.len() - 2].to_string());
     let home = match root {
         "crate" | "$crate" | "self" | "super" => Home::Project {
-            scope: CrateScope::Key(crate_key(file)),
+            scope: CrateScope::Key(crate_key(context, file)),
             module,
         },
         "Self" => Home::Anywhere { globs: Vec::new() },
@@ -655,7 +746,7 @@ fn resolve_path(path: &str, file: &str, context: &dyn ResolutionContext) -> Reso
                 module,
             },
             None if is_local_module(root, file, context) => Home::Project {
-                scope: CrateScope::Key(crate_key(file)),
+                scope: CrateScope::Key(crate_key(context, file)),
                 module: module.or_else(|| Some(root.to_string())),
             },
             None => Home::External {
@@ -788,7 +879,7 @@ fn alias_target(
         .iter()
         .filter(|node| node.language == Language::Rust && is_type_kind(node.kind))
         .collect();
-    ty.sort_by_home(&mut types, reference);
+    ty.sort_by_home(&mut types, reference, context);
     let alias = types
         .first()
         .filter(|node| node.kind == NodeKind::TypeAlias)?;
@@ -826,6 +917,7 @@ fn methods_of<'a>(
     nodes: &'a [Node],
     method: &str,
     reference: &UnresolvedRef,
+    context: &dyn ResolutionContext,
 ) -> Vec<&'a Node> {
     let exact = format!("{}::{method}", ty.name);
     let suffix = format!("::{exact}");
@@ -837,7 +929,7 @@ fn methods_of<'a>(
                 && (node.qualified_name == exact || node.qualified_name.ends_with(&suffix))
         })
         .collect();
-    ty.sort_by_home(&mut methods, reference);
+    ty.sort_by_home(&mut methods, reference, context);
     methods
 }
 
@@ -850,8 +942,11 @@ pub(super) fn assoc_fn_return(
     context: &dyn ResolutionContext,
 ) -> Option<(String, String)> {
     let nodes = context.get_nodes_by_name(name);
-    let candidates = methods_of(owner, &nodes, name, reference);
-    agreed_return(owner.nearest(candidates, reference), Some(&owner.name))
+    let candidates = methods_of(owner, &nodes, name, reference, context);
+    agreed_return(
+        owner.nearest(candidates, reference, context),
+        Some(&owner.name),
+    )
 }
 
 /// The return type written on the free fn at `path` (`load`, `graph::load`)
@@ -878,7 +973,7 @@ pub(super) fn free_fn_return(
     if candidates.is_empty() {
         return None;
     }
-    agreed_return(home.nearest(candidates, reference), None)
+    agreed_return(home.nearest(candidates, reference, context), None)
 }
 
 /// The return type the candidates agree on (`Self` and `owner` alike), and

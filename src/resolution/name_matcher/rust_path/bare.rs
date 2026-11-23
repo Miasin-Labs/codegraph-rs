@@ -12,7 +12,7 @@
 //! item or several items. A name nothing binds (a prelude type, a generic,
 //! a local, a macro-generated item) is left to the name rules.
 
-use super::layout::item_location;
+use super::layout::{item_locations, module_location};
 use super::module_tree::{
     Namespace,
     Resolution,
@@ -23,9 +23,9 @@ use super::module_tree::{
     use_source,
 };
 use super::use_tree::{LocalUse, UseBinding, UseLeaf};
-use super::{ModuleLocation, caller_module, fn_uses_in_scope, module_location, unique};
+use super::{ModuleLocation, caller_module, fn_uses_in_scope, unique};
 use crate::resolution::types::{ResolutionContext, UnresolvedRef};
-use crate::types::{Language, Node};
+use crate::types::{Language, Node, NodeKind};
 
 /// What a bare name binds where a reference writes it.
 #[derive(Debug, Clone)]
@@ -62,6 +62,12 @@ pub(in crate::resolution::name_matcher) fn bare_binding(
     let Some(caller) = reference_module(reference, context) else {
         return BareBinding::Unbound;
     };
+
+    // An item declared in the body of a fn holding the reference (`fn
+    // walk` nested in the fn that calls it) shadows the module's names.
+    if let Some(binding) = block_item(reference, context, name, namespace) {
+        return binding;
+    }
 
     // A `use` in a fn holding the reference shadows the module's names.
     let fn_local: Vec<LocalUse> = context
@@ -126,11 +132,13 @@ fn hidden_reexport(
                 .get_nodes_by_name(original)
                 .into_iter()
                 .filter(|node| {
-                    let (location, local) = item_location(node);
+                    let (locations, local) = item_locations(context, node);
                     node.language == Language::Rust
                         && namespace.admits(node.kind)
                         && local == original.as_str()
-                        && location.is_within_child_of(&source)
+                        && locations
+                            .iter()
+                            .any(|location| location.is_within_child_of(&source))
                 }),
         );
     }
@@ -142,6 +150,87 @@ fn hidden_reexport(
         },
         None => BareBinding::Unbound,
     }
+}
+
+/// The item named `name` declared directly in the body of the innermost fn
+/// holding the reference that declares one: rustc's block scope, which
+/// sees the items of every block around it.
+fn block_item(
+    reference: &UnresolvedRef,
+    context: &dyn ResolutionContext,
+    name: &str,
+    namespace: Namespace,
+) -> Option<BareBinding> {
+    let fns: Vec<Node> = context
+        .scopes_enclosing_line(&reference.file_path, reference.line)
+        .into_iter()
+        .filter(is_rust_fn)
+        .collect();
+    if fns.is_empty() {
+        return None;
+    }
+    let named: Vec<Node> = context
+        .get_nodes_in_file_named(&reference.file_path, name)
+        .into_iter()
+        .filter(|node| node.language == Language::Rust && namespace.admits(node.kind))
+        .collect();
+    for scope in &fns {
+        let items: Vec<&Node> = named
+            .iter()
+            .filter(|node| enclosing_fn(context, node).is_some_and(|outer| outer.id == scope.id))
+            .collect();
+        match items.as_slice() {
+            [] => continue,
+            [item] => {
+                return Some(BareBinding::Item {
+                    node: Box::new((*item).clone()),
+                    imported: false,
+                });
+            }
+            several => {
+                return Some(BareBinding::Ambiguous(
+                    several.iter().map(|node| (*node).clone()).collect(),
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// Whether `node` can be named where `reference` is as far as block scopes
+/// go: an item outside any fn body, or one declared in the body of a fn
+/// holding the reference.
+pub(in crate::resolution::name_matcher) fn block_scope_admits(
+    reference: &UnresolvedRef,
+    context: &dyn ResolutionContext,
+    node: &Node,
+) -> bool {
+    let Some(outer) = enclosing_fn(context, node) else {
+        return true;
+    };
+    outer.file_path == reference.file_path
+        && outer.start_line <= reference.line
+        && reference.line <= outer.end_line.max(outer.start_line)
+}
+
+/// The innermost fn whose body declares the item `node`.
+fn enclosing_fn(context: &dyn ResolutionContext, node: &Node) -> Option<Node> {
+    if node.language != Language::Rust {
+        return None;
+    }
+    context
+        .scopes_enclosing_line(&node.file_path, node.start_line)
+        .into_iter()
+        .filter(is_rust_fn)
+        .find(|scope| {
+            scope.id != node.id
+                && (scope.start_line, scope.end_line) != (node.start_line, node.end_line)
+                && node.end_line <= scope.end_line.max(scope.start_line)
+        })
+}
+
+fn is_rust_fn(node: &Node) -> bool {
+    node.language == Language::Rust && matches!(node.kind, NodeKind::Function | NodeKind::Method)
 }
 
 /// `found` is `lib.rs` or `main.rs` beside `file`, the other of the two:
@@ -222,7 +311,7 @@ fn reference_module(
     context: &dyn ResolutionContext,
 ) -> Option<ModuleLocation> {
     let caller = caller_module(reference, context);
-    let file_depth = module_location(&reference.file_path).module.len();
+    let file_depth = module_location(context, &reference.file_path).module.len();
     caller.module[file_depth..]
         .iter()
         .all(|segment| is_plain_identifier(segment))
@@ -237,7 +326,7 @@ fn module_leaves(
     context: &dyn ResolutionContext,
     name: &str,
 ) -> Vec<UseLeaf> {
-    let file_depth = module_location(&reference.file_path).module.len();
+    let file_depth = module_location(context, &reference.file_path).module.len();
     let inline = caller.module.get(file_depth..).unwrap_or_default();
     let mut leaves: Vec<UseLeaf> = context
         .get_rust_use_leaves(&reference.file_path)

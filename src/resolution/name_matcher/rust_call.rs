@@ -40,7 +40,16 @@ use super::receiver::{
 };
 use super::rust_generics::is_generic_param;
 use super::rust_method::match_typed_call;
-use super::rust_path::{BareBinding, BuildCfg, bare_binding, keep_active, keep_built, node_active};
+use super::rust_path::{
+    BareBinding,
+    BuildCfg,
+    bare_binding,
+    block_scope_admits,
+    keep_active,
+    keep_built,
+    node_active,
+    same_crate,
+};
 use super::std_methods::{is_receiverless_dependency_method_call, is_receiverless_std_method_call};
 use super::{UseBinding, UseLeaf};
 use crate::resolution::line_index::Lines;
@@ -157,7 +166,10 @@ pub(super) fn match_rust_call(
         .into_iter()
         .filter(|node| {
             syntax.admits(node, &mut scope)
-                && file.as_ref().is_none_or(|file| file.names_owner_of(node))
+                && in_scope(syntax, reference, context, node)
+                && file
+                    .as_ref()
+                    .is_none_or(|file| file.names_owner_of(node, reference, context))
                 // `self.inner.m()` inside `fn m` delegates to the field's
                 // `m`: an untyped receiver is not taken for `self`.
                 && !(syntax == Syntax::DroppedReceiver && node.id == reference.from_node_id)
@@ -183,9 +195,25 @@ pub(crate) fn rust_call_admits(
     !is_receiverless_std_method_call(reference)
         && (syntax != Syntax::Bare || binding_admits(reference, context, target))
         && (!is_receiverless_dependency_method_call(reference, context)
-            || FileText::read(reference, context).names_owner_of(target))
+            || FileText::read(reference, context).names_owner_of(target, reference, context))
         && syntax.admits(target, &mut FileScope::new(reference, context))
         && !syntax.names_local(reference, context)
+}
+
+/// Whether a name nothing binds could still mean `node` where it is
+/// written: never an item declared in the body of a fn not holding the
+/// reference, and for a bare name never another crate's item (a `use`
+/// would have bound it).
+fn in_scope(
+    syntax: Syntax,
+    reference: &UnresolvedRef,
+    context: &dyn ResolutionContext,
+    node: &Node,
+) -> bool {
+    node.language != Language::Rust
+        || (block_scope_admits(reference, context, node)
+            && (syntax != Syntax::Bare
+                || same_crate(context, &reference.file_path, &node.file_path)))
 }
 
 /// A bare `f(..)` whose name a `use` brings in from another crate (`use
@@ -274,7 +302,10 @@ pub(super) fn match_rust_reference(
     let (admitted, ruled_out): (Vec<Node>, Vec<Node>) = context
         .get_nodes_by_name(&reference.reference_name)
         .into_iter()
-        .partition(|node| reference_admits(reference.reference_kind, node, &mut scope));
+        .partition(|node| {
+            reference_admits(reference.reference_kind, node, &mut scope)
+                && in_scope(Syntax::Bare, reference, context, node)
+        });
     if ruled_out.is_empty() {
         return None;
     }

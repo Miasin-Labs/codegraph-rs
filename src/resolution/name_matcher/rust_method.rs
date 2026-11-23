@@ -33,7 +33,7 @@ use super::rust_call::TYPED_CONFIDENCE;
 use super::rust_generics::is_generic_param;
 use super::std_methods::{is_common_std_method_name, is_std_method_name};
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
-use crate::types::Node;
+use crate::types::{EdgeKind, Node};
 
 /// Decide `receiver.method(..)`: `Some(result)` is final, `None` leaves the
 /// call to the remaining strategies.
@@ -121,12 +121,16 @@ pub(super) fn match_type_path_call(
     )
 }
 
-/// Decide `Type::m(..)` whose `Type` a `use` or path places in another
-/// crate (`use std::sync::atomic::AtomicUsize; AtomicUsize::new(0)`): the
-/// project runs it only through an impl on that foreign type, never a
-/// same-named project type's (tokio's own `loom::std::AtomicUsize::new`).
-/// `None` for any other path, which the qualified-name rules keep.
-pub(super) fn match_foreign_type_path(
+/// Decide `Type::m(..)` whose `Type` the module tree pins down: a type a
+/// `use` or path places in another crate (`use
+/// std::sync::atomic::AtomicUsize; AtomicUsize::new(0)`) runs only an impl
+/// on that foreign type, never a same-named project type's (tokio's own
+/// `loom::std::AtomicUsize::new`); a project type found where the path is
+/// written runs its own `m` or a trait's it implements, never another
+/// same-named type's (`BuildOptions::default()` of a `#[derive(Default)]`
+/// type is no other `BuildOptions`' impl). `None` for any other path,
+/// which the qualified-name rules keep.
+pub(super) fn match_resolved_type_path(
     reference: &UnresolvedRef,
     context: &dyn ResolutionContext,
 ) -> Option<Option<ResolvedRef>> {
@@ -135,14 +139,23 @@ pub(super) fn match_foreign_type_path(
         return None;
     }
     let ty = resolve_type(owner, &reference.file_path, reference, context);
-    ty.external_crate()?;
+    // (`Kind::Leaf(..)` constructs a variant: no method of the type.)
+    let associated_fn = reference.reference_kind == EdgeKind::Calls
+        && method.starts_with(|c: char| c.is_ascii_lowercase() || c == '_');
+    let confidence = if ty.external_crate().is_some() {
+        0.85
+    } else if ty.is_defined() && associated_fn {
+        0.95
+    } else {
+        return None;
+    };
     Some(
         decide_on_type(
             &ty,
             method,
             reference,
             context,
-            0.85,
+            confidence,
             ResolvedBy::QualifiedName,
         )
         .flatten(),
@@ -190,6 +203,11 @@ fn decide_on_type(
             pick_exact(reference, &tied, context).map(|picked| picked.target_node_id)
         }
     };
+    // A method the type leaves to a trait it implements: the trait's.
+    let target = target.or_else(|| {
+        ty.provided_method(method, &candidates, context, reference)
+            .map(|node| node.id.clone())
+    });
     if let Some(target_node_id) = target {
         return Some(Some(ResolvedRef {
             original: reference.clone(),

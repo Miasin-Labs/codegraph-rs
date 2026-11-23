@@ -16,6 +16,8 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use super::receiver::external_path;
+use super::rust_path::{same_crate, type_definition};
 use crate::resolution::line_index::SourceMemo;
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::types::{Language, Node, NodeKind};
@@ -39,7 +41,7 @@ pub(super) fn match_dependency_method(
         .filter(|node| {
             node.language == Language::Rust
                 && node.kind == NodeKind::Method
-                && file.names_owner_of(node)
+                && file.names_owner_of(node, reference, context)
         })
         .collect();
     // As sure as the old sole-method-of-that-name fallback, no surer.
@@ -73,8 +75,17 @@ impl FileText {
         }))
     }
 
-    /// The file names the type (or trait) `method` is defined on.
-    pub(super) fn names_owner_of(&self, method: &Node) -> bool {
+    /// The file names the type (or trait) `method` is defined on: its name
+    /// appears in the file and means that type there — not another
+    /// crate's type a `use` brings in under the name (`use
+    /// tree_sitter::Node;` beside the project's own `Node`), nor another
+    /// crate's namesake the file never imports.
+    pub(super) fn names_owner_of(
+        &self,
+        method: &Node,
+        reference: &UnresolvedRef,
+        context: &dyn ResolutionContext,
+    ) -> bool {
         let Some(owner) = method
             .qualified_name
             .rsplit_once("::")
@@ -82,13 +93,28 @@ impl FileText {
         else {
             return false;
         };
-        self.0.as_ref().is_some_and(|(text, idents)| {
-            if !owner.is_empty() && owner.bytes().all(is_ident_byte) {
-                idents.contains(owner)
-            } else {
-                names_word(text, owner)
+        let Some((text, idents)) = self.0.as_ref() else {
+            return false;
+        };
+        if owner.is_empty() || !owner.bytes().all(is_ident_byte) {
+            return names_word(text, owner);
+        }
+        if !idents.contains(owner) {
+            return false;
+        }
+        let file = &reference.file_path;
+        match type_definition(owner, file, context) {
+            Some(named) => match type_definition(owner, &method.file_path, context) {
+                Some(own) => {
+                    own.file_path == named.file_path && own.qualified_name == named.qualified_name
+                }
+                None => named.file_path == method.file_path,
+            },
+            None => {
+                external_path(owner, file, context).is_none()
+                    && same_crate(context, file, &method.file_path)
             }
-        })
+        }
     }
 }
 
