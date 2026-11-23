@@ -10,6 +10,7 @@
 
 mod compile;
 mod ir;
+pub mod recursion;
 
 use std::collections::HashMap;
 use std::fmt;
