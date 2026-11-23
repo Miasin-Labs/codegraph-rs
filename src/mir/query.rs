@@ -267,8 +267,8 @@ fn last_path(path: &str) -> &str {
     path.rsplit("::").next().unwrap_or(path)
 }
 
-/// The driver's compact record in full: each block with its `id` and
-/// every field (null, false or empty when the driver left it out), plus
+/// The driver's compact record in full: each block with its `id` and the fields every block has
+/// (null, false or empty when the driver left them out) next to the facts it wrote, plus
 /// `function`, the absolute `file` and the definition's `line`.
 fn expand(row: &BodyRow, mut record: Value, project_root: &Path) -> Value {
     let blocks: Vec<Value> = record
@@ -278,28 +278,28 @@ fn expand(row: &BodyRow, mut record: Value, project_root: &Path) -> Value {
         .unwrap_or_default()
         .into_iter()
         .enumerate()
-        .map(|(id, block)| {
-            let field = |key: &str| block.get(key).cloned().unwrap_or(Value::Null);
-            let succ: Vec<Value> = block
-                .get("succ")
-                .and_then(Value::as_array)
-                .map(|edges| {
-                    edges
-                        .iter()
-                        .map(|edge| json!({"to": edge["to"], "label": edge.get("label").cloned().unwrap_or(json!(""))}))
-                        .collect()
-                })
-                .unwrap_or_default();
-            json!({
-                "id": id,
-                "lines": field("lines"),
-                "test": field("test"),
-                "kind": field("kind"),
-                "label": block.get("label").cloned().unwrap_or(json!("")),
-                "succ": succ,
-                "cleanup": block.get("cleanup").and_then(Value::as_bool).unwrap_or(false),
-                "target": field("target"),
-            })
+        .map(|(id, mut block)| {
+            let Some(fields) = block.as_object_mut() else {
+                return block;
+            };
+            fields.insert("id".into(), json!(id));
+            for key in ["lines", "test", "kind", "target"] {
+                fields.entry(key).or_insert(Value::Null);
+            }
+            fields.entry("label").or_insert(json!(""));
+            fields.entry("cleanup").or_insert(json!(false));
+            for edge in fields
+                .entry("succ")
+                .or_insert(json!([]))
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+            {
+                if let Some(edge) = edge.as_object_mut() {
+                    edge.entry("label").or_insert(json!(""));
+                }
+            }
+            block
         })
         .collect();
     json!({
@@ -311,6 +311,7 @@ fn expand(row: &BodyRow, mut record: Value, project_root: &Path) -> Value {
         "entry": record.get("entry").cloned().unwrap_or(json!(0)),
         "blocks": blocks,
         "dataflow": record.get_mut("dataflow").map(Value::take).unwrap_or(json!([])),
+        "facts": record.get("facts").cloned().unwrap_or(json!(0)),
     })
 }
 

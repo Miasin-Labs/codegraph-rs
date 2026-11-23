@@ -28,7 +28,10 @@ use std::process::{Command, exit};
 
 use rustc_hir::def::DefKind;
 use rustc_hir::{CoroutineDesugaring, CoroutineKind, CoroutineSource};
-use rustc_middle::ty::TyCtxt;
+use rustc_middle::ty::print::{with_no_trimmed_paths, with_resolve_crate_name};
+use rustc_middle::ty::{self as mty, TyCtxt};
+use rustc_public::rustc_internal;
+use rustc_span::DesugaringKind;
 use rustc_span::hygiene::{AstPass, ExpnKind};
 use rustc_public::mir::mono::Instance;
 use rustc_public::mir::visit::{Location, PlaceContext, statement_location};
@@ -39,6 +42,9 @@ use rustc_public::mir::{
 use rustc_public::ty::{GenericArgs, RigidTy, Span, Ty, TyConst, TyConstKind, TyKind};
 use rustc_public::visitor::{Visitable, Visitor};
 use rustc_public::{CrateDef, CrateItem, ItemKind};
+
+/// At most this many implementations are listed for a call rustc cannot resolve.
+const MAX_IMPLS: usize = 64;
 
 /// The flag cargo passes (through `cargo rustc -- --cfg`) to the one unit a probe compiles.
 const PROBE_CFG: &str = "codegraph_mir_probe";
@@ -269,7 +275,14 @@ fn quietly<T>(f: impl FnOnce() -> T) -> Option<T> {
 fn record(kinds: &ItemKinds<'_>, item: &CrateItem, body_item: CrateItem, file: PathBuf) -> Json {
     let body = body_item.expect_body();
     let kind = kinds.kind(item);
-    let cfg = Cfg { body: &body, file: file.clone(), names: local_names(&body) };
+    let cfg = Cfg {
+        body: &body,
+        file: file.clone(),
+        names: local_names(&body),
+        tcx: kinds.tcx,
+        caller: kinds.def_id(&body_item),
+        drop_flags: drop_flags(&body),
+    };
     let cleanup = cleanup_blocks(&body);
     let blocks: Vec<Json> = body
         .blocks
@@ -296,7 +309,17 @@ fn record(kinds: &ItemKinds<'_>, item: &CrateItem, body_item: CrateItem, file: P
                 fields.push(("cleanup", Json::Bool(true)));
             }
             if let Some(target) = cfg.call_target(block) {
-                fields.push(("target", target));
+                fields.extend(target);
+            }
+            if cfg.is_drop_flag_switch(block) {
+                fields.push(("drop_flag", Json::Bool(true)));
+            }
+            let (desugar, callsite) = cfg.origin(&block.terminator.source_info.span);
+            if let Some(desugar) = desugar {
+                fields.push(("desugar", Json::from(desugar)));
+            }
+            if let Some(line) = callsite.filter(|_| cfg.lines(block).is_none()) {
+                fields.push(("callsite", Json::from(line)));
             }
             Json::Obj(fields)
         })
@@ -313,6 +336,9 @@ fn record(kinds: &ItemKinds<'_>, item: &CrateItem, body_item: CrateItem, file: P
         "entry" => 0usize,
         "blocks" => blocks,
         "dataflow" => cfg.dataflow(def.get_lines().start_line),
+        // The blocks carry the facts `codegraph flow` reads instead of the source text:
+        // `drop_flag`, `desugar`, `callsite`, `impls`/`dispatch`.
+        "facts" => 1usize,
     }
 }
 
@@ -436,6 +462,38 @@ fn cleanup_blocks(body: &Body) -> HashSet<usize> {
     seen
 }
 
+/// The locals drop elaboration added: a `bool` no variable names, only ever set to a constant.
+/// A switch on one is the end of a scope deciding whether something is still to drop, not a
+/// branch of the source.
+fn drop_flags(body: &Body) -> HashSet<Local> {
+    let named: HashSet<Local> = body
+        .var_debug_info
+        .iter()
+        .filter_map(|info| match &info.value {
+            VarDebugInfoContents::Place(p) => Some(p.local),
+            _ => None,
+        })
+        .collect();
+    let mut constant_only: HashMap<Local, bool> = HashMap::new();
+    for block in &body.blocks {
+        for statement in &block.statements {
+            if let StatementKind::Assign(place, rvalue) = &statement.kind {
+                let constant = place.projection.is_empty() && matches!(rvalue, Rvalue::Use(Operand::Constant(_), ..));
+                *constant_only.entry(place.local).or_insert(true) &= constant;
+            }
+        }
+        if let TerminatorKind::Call { destination, .. } = &block.terminator.kind {
+            constant_only.insert(destination.local, false);
+        }
+    }
+    let locals = body.locals();
+    constant_only
+        .into_iter()
+        .filter(|(local, constant)| *constant && !named.contains(local) && locals[*local].ty.kind().is_bool())
+        .map(|(local, _)| local)
+        .collect()
+}
+
 fn local_names(body: &Body) -> HashMap<Local, String> {
     body.var_debug_info
         .iter()
@@ -458,13 +516,18 @@ impl MirVisitor for Places {
     }
 }
 
-struct Cfg<'a> {
+struct Cfg<'a, 'tcx> {
     body: &'a Body,
     file: PathBuf,
     names: HashMap<Local, String>,
+    tcx: TyCtxt<'tcx>,
+    /// The body's own item: the typing environment calls in it resolve in.
+    caller: rustc_hir::def_id::DefId,
+    /// Locals rustc's drop elaboration added (see [`drop_flags`]).
+    drop_flags: HashSet<Local>,
 }
 
-impl Cfg<'_> {
+impl Cfg<'_, '_> {
     /// A place as the source spells it: the variable and its field path (`self.cfg.limit`), derefs
     /// dropped; `None` for a compiler temporary. Stops at an index or a variant downcast.
     fn place_path(&self, place: &Place) -> Option<String> {
@@ -726,23 +789,94 @@ impl Cfg<'_> {
         }
     }
 
-    /// The local function a call runs, when the compiler knows it: the resolved instance for a call
-    /// with concrete generic arguments, else the called definition (a trait method's declaration).
-    fn call_target(&self, block: &BasicBlock) -> Option<Json> {
+    /// The local function a call runs, as rustc resolves it in the caller's typing environment:
+    /// an implementation where the types decide it (concrete or bounded), else the declaration
+    /// with the project's implementations as `impls` and `dispatch` (`dyn` or `generic`).
+    fn call_target(&self, block: &BasicBlock) -> Option<Vec<(&'static str, Json)>> {
         let TerminatorKind::Call { func, .. } = &block.terminator.kind else { return None };
         let ty = func.ty(self.body.locals()).ok()?;
         let TyKind::RigidTy(RigidTy::FnDef(def, args)) = ty.kind() else { return None };
-        let (name, span, local) = match (!has_params(&args)).then(|| Instance::resolve(def, &args)) {
-            Some(Ok(instance)) if instance.def.krate().is_local => (instance.def.name(), instance.def.span(), true),
-            _ => (def.name(), def.span(), def.krate().is_local),
+        let tcx = self.tcx;
+        let declared: rustc_hir::def_id::DefId = rustc_internal::internal(tcx, def.def_id());
+        let resolved = quietly(|| {
+            let args = rustc_internal::internal(tcx, &args);
+            mty::Instance::try_resolve(tcx, mty::TypingEnv::post_analysis(tcx, self.caller), declared, args)
+        })
+        .and_then(|resolved| resolved.ok())
+        .flatten();
+        let mut fields = Vec::new();
+        let target = match resolved {
+            Some(instance) if !matches!(instance.def, mty::InstanceKind::Virtual(..)) => instance.def_id(),
+            other => {
+                let dispatch = if other.is_some() { "dyn" } else { "generic" };
+                let impls = self.implementations(declared);
+                if !impls.is_empty() {
+                    fields.push(("dispatch", Json::from(dispatch)));
+                    fields.push(("impls", Json::Arr(impls)));
+                }
+                declared
+            }
         };
-        if !local {
-            return None;
+        if let Some(target) = self.definition(target) {
+            fields.push(("target", target));
         }
-        let l = span.get_lines();
-        Some(obj! {"name" => name, "file" => span_file(&span).to_string_lossy().into_owned(), "line" => l.start_line})
+        (!fields.is_empty()).then_some(fields)
     }
 
+    /// The project's implementations of a trait method (at most [`MAX_IMPLS`]); none for a method
+    /// of no trait.
+    fn implementations(&self, method: rustc_hir::def_id::DefId) -> Vec<Json> {
+        let tcx = self.tcx;
+        let Some(trait_id) = tcx.trait_of_assoc(method) else { return Vec::new() };
+        tcx.all_impls(trait_id)
+            .filter(|imp| imp.is_local())
+            .filter_map(|imp| tcx.impl_item_implementor_ids(imp).get(&method).copied())
+            .filter_map(|item| self.definition(item))
+            .take(MAX_IMPLS)
+            .collect()
+    }
+
+    /// `{name, file, line}` of a local definition.
+    fn definition(&self, id: rustc_hir::def_id::DefId) -> Option<Json> {
+        if !id.is_local() {
+            return None;
+        }
+        let tcx = self.tcx;
+        let span = tcx.def_span(id);
+        let file = span_file(&rustc_internal::stable(span));
+        let line = tcx.sess.source_map().lookup_char_pos(span.lo()).line;
+        let name = with_resolve_crate_name!(with_no_trimmed_paths!(tcx.def_path_str(id)));
+        Some(obj! {"name" => name, "file" => file.to_string_lossy().into_owned(), "line" => line})
+    }
+
+    /// A switch on a drop flag (see [`drop_flags`]).
+    fn is_drop_flag_switch(&self, block: &BasicBlock) -> bool {
+        let TerminatorKind::SwitchInt { discr: Operand::Copy(place) | Operand::Move(place), .. } = &block.terminator.kind
+        else {
+            return false;
+        };
+        place.projection.is_empty() && self.drop_flags.contains(&place.local)
+    }
+
+    /// What wrote the code at `span`: the desugaring it comes from (`?`, `for`, `await`, ...), and,
+    /// for code a macro expanded, the line in this file the macro was called on.
+    fn origin(&self, span: &Span) -> (Option<&'static str>, Option<usize>) {
+        let tcx = self.tcx;
+        let internal: rustc_span::Span = rustc_internal::internal(tcx, span);
+        let desugar = internal.desugaring_kind().map(|kind| match kind {
+            DesugaringKind::QuestionMark => "?",
+            DesugaringKind::ForLoop => "for",
+            DesugaringKind::WhileLoop => "while",
+            DesugaringKind::Await => "await",
+            DesugaringKind::Async => "async",
+            other => other.descr(),
+        });
+        let callsite = internal.from_expansion().then(|| internal.source_callsite()).and_then(|call| {
+            (span_file(&rustc_internal::stable(call)) == self.file)
+                .then(|| tcx.sess.source_map().lookup_char_pos(call.lo()).line)
+        });
+        (desugar, callsite)
+    }
     fn terminator(&self, block: &BasicBlock) -> (&'static str, String, Vec<(usize, String)>) {
         let mut succ = Vec::new();
         let (kind, label) = match &block.terminator.kind {

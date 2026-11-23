@@ -38,6 +38,14 @@ pub struct FlowGraph {
     /// The project functions the graph calls, in first-call order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calls: Vec<Call>,
+    /// The blocks carry the compiler's own facts (`drop_flag`, `desugar`, `callsite`): views
+    /// read those instead of the source text.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub facts: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 fn yes() -> bool {
@@ -69,6 +77,21 @@ pub struct Block {
     /// The block stands for a macro's condition (the macro has no line of its own here).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub macro_condition: bool,
+    /// A switch on a drop flag: the end of a scope, not a branch of the source.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub drop_flag: bool,
+    /// The desugaring the terminator comes from: `?`, `for`, `while`, `await`, `async`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desugar: Option<String>,
+    /// For code a macro expanded (no line of its own here): the line the macro is called on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callsite: Option<u32>,
+    /// A call rustc cannot resolve to one implementation: `dyn` (a trait object) or `generic`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch: Option<String>,
+    /// The project's implementations such a call may run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub impls: Vec<Target>,
 }
 
 /// One edge.
@@ -94,6 +117,11 @@ pub struct Call {
     pub file: String,
     pub line: u32,
     pub call_lines: Vec<u32>,
+    /// `dyn` or `generic` when the call may run any of `impls`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub impls: Vec<Target>,
 }
 
 impl Block {

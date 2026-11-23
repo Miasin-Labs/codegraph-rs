@@ -2,8 +2,6 @@
 
 use std::path::Path;
 
-use serde_json::Value;
-
 use super::graph::{Call, FlowGraph};
 use super::tidy::tidy;
 use super::{FlowError, FlowOptions, syntax};
@@ -64,9 +62,9 @@ fn mir(
         &options.mir,
         options.refresh,
     )?;
-    let calls = calls(&found.graph);
     let raw: FlowGraph = serde_json::from_value(found.graph)
         .map_err(|error| LookupError::NotFound(format!("unreadable MIR graph: {error}")))?;
+    let calls = calls(&raw);
     let mut graph = tidy(raw, options.cleanup, options.level);
     graph.source = "rustc MIR (codegraph)".to_string();
     graph.calls = calls;
@@ -74,29 +72,31 @@ fn mir(
 }
 
 /// The project functions a MIR graph calls, as the compiler resolved them, in first-call order.
-fn calls(raw: &Value) -> Vec<Call> {
+fn calls(raw: &FlowGraph) -> Vec<Call> {
     let mut calls: Vec<Call> = Vec::new();
-    for block in raw["blocks"].as_array().into_iter().flatten() {
-        let target = &block["target"];
-        if !target.is_object() || block["cleanup"].as_bool() == Some(true) {
+    for block in raw.blocks.iter().filter(|b| !b.cleanup) {
+        let Some(target) = &block.target else {
             continue;
-        }
-        let file = target["file"].as_str().unwrap_or_default();
-        let line = target["line"].as_u64().unwrap_or_default() as u32;
-        let index = match calls.iter().position(|c| c.file == file && c.line == line) {
+        };
+        let index = match calls
+            .iter()
+            .position(|c| c.file == target.file && c.line == target.line)
+        {
             Some(index) => index,
             None => {
                 calls.push(Call {
-                    name: target["name"].as_str().unwrap_or_default().to_string(),
-                    file: file.to_string(),
-                    line,
+                    name: target.name.clone(),
+                    file: target.file.clone(),
+                    line: target.line,
                     call_lines: Vec::new(),
+                    dispatch: block.dispatch.clone(),
+                    impls: block.impls.clone(),
                 });
                 calls.len() - 1
             }
         };
-        if let Some(first) = block["lines"][0].as_u64() {
-            calls[index].call_lines.push(first as u32);
+        if let Some([first, _]) = block.lines {
+            calls[index].call_lines.push(first);
         }
     }
     calls

@@ -129,12 +129,49 @@ pub fn tidy(graph: FlowGraph, cleanup: bool, level: Level) -> FlowGraph {
         }
     }
     hide_plumbing(&mut blocks, keep_async);
-    collapse_macro_internals(&mut blocks, entry, &source);
+    let facts = graph.facts > 0;
+    if facts {
+        hide_desugaring(&mut blocks);
+    }
+    collapse_macro_internals(&mut blocks, entry, &source, facts);
     place_macro_conditions(&mut blocks, entry);
     label_branches(&mut blocks, &source, graph.negation_folded);
     label_returns(&mut blocks, &source);
     let (kept, merged_into) = merge_straight_runs(&mut blocks, entry);
     finish(graph, entry, kept, merged_into)
+}
+
+/// What a desugaring adds and the source does not spell: the `?` operator's `branch` and
+/// `from_residual` calls, a `for` loop's `into_iter` and `next`, the calls an `.await` makes.
+/// The switches of `?` and `for` stay, their edges named for the source.
+fn hide_desugaring(blocks: &mut Blocks) {
+    for b in &mut blocks.list {
+        match (b.desugar.as_deref(), b.kind.as_str()) {
+            (Some("?" | "await" | "for"), "call") => {
+                b.kind = "goto".into();
+                b.label.clear();
+            }
+            (Some("for"), "switch") => {
+                for e in &mut b.succ {
+                    match e.label.as_str() {
+                        "Some" => e.label = "next".into(),
+                        "None" => e.label = "done".into(),
+                        _ => {}
+                    }
+                }
+            }
+            (Some("?"), "switch") => {
+                for e in &mut b.succ {
+                    match e.label.as_str() {
+                        "Continue" => e.label.clear(),
+                        "Break" => e.label = "? returns early".into(),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Await plumbing, drops, `goto` noise and `ok` edges.
@@ -187,14 +224,20 @@ fn hide_plumbing(blocks: &mut Blocks, keep_async: bool) {
 /// Branches with no source line are a macro's internals: jump to where their paths join. A
 /// branch with a way back to the loop head (a `continue`) is control flow, and a drop-flag branch
 /// on a scope's closing brace is no source branch either.
-fn collapse_macro_internals(blocks: &mut Blocks, entry: BlockId, source: &[String]) {
+fn collapse_macro_internals(blocks: &mut Blocks, entry: BlockId, source: &[String], facts: bool) {
     let live = reachable(blocks, entry);
     let pdom = postdominators(blocks, &live, entry);
     let back = back_edges(blocks, &live, entry);
     for &n in &live {
         let b = blocks.block(n);
-        let macro_internal =
-            b.lines.is_none() || (b.label.starts_with("switch") && closing_braces_only(b, source));
+        // The compiler says which switches are drop flags; without its facts, a switch on a
+        // line of closing braces is taken for one.
+        let drop_flag = if facts {
+            b.drop_flag
+        } else {
+            b.label.starts_with("switch") && closing_braces_only(b, source)
+        };
+        let macro_internal = b.lines.is_none() || drop_flag;
         if b.kind == "switch"
             && macro_internal
             && b.succ.len() > 1
@@ -295,6 +338,8 @@ fn label_branches(blocks: &mut Blocks, source: &[String], negation_folded: bool)
         } else {
             format!("{}…", line.chars().take(69).collect::<String>())
         };
+        // A desugared switch (`?`, `for`) tests what the desugaring made, not an operand.
+        let tested = tested.filter(|_| b.desugar.is_none());
         b.label = match tested {
             Some(tested) if !tested.is_empty() && tested.trim() != condition.trim() => {
                 format!("{shown}   [tests {tested}]")
