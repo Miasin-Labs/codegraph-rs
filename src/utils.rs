@@ -333,19 +333,87 @@ pub fn sha256_hex(content: &[u8]) -> String {
 ///
 /// Prevents multiple processes (e.g. `index`, `sync`, `mir sync`) from
 /// writing to the same database simultaneously.
+/// While held, a heartbeat thread refreshes the lock file's modification time,
+/// so a write that outlasts [`Self::STALE_TIMEOUT_MS`] (a full rebuild of a
+/// large project) is never taken for a stale lock by another process.
 pub struct FileLock {
     lock_path: PathBuf,
     held: bool,
+    heartbeat: Option<Heartbeat>,
+}
+
+/// The thread that refreshes a held lock file's modification time; dropping
+/// the sender stops it.
+struct Heartbeat {
+    stop: std::sync::mpsc::Sender<()>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl Heartbeat {
+    fn start(lock_path: PathBuf, every: std::time::Duration) -> Option<Self> {
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        let pid = std::process::id();
+        let thread = std::thread::Builder::new()
+            .name("codegraph-lock-heartbeat".into())
+            .spawn(move || {
+                while stopped.recv_timeout(every) == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                {
+                    // Refresh only a lock this process still owns.
+                    let ours = fs::read_to_string(&lock_path)
+                        .is_ok_and(|content| content.trim().parse::<u32>() == Ok(pid));
+                    if !ours {
+                        return;
+                    }
+                    if let Ok(file) = fs::OpenOptions::new().write(true).open(&lock_path) {
+                        let _ = file.set_modified(SystemTime::now());
+                    }
+                }
+            })
+            .ok()?;
+        Some(Heartbeat { stop, thread })
+    }
+
+    fn stop(self) {
+        drop(self.stop);
+        let _ = self.thread.join();
+    }
 }
 
 impl FileLock {
     /// Locks older than this are considered stale regardless of PID status.
     const STALE_TIMEOUT_MS: u128 = 2 * 60 * 1000; // 2 minutes
 
+    /// How often a held lock refreshes its file: well inside the stale timeout.
+    const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(20);
+
     pub fn new(lock_path: impl Into<PathBuf>) -> Self {
         FileLock {
             lock_path: lock_path.into(),
             held: false,
+            heartbeat: None,
+        }
+    }
+
+    /// Whether this handle holds the lock.
+    pub fn is_held(&self) -> bool {
+        self.held
+    }
+
+    /// [`Self::acquire`], waiting up to `wait` for another process to release
+    /// the lock.
+    pub fn acquire_within(&mut self, wait: std::time::Duration) -> crate::error::Result<()> {
+        let deadline = std::time::Instant::now().checked_add(wait);
+        loop {
+            match self.acquire() {
+                Ok(()) => return Ok(()),
+                Err(error) => {
+                    let now = std::time::Instant::now();
+                    if deadline.is_some_and(|deadline| now >= deadline) {
+                        return Err(error);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
         }
     }
 
@@ -392,6 +460,7 @@ impl FileLock {
                 use std::io::Write;
                 let _ = write!(f, "{}", std::process::id());
                 self.held = true;
+                self.heartbeat = Heartbeat::start(self.lock_path.clone(), Self::HEARTBEAT);
                 Ok(())
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -410,6 +479,9 @@ impl FileLock {
     pub fn release(&mut self) {
         if !self.held {
             return;
+        }
+        if let Some(heartbeat) = self.heartbeat.take() {
+            heartbeat.stop();
         }
         // Only remove if we still own it (check PID)
         if let Ok(content) = fs::read_to_string(&self.lock_path)
@@ -430,6 +502,61 @@ impl Drop for FileLock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A held lock's heartbeat keeps its file fresh, so a write that outlasts
+    /// the stale timeout is not taken over; it stops once the lock is gone.
+    #[test]
+    fn the_heartbeat_refreshes_a_held_lock_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("codegraph.lock");
+        fs::write(&path, std::process::id().to_string()).unwrap();
+        let old = SystemTime::now() - std::time::Duration::from_secs(600);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let heartbeat =
+            Heartbeat::start(path.clone(), std::time::Duration::from_millis(20)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        heartbeat.stop();
+        let age = fs::metadata(&path)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .elapsed()
+            .unwrap();
+        assert!(age < std::time::Duration::from_secs(60), "{age:?}");
+        assert_eq!(FileLock::new(&path).live_holder(), Some(std::process::id()));
+    }
+
+    /// `acquire_within` waits for another holder's release; `acquire` does not.
+    #[test]
+    fn acquire_within_waits_for_the_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("codegraph.lock");
+        fs::write(&path, std::process::id().to_string()).unwrap();
+        let mut lock = FileLock::new(&path);
+        assert!(lock.acquire().is_err());
+        assert!(
+            lock.acquire_within(std::time::Duration::from_millis(100))
+                .is_err()
+        );
+        let release = {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                fs::remove_file(&path).unwrap();
+            })
+        };
+        lock.acquire_within(std::time::Duration::from_secs(10))
+            .unwrap();
+        release.join().unwrap();
+        assert!(lock.is_held());
+        lock.release();
+        assert!(!path.exists());
+    }
 
     #[test]
     fn current_process_is_alive() {

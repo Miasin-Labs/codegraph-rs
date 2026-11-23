@@ -271,7 +271,7 @@ fn standalone(
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::from(log_file));
-        let exit = crate::utils::run_bounded(&mut command, options.probe_budget)
+        let exit = crate::utils::run_bounded(&mut command, options.within(options.probe_budget))
             .map_err(|error| format!("cannot run the driver: {error}"))?;
         let text = std::fs::read_to_string(&out);
         let _ = std::fs::remove_file(&out);
@@ -329,7 +329,7 @@ fn compile(
         .env("CODEGRAPH_MIR_PROBE_OUT", &out)
         .stdout(Stdio::null())
         .stderr(Stdio::from(log_file));
-    let exit = crate::utils::run_bounded(&mut command, options.probe_budget)
+    let exit = crate::utils::run_bounded(&mut command, options.within(options.probe_budget))
         .map_err(|error| format!("cannot run cargo: {error}"))?;
     let text = std::fs::read_to_string(&out);
     let _ = std::fs::remove_file(&out);

@@ -26,10 +26,16 @@ fn query_json(
             "no codegraph index at or above {path:?} (run `codegraph init` there first)"
         ))
     })?;
+    if !timeout.is_finite() || timeout < 0.0 {
+        return Err(PyValueError::new_err(format!(
+            "timeout must be a finite number of seconds, at least 0 (got {timeout})"
+        )));
+    }
+    // A timeout past what a Duration holds means no deadline.
+    let timeout = Duration::try_from_secs_f64(timeout).unwrap_or(Duration::MAX);
     let options = SqlOptions {
         max_rows: limit,
-        max_chars: usize::MAX,
-        timeout: Duration::from_secs_f64(timeout.max(0.0)),
+        timeout,
         compile: false,
         cancel: None,
     };

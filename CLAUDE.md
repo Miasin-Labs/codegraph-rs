@@ -68,6 +68,18 @@ cargo test --workspace
   SQLite reports read-only, allows no further `ATTACH`, and interrupts the
   statement at its deadline. Every write (index, sync, the MIR store) holds
   the `.codegraph` file lock.
+- **A read waits for a writer; a writer never clears beside another.** `sql::query`
+  waits while another live process holds `.codegraph/codegraph.lock` and fails
+  as `Busy` at its deadline rather than read a cleared or half-rebuilt index;
+  the query's sync waits for the lock too. `CodeGraph::rebuild_if_stale`
+  decides staleness under the lock (a process that waited finds the index
+  current), `clear` takes the lock, and a held lock's heartbeat refreshes its
+  file so a write longer than the 2-minute stale timeout is never taken over
+  (`utils::FileLock`).
+- **`file_text`/`flow` paths resolve inside the project** (`sql::project_file`):
+  a symlink whose real path leaves the project root is refused. `flow()`'s
+  compiles take the smaller of their budget and the statement's time left
+  (`MirOptions::deadline`, `llvm::llvm_cfg_by`).
 - **Every `git` subprocess goes through `crate::git_env::git()`**, never
   `Command::new("git")`: production code and tests alike. The helper drops
   git's own `git rev-parse --local-env-vars` list; check with the suite run

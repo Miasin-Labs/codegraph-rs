@@ -70,6 +70,22 @@ pub struct IndexOptions<'a> {
     /// (and the sync before a `query`) set it; left off, resolution uses
     /// whatever artifacts exist.
     pub dependency_scan: bool,
+    /// How long `index_all`/`sync` wait for another process's write to
+    /// finish before giving up on the file lock (zero: give up at once).
+    pub lock_wait: std::time::Duration,
+}
+
+/// What [`CodeGraph::rebuild_if_stale`] did.
+#[derive(Debug)]
+pub enum Rebuild {
+    /// The index was current (perhaps rebuilt meanwhile by another process):
+    /// nothing was cleared.
+    Current,
+    /// The index was cleared and rebuilt from scratch.
+    Rebuilt(IndexResult),
+    /// Another process held the file lock past `lock_wait`: nothing was
+    /// touched.
+    Locked,
 }
 
 /// Completeness of the most recent full-index run.
@@ -359,9 +375,50 @@ impl CodeGraph {
     /// Uses a mutex to prevent concurrent indexing operations.
     pub async fn index_all(&self, options: &IndexOptions<'_>) -> Result<IndexResult> {
         let _guard = self.lock_index_mutex().await;
-        if self.file_lock.borrow_mut().acquire().is_err() {
+        if self
+            .file_lock
+            .borrow_mut()
+            .acquire_within(options.lock_wait)
+            .is_err()
+        {
             return Ok(lock_failure_index_result());
         }
+        let result = self.index_all_holding_lock(options).await;
+        self.file_lock.borrow_mut().release();
+        result
+    }
+
+    /// Rebuild an index an older extractor built, from scratch: the
+    /// staleness is decided under the file lock, so a process that waited for
+    /// another's rebuild finds the index current and clears nothing, and no
+    /// `clear` ever runs beside another process's write.
+    pub async fn rebuild_if_stale(&self, options: &IndexOptions<'_>) -> Result<Rebuild> {
+        let _guard = self.lock_index_mutex().await;
+        if self
+            .file_lock
+            .borrow_mut()
+            .acquire_within(options.lock_wait)
+            .is_err()
+        {
+            return Ok(Rebuild::Locked);
+        }
+        let outcome = match self.is_index_stale() {
+            Ok(false) => Ok(Rebuild::Current),
+            Ok(true) => match self.queries.clear() {
+                Ok(()) => self
+                    .index_all_holding_lock(options)
+                    .await
+                    .map(Rebuild::Rebuilt),
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(error),
+        };
+        self.file_lock.borrow_mut().release();
+        outcome
+    }
+
+    /// The full index, with the file lock already held by the caller.
+    async fn index_all_holding_lock(&self, options: &IndexOptions<'_>) -> Result<IndexResult> {
         // Persist this before the first graph read/write. If the process is
         // killed during extraction, resolution, or maintenance, status can
         // distinguish the truncated database from a completed index.
@@ -377,7 +434,6 @@ impl CodeGraph {
                     .set_metadata("index_state", IndexState::Failed.as_str());
             }
         }
-        self.file_lock.borrow_mut().release();
         result
     }
 
@@ -532,7 +588,12 @@ impl CodeGraph {
     /// Uses a mutex to prevent concurrent indexing operations.
     pub async fn sync(&self, options: &IndexOptions<'_>) -> Result<SyncResult> {
         let _guard = self.lock_index_mutex().await;
-        if self.file_lock.borrow_mut().acquire().is_err() {
+        if self
+            .file_lock
+            .borrow_mut()
+            .acquire_within(options.lock_wait)
+            .is_err()
+        {
             return Ok(lock_failure_sync_result());
         }
         let result = self.sync_locked(options).await;
@@ -730,8 +791,16 @@ impl CodeGraph {
     // =========================================================================
 
     /// Clear all data from the graph.
+    /// Delete every row of the graph, under the file lock: never beside
+    /// another process's write.
     pub fn clear(&self) -> Result<()> {
-        self.queries.clear()
+        if self.file_lock.borrow().is_held() {
+            return self.queries.clear();
+        }
+        self.file_lock.borrow_mut().acquire()?;
+        let result = self.queries.clear();
+        self.file_lock.borrow_mut().release();
+        result
     }
 }
 

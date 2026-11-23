@@ -108,6 +108,11 @@ fn build_error(error: &LookupError) -> String {
     if message.contains("building the MIR driver failed") {
         return "the MIR driver does not build with this toolchain".to_string();
     }
+    // A compile cut off by its budget or a SQL statement's deadline: the
+    // crate may build fine, it was not given the time.
+    if message.contains("ran out of time") {
+        return "compiling the file ran out of time".to_string();
+    }
     for line in message.lines() {
         let line = line.trim();
         let summary = line.contains("could not compile") || line.contains("aborting due to");

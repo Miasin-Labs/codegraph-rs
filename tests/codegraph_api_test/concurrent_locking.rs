@@ -106,4 +106,99 @@ mod concurrent_locking {
         // Our run released the lock afterwards.
         assert!(!lock_path.exists());
     }
+
+    /// Set the extraction stamp so the index reads as built by an older
+    /// extractor (or as current again).
+    fn stamp(root: &Path, version: &str) {
+        let db = rusqlite::Connection::open(root.join(".codegraph").join("codegraph.db")).unwrap();
+        db.execute(
+            "UPDATE project_metadata SET value = ?1 WHERE key = 'indexed_with_extraction_version'",
+            [version],
+        )
+        .unwrap();
+    }
+
+    fn node_count(cg: &CodeGraph) -> usize {
+        cg.get_nodes_by_name("hello").unwrap().len()
+    }
+
+    /// The rebuild decides staleness under the file lock: a current index is
+    /// left alone, a stale one is rebuilt, and a lock another process keeps
+    /// past `lock_wait` leaves the index untouched (nothing is cleared).
+    #[tokio::test(flavor = "current_thread")]
+    async fn rebuild_if_stale_clears_only_a_stale_index_it_holds_the_lock_for() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        let cg = setup_indexed(root).await;
+        assert_eq!(node_count(&cg), 1);
+
+        let outcome = cg.rebuild_if_stale(&IndexOptions::default()).await.unwrap();
+        assert!(matches!(outcome, codegraph::Rebuild::Current), "{outcome:?}");
+        assert_eq!(node_count(&cg), 1);
+
+        stamp(root, "1");
+        let lock_path = root.join(".codegraph").join("codegraph.lock");
+        fs::write(&lock_path, format!("{}", std::process::id())).unwrap();
+        let held = IndexOptions {
+            lock_wait: Duration::from_millis(200),
+            ..IndexOptions::default()
+        };
+        let outcome = cg.rebuild_if_stale(&held).await.unwrap();
+        assert!(matches!(outcome, codegraph::Rebuild::Locked), "{outcome:?}");
+        assert_eq!(node_count(&cg), 1, "a locked rebuild clears nothing");
+        assert!(lock_path.exists(), "the foreign lock stays");
+        fs::remove_file(&lock_path).unwrap();
+
+        let outcome = cg.rebuild_if_stale(&IndexOptions::default()).await.unwrap();
+        assert!(
+            matches!(&outcome, codegraph::Rebuild::Rebuilt(result) if result.success),
+            "{outcome:?}"
+        );
+        assert_eq!(node_count(&cg), 1);
+        assert!(!cg.is_index_stale().unwrap());
+    }
+
+    /// Two processes find the index stale; the second waits for the first's
+    /// rebuild and, the index being current by then, clears nothing.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_rebuild_that_waited_for_another_finds_the_index_current() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().to_path_buf();
+        let cg = setup_indexed(&root).await;
+        stamp(&root, "1");
+        let lock_path = root.join(".codegraph").join("codegraph.lock");
+        fs::write(&lock_path, format!("{}", std::process::id())).unwrap();
+        // The first rebuild finishes: the stamp is current, the lock released.
+        let first = {
+            let root = root.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                stamp(&root, &u32::MAX.to_string());
+                fs::remove_file(root.join(".codegraph").join("codegraph.lock")).unwrap();
+            })
+        };
+        let waiting = IndexOptions {
+            lock_wait: Duration::from_secs(10),
+            ..IndexOptions::default()
+        };
+        let outcome = cg.rebuild_if_stale(&waiting).await.unwrap();
+        first.join().unwrap();
+        assert!(matches!(outcome, codegraph::Rebuild::Current), "{outcome:?}");
+        assert_eq!(node_count(&cg), 1);
+    }
+
+    /// `clear` takes the file lock: it never deletes rows beside another
+    /// process's write.
+    #[tokio::test(flavor = "current_thread")]
+    async fn clear_refuses_while_another_process_writes() {
+        let dir = TempDir::new().unwrap();
+        let cg = setup_indexed(dir.path()).await;
+        let lock_path = dir.path().join(".codegraph").join("codegraph.lock");
+        fs::write(&lock_path, format!("{}", std::process::id())).unwrap();
+        assert!(cg.clear().is_err());
+        assert_eq!(node_count(&cg), 1);
+        fs::remove_file(&lock_path).unwrap();
+        cg.clear().unwrap();
+        assert_eq!(node_count(&cg), 0);
+    }
 }

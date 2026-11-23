@@ -66,13 +66,29 @@ impl std::error::Error for LlvmError {}
 /// file compiled with its own flags; `None` when no `compile_commands.json`
 /// holds the file. The graph is raw: no view has merged or hidden anything.
 pub fn llvm_cfg(file: &Path, target: &Selector) -> Result<Option<FlowGraph>, LlvmError> {
+    llvm_cfg_by(file, target, None)
+}
+
+/// [`llvm_cfg`], with no tool run past `deadline` (a SQL statement's).
+pub fn llvm_cfg_by(
+    file: &Path,
+    target: &Selector,
+    deadline: Option<std::time::Instant>,
+) -> Result<Option<FlowGraph>, LlvmError> {
     let file = std::fs::canonicalize(file)
         .map_err(|error| LlvmError::Tool(format!("cannot read {}: {error}", file.display())))?;
-    let Some(command) = compile_command(&file) else {
+    let Some(command) = compile::compile_command_by(&file, deadline) else {
         return Ok(None);
     };
-    let ir = compile::emit_ir(&file, &command)?;
+    let ir = compile::emit_ir(&file, &command, deadline)?;
     graph_from_ir(&ir, &file, target).map(Some)
+}
+
+/// `budget`, cut to the time left before `deadline`.
+fn within(budget: Duration, deadline: Option<std::time::Instant>) -> Duration {
+    deadline.map_or(budget, |deadline| {
+        budget.min(deadline.saturating_duration_since(std::time::Instant::now()))
+    })
 }
 
 /// How long one compile to IR may take.

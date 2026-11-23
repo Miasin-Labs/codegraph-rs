@@ -17,7 +17,7 @@ pub(super) fn flow(
         Selector::Name(name) => llvm::Selector::Name(name.clone()),
         Selector::Line(line, _) => llvm::Selector::Line(*line),
     };
-    let reason = match llvm::llvm_cfg(&project_root.join(relative), &target) {
+    let reason = match llvm::llvm_cfg_by(&project_root.join(relative), &target, options.mir.deadline) {
         Ok(Some(raw)) => return Ok(tidy(raw, options.cleanup, options.level)),
         Ok(None) => "no compile_commands.json (CMake: -DCMAKE_EXPORT_COMPILE_COMMANDS=ON; Meson writes one; \
                      otherwise `intercept-build make`)"

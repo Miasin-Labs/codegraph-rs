@@ -5,9 +5,11 @@
 //! `mir` when the project has one. Temporary views name what agents ask for
 //! most ([`VIEWS`]); SQL functions read what the tables only point at
 //! (`file_text`, `flow`, `mir_graph`). A statement must be one read-only
-//! statement; it stops at a row or size budget (`truncated`) or at its
-//! deadline (`timedOut`, with the rows read so far), and no further database
-//! can be attached.
+//! statement; it stops at a row budget (`truncated`) or at its deadline
+//! (`timedOut`, with the rows read so far), and no further database can be
+//! attached. It waits for another process's write to the index (an index or
+//! a sync holding `.codegraph/codegraph.lock`) so it never reads a half
+//! written index, and fails as busy when that write outlasts its deadline.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,7 +27,8 @@ use crate::mir::MirOptions;
 
 /// The views every connection gets, over the tables of the index and the MIR
 /// store. `calls` names both ends of each call edge; `mir_bodies` and
-/// `mir_calls` say whether the file is unchanged since rustc compiled it.
+/// `mir_calls` say whether the file on disk is unchanged since rustc
+/// compiled it (read from disk, so an index read without a sync still says).
 const VIEWS: &str = "
 CREATE TEMP VIEW calls AS
 SELECT e.source AS caller_id, s.name AS caller, s.file_path AS caller_file,
@@ -45,17 +48,15 @@ const MIR_VIEWS: &str = "
 CREATE TEMP VIEW mir_bodies AS
 SELECT b.rowid AS id, b.path, b.name, b.kind, b.is_async, b.parent,
        b.def_line, b.def_col, b.body_line, b.body_col, b.body_end_line, b.body_end_col,
-       (f.hash IS i.content_hash) AS current,
+       (f.hash IS disk_hash(b.path)) AS current,
        mir_graph(b.graph) AS graph
 FROM mir.bodies b
-JOIN mir.files f ON f.path = b.path
-LEFT JOIN main.files i ON i.path = b.path;
+JOIN mir.files f ON f.path = b.path;
 CREATE TEMP VIEW mir_calls AS
 SELECT c.path, c.caller, c.caller_line, c.line, c.target, c.target_path, c.target_line,
-       c.dispatch, (f.hash IS i.content_hash) AS current
+       c.dispatch, (f.hash IS disk_hash(c.path)) AS current
 FROM mir.calls c
-JOIN mir.files f ON f.path = c.path
-LEFT JOIN main.files i ON i.path = c.path;
+JOIN mir.files f ON f.path = c.path;
 ";
 
 /// Limits of one statement.
@@ -63,9 +64,8 @@ LEFT JOIN main.files i ON i.path = c.path;
 pub struct SqlOptions {
     /// At most this many rows.
     pub max_rows: usize,
-    /// At most this many characters of row data (the JSON of the rows).
-    pub max_chars: usize,
-    /// The statement is interrupted after this long.
+    /// The statement is interrupted after this long (a duration past what an
+    /// `Instant` can hold means no deadline).
     pub timeout: Duration,
     /// `flow()` may compile: recompile a changed Rust file, run clang for
     /// C/C++. The CLI sets it; the Python binding never builds.
@@ -78,7 +78,6 @@ impl Default for SqlOptions {
     fn default() -> Self {
         SqlOptions {
             max_rows: 500,
-            max_chars: 24_000,
             timeout: Duration::from_secs(10),
             compile: false,
             cancel: None,
@@ -92,7 +91,7 @@ impl Default for SqlOptions {
 pub struct SqlRows {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<Value>>,
-    /// More rows were left unread (row or size budget).
+    /// More rows were left unread (row budget).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     /// The deadline (or a cancel) stopped the statement: `rows` are what it
@@ -148,6 +147,8 @@ pub enum SqlFailure {
     NotOneQuery(String),
     /// SQLite's own message (syntax, unknown table or column, a function's error).
     Sql(String),
+    /// Another process was still writing the index at the deadline.
+    Busy(String),
 }
 
 impl std::fmt::Display for SqlFailure {
@@ -158,27 +159,34 @@ impl std::fmt::Display for SqlFailure {
                 "no codegraph index in {} (`codegraph init` builds one)",
                 root.display()
             ),
-            SqlFailure::NotOneQuery(why) | SqlFailure::Sql(why) => write!(f, "{why}"),
+            SqlFailure::NotOneQuery(why) | SqlFailure::Sql(why) | SqlFailure::Busy(why) => {
+                write!(f, "{why}")
+            }
         }
     }
 }
 
 impl std::error::Error for SqlFailure {}
 
+/// What a statement that would write is told.
+const READ_ONLY: &str =
+    "the index is read-only: SELECT, WITH ... SELECT, VALUES, EXPLAIN or a read-only PRAGMA";
+
 /// Run `sql` on the index of `project_root`.
 pub fn query(project_root: &Path, sql: &str, options: &SqlOptions) -> Result<SqlRows, SqlFailure> {
-    let conn = open(project_root, options.compile)?;
+    let deadline = Instant::now().checked_add(options.timeout);
+    wait_for_writer(project_root, deadline, options.cancel.as_deref())?;
+    let in_function = Arc::new(AtomicBool::new(false));
+    let conn = open(project_root, options.compile, deadline, &in_function)?;
     let stmt_error = |error: SqlError| match error {
         SqlError::MultipleStatement => {
             SqlFailure::NotOneQuery("one statement per query (no `;` between statements)".into())
         }
-        other => SqlFailure::Sql(message(&other)),
+        other => failure(&other),
     };
     let mut stmt = conn.prepare(sql).map_err(stmt_error)?;
     if !stmt.readonly() {
-        return Err(SqlFailure::NotOneQuery(
-            "the index is read-only: SELECT, WITH ... SELECT, VALUES, EXPLAIN or a read-only PRAGMA".into(),
-        ));
+        return Err(SqlFailure::NotOneQuery(READ_ONLY.into()));
     }
     let columns: Vec<String> = stmt.column_names().iter().map(|c| c.to_string()).collect();
     let mut answer = SqlRows {
@@ -187,13 +195,22 @@ pub fn query(project_root: &Path, sql: &str, options: &SqlOptions) -> Result<Sql
     };
 
     let interrupt = conn.get_interrupt_handle();
-    let deadline = Instant::now() + options.timeout;
     let stopped = AtomicBool::new(false);
     let result = std::thread::scope(|scope| {
         let (done, finished) = mpsc::channel::<()>();
         let cancel = options.cancel.as_deref();
         let stopped = &stopped;
-        scope.spawn(move || watch(&finished, deadline, cancel, stopped, &interrupt));
+        let in_function = &*in_function;
+        scope.spawn(move || {
+            watch(
+                &finished,
+                deadline,
+                cancel,
+                stopped,
+                in_function,
+                &interrupt,
+            )
+        });
         let result = read_rows(&mut stmt, options, &mut answer);
         drop(done);
         result
@@ -204,22 +221,40 @@ pub fn query(project_root: &Path, sql: &str, options: &SqlOptions) -> Result<Sql
             answer.timed_out = true;
             Ok(answer)
         }
-        Err(error) => Err(SqlFailure::Sql(message(&error))),
+        Err(error) => Err(failure(&error)),
+    }
+}
+
+/// A statement's error as a failure. SQLite counts ATTACH read-only (it
+/// changes the connection, not a file), so the attached-database limit
+/// refuses it when it runs: it is a write as far as the index goes.
+fn failure(error: &SqlError) -> SqlFailure {
+    let text = message(error);
+    if text.starts_with("too many attached databases") {
+        SqlFailure::NotOneQuery(READ_ONLY.into())
+    } else {
+        SqlFailure::Sql(text)
     }
 }
 
 /// Interrupt the statement at `deadline` or when `cancel` is set, unless
-/// `finished` says it ended first.
+/// `finished` says it ended first. A `flow()` call bounds its own compile by
+/// the deadline, so the deadline waits for it to return (`in_function`):
+/// a statement whose last row a slow `flow()` produced then ends whole
+/// instead of being reported stopped.
 fn watch(
     finished: &mpsc::Receiver<()>,
-    deadline: Instant,
+    deadline: Option<Instant>,
     cancel: Option<&AtomicBool>,
     stopped: &AtomicBool,
+    in_function: &AtomicBool,
     interrupt: &InterruptHandle,
 ) {
     while finished.recv_timeout(Duration::from_millis(25)) == Err(mpsc::RecvTimeoutError::Timeout) {
         let cancelled = cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
-        if cancelled || Instant::now() >= deadline {
+        let expired = deadline.is_some_and(|deadline| Instant::now() >= deadline)
+            && !in_function.load(Ordering::Relaxed);
+        if cancelled || expired {
             stopped.store(true, Ordering::Relaxed);
             interrupt.interrupt();
             return;
@@ -234,7 +269,6 @@ fn read_rows(
 ) -> rusqlite::Result<()> {
     let width = answer.columns.len();
     let mut rows = stmt.query([])?;
-    let mut chars = 0usize;
     while let Some(row) = rows.next()? {
         if answer.rows.len() == options.max_rows {
             answer.truncated = true;
@@ -244,12 +278,6 @@ fn read_rows(
         for index in 0..width {
             values.push(json_value(row.get_ref(index)?));
         }
-        let cost = serde_json::to_string(&values).map_or(0, |text| text.len() + 1);
-        if chars + cost > options.max_chars && !answer.rows.is_empty() {
-            answer.truncated = true;
-            break;
-        }
-        chars += cost;
         answer.rows.push(values);
     }
     Ok(())
@@ -274,9 +302,40 @@ fn message(error: &SqlError) -> String {
     }
 }
 
+/// Wait while another process writes the index (it holds the file lock an
+/// index or a sync takes), until `deadline`: reading mid-write would see a
+/// cleared or half-rebuilt index. This process's own lock is no wait.
+fn wait_for_writer(
+    project_root: &Path,
+    deadline: Option<Instant>,
+    cancel: Option<&AtomicBool>,
+) -> Result<(), SqlFailure> {
+    let lock = crate::utils::FileLock::new(
+        crate::directory::get_codegraph_dir(project_root).join("codegraph.lock"),
+    );
+    loop {
+        let Some(pid) = lock.live_holder().filter(|pid| *pid != std::process::id()) else {
+            return Ok(());
+        };
+        let cancelled = cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
+        if cancelled || deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err(SqlFailure::Busy(format!(
+                "another codegraph process (PID {pid}) is still writing the index (an index or a sync); \
+                 the query waited for it until its deadline: try again when it finishes"
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// A read-only connection to the project's index with the MIR store, the
 /// views and the functions; nothing further can be attached.
-fn open(project_root: &Path, compile: bool) -> Result<Connection, SqlFailure> {
+fn open(
+    project_root: &Path,
+    compile: bool,
+    deadline: Option<Instant>,
+    in_function: &Arc<AtomicBool>,
+) -> Result<Connection, SqlFailure> {
     let codegraph_dir = crate::directory::get_codegraph_dir(project_root);
     let index = codegraph_dir.join("codegraph.db");
     if !index.is_file() {
@@ -286,7 +345,7 @@ fn open(project_root: &Path, compile: bool) -> Result<Connection, SqlFailure> {
     let setup =
         |error: SqlError| SqlFailure::Sql(format!("opening the index: {}", message(&error)));
     let conn = crate::db::ro::open_read_only(&index, busy).map_err(setup)?;
-    register_functions(&conn, project_root, compile).map_err(setup)?;
+    register_functions(&conn, project_root, compile, deadline, in_function).map_err(setup)?;
     conn.execute_batch(VIEWS).map_err(setup)?;
     let mir = crate::mir::store::db_path(project_root);
     let mut attached = 0;
@@ -304,6 +363,8 @@ fn register_functions(
     conn: &Connection,
     project_root: &Path,
     compile: bool,
+    deadline: Option<Instant>,
+    in_function: &Arc<AtomicBool>,
 ) -> rusqlite::Result<()> {
     let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
     conn.create_scalar_function("mir_graph", 1, flags, |ctx| {
@@ -319,8 +380,32 @@ fn register_functions(
     })?;
 
     let root = project_root.to_path_buf();
+    let busy = Arc::clone(in_function);
     conn.create_scalar_function("flow", -1, FunctionFlags::SQLITE_UTF8, move |ctx| {
-        flow_json(&root, compile, ctx)
+        busy.store(true, Ordering::Relaxed);
+        let graph = flow_json(&root, compile, deadline, ctx);
+        busy.store(false, Ordering::Relaxed);
+        graph
+    })?;
+
+    // The hash of a project file as it is on disk now, in the hash the index
+    // and the MIR store record (`current` in the MIR views); NULL when the
+    // file cannot be read. One read per file per statement.
+    let root = project_root.to_path_buf();
+    let seen = std::sync::Mutex::new(std::collections::HashMap::<String, Option<String>>::new());
+    conn.create_scalar_function("disk_hash", 1, FunctionFlags::SQLITE_UTF8, move |ctx| {
+        let Some(relative) = ctx.get::<Option<String>>(0)? else {
+            return Ok(None);
+        };
+        let mut seen = seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(seen
+            .entry(relative)
+            .or_insert_with_key(|relative| {
+                project_file(&root, relative).and_then(|path| crate::mir::hash_file(&path))
+            })
+            .clone())
     })?;
     Ok(())
 }
@@ -347,15 +432,23 @@ fn file_text(root: &Path, ctx: &Context<'_>) -> rusqlite::Result<Option<String>>
     })?;
     let text = std::fs::read_to_string(&path)
         .map_err(|error| user_error(format!("file_text: {relative}: {error}")))?;
-    if ctx.len() == 1 {
+    // A NULL bound is no bound: the file's first or last line.
+    let bound = |index: usize| -> rusqlite::Result<Option<i64>> {
+        if index >= ctx.len() {
+            return Ok(None);
+        }
+        match ctx.get_raw(index) {
+            ValueRef::Null => Ok(None),
+            ValueRef::Integer(line) => Ok(Some(line)),
+            _ => Err(user_error("file_text: line numbers are integers".into())),
+        }
+    };
+    let (first, last) = (bound(1)?, bound(2)?);
+    if first.is_none() && last.is_none() {
         return Ok(Some(text));
     }
-    let first = ctx.get::<i64>(1)?.max(1) as usize;
-    let last = if ctx.len() == 3 {
-        ctx.get::<i64>(2)?.max(0) as usize
-    } else {
-        usize::MAX
-    };
+    let first = first.unwrap_or(1).max(1) as usize;
+    let last = last.map_or(usize::MAX, |last| last.max(0) as usize);
     let lines: Vec<&str> = text
         .lines()
         .skip(first - 1)
@@ -364,58 +457,95 @@ fn file_text(root: &Path, ctx: &Context<'_>) -> rusqlite::Result<Option<String>>
     Ok(Some(lines.join("\n")))
 }
 
-/// `relative` under `root`, when it names a path inside it.
+/// `relative` under `root`, when it names a path inside it: no `..`, no
+/// absolute path, and no symbolic link that leads out of the project (the
+/// real path must stay under the project's real root). A path that does not
+/// exist is returned for its reader to report.
 fn project_file(root: &Path, relative: &str) -> Option<PathBuf> {
     let relative = Path::new(relative);
-    relative
+    let lexical = relative
         .components()
-        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
-        .then(|| root.join(relative))
+        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+    if !lexical {
+        return None;
+    }
+    let path = root.join(relative);
+    match path.canonicalize() {
+        Ok(real) => {
+            let real_root = root.canonicalize().ok()?;
+            real.starts_with(&real_root).then_some(path)
+        }
+        // A dangling link resolves nowhere: only a missing plain path passes.
+        Err(_) if path.symlink_metadata().is_ok() => None,
+        Err(_) => Some(path),
+    }
 }
 
 /// `flow(path, function_or_line[, level])`: the function's control-flow graph
-/// as JSON ([`crate::flow::graph`]).
-fn flow_json(root: &Path, compile: bool, ctx: &Context<'_>) -> rusqlite::Result<String> {
+/// as JSON ([`crate::flow::graph`]), its `file` the project-relative path;
+/// NULL for a NULL path or function. A compile (a changed Rust file, clang for
+/// C/C++) runs only while the statement's deadline leaves time.
+fn flow_json(
+    root: &Path,
+    compile: bool,
+    deadline: Option<Instant>,
+    ctx: &Context<'_>,
+) -> rusqlite::Result<Option<String>> {
     if !(2..=3).contains(&ctx.len()) {
         return Err(user_error("flow(path, function_or_line[, level])".into()));
     }
-    let relative: String = ctx.get(0)?;
+    let Some(relative) = ctx.get::<Option<String>>(0)? else {
+        return Ok(None);
+    };
     if project_file(root, &relative).is_none() {
         return Err(user_error(format!(
             "flow: {relative} is not a path inside the project"
         )));
     }
-    let selector = Selector::parse(&match ctx.get_raw(1) {
+    let selector = match ctx.get_raw(1) {
+        ValueRef::Null => return Ok(None),
         ValueRef::Integer(line) => line.to_string(),
-        _ => ctx.get::<String>(1)?,
-    });
-    let level = if ctx.len() == 3 {
-        ctx.get::<String>(2)?
-            .parse::<Level>()
-            .map_err(|error| user_error(format!("flow: {error}")))?
-    } else {
-        Level::default()
+        ValueRef::Text(text) => String::from_utf8_lossy(text).into_owned(),
+        _ => {
+            return Err(user_error(
+                "flow: the second argument is a function name or a line number".into(),
+            ));
+        }
     };
+    let selector = Selector::parse(&selector);
+    let level = match (ctx.len() == 3).then(|| ctx.get_raw(2)) {
+        None | Some(ValueRef::Null) => Level::default(),
+        Some(ValueRef::Text(text)) => String::from_utf8_lossy(text)
+            .parse::<Level>()
+            .map_err(|error| user_error(format!("flow: {error}")))?,
+        Some(_) => return Err(user_error("flow: the level is a name".into())),
+    };
+    let time_left = deadline.is_none_or(|deadline| Instant::now() < deadline);
+    let mut mir = MirOptions::from_env();
+    mir.deadline = deadline;
     let options = FlowOptions {
         level,
         cleanup: false,
-        refresh: compile,
-        mir: MirOptions::from_env(),
+        refresh: compile && time_left,
+        mir,
     };
     let is_c = Path::new(&relative)
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| matches!(e, "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh"));
-    let graph = if is_c && !compile {
-        syntax_flow(
-            root,
-            &relative,
-            &selector,
-            "LLVM graphs are built only by the CLI",
-        )
+        .is_some_and(crate::flow::is_c_family);
+    let mut graph = if is_c && !(compile && time_left) {
+        let why = if compile {
+            "the statement's deadline left no time to compile"
+        } else {
+            "LLVM graphs are built only by the CLI"
+        };
+        syntax_flow(root, &relative, &selector, why)
     } else {
         flow(root, &relative, &selector, &options)
     }
     .map_err(|error| user_error(format!("flow: {error}")))?;
-    serde_json::to_string(&graph).map_err(|error| user_error(format!("flow: {error}")))
+    graph.file = relative;
+    serde_json::to_string(&graph)
+        .map(Some)
+        .map_err(|error| user_error(format!("flow: {error}")))
 }

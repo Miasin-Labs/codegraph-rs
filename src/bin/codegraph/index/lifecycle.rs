@@ -210,6 +210,7 @@ pub(crate) async fn cmd_sync(path_arg: Option<&str>, quiet: bool) {
                 signal: None,
                 verbose: false,
                 dependency_scan: true,
+                lock_wait: std::time::Duration::ZERO,
             })
             .await
         };

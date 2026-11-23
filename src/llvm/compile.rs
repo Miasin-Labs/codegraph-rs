@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use regex::Regex;
 use serde::Deserialize;
 
-use super::{CLANG_BUDGET, LlvmError, run_captured};
+use super::{CLANG_BUDGET, LlvmError, run_captured, within};
 use crate::utils::lexical_resolve;
 
 /// How a file is compiled: the compiler's argv (no launcher) run in
@@ -50,7 +50,15 @@ const KERNEL_DATABASE_BUDGET: Duration = Duration::from_secs(600);
 /// nearest `compile_commands.json`: in the file's directory or an
 /// ancestor, or in a `build*/` directory there.
 pub fn compile_command(file: &Path) -> Option<CompileCommand> {
-    kernel_database(file);
+    compile_command_by(file, None)
+}
+
+/// [`compile_command`], with no database generation past `deadline`.
+pub(super) fn compile_command_by(
+    file: &Path,
+    deadline: Option<std::time::Instant>,
+) -> Option<CompileCommand> {
+    kernel_database(file, deadline);
     for directory in file.ancestors().skip(1) {
         let mut databases = vec![directory.join("compile_commands.json")];
         databases.extend(build_databases(directory));
@@ -84,7 +92,7 @@ fn build_databases(directory: &Path) -> Vec<PathBuf> {
 /// A built Linux tree has no `compile_commands.json` until `make
 /// compile_commands.json`; write it from the build's `.cmd` files (about a
 /// second; git-ignored) so a built file compiles with its real flags.
-fn kernel_database(file: &Path) {
+fn kernel_database(file: &Path, deadline: Option<std::time::Instant>) {
     for directory in file.ancestors().skip(1) {
         let script = directory.join("scripts/clang-tools/gen_compile_commands.py");
         if !script.is_file() || !directory.join("Kbuild").is_file() {
@@ -100,7 +108,8 @@ fn kernel_database(file: &Path) {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
-            let _ = crate::utils::run_bounded(&mut generate, KERNEL_DATABASE_BUDGET);
+            let _ =
+                crate::utils::run_bounded(&mut generate, within(KERNEL_DATABASE_BUDGET, deadline));
         }
         return;
     }
@@ -220,14 +229,17 @@ const ATTEMPTS: usize = 3;
 /// names. A GCC-built project (the kernel) passes code-generation flags
 /// clang does not know; none changes the control flow, so the flags clang
 /// names are dropped and the file compiled again.
-pub(super) fn emit_ir(file: &Path, command: &CompileCommand) -> Result<String, LlvmError> {
+pub(super) fn emit_ir(
+    file: &Path,
+    command: &CompileCommand,
+    deadline: Option<std::time::Instant>,
+) -> Result<String, LlvmError> {
     let compiler = Path::new(&command.argv[0])
         .file_name()
         .unwrap_or_default()
         .to_string_lossy();
     let extension = file.extension().unwrap_or_default().to_string_lossy();
-    let cpp = matches!(extension.as_ref(), "cc" | "cpp" | "cxx" | "hpp" | "hh")
-        || compiler.contains("++");
+    let cpp = crate::flow::is_cpp(&extension) || compiler.contains("++");
     let mut args = shaped_args(file, command);
     let mut stderr = String::new();
     for _ in 0..ATTEMPTS {
@@ -248,14 +260,15 @@ pub(super) fn emit_ir(file: &Path, command: &CompileCommand) -> Result<String, L
             ])
             .arg(file)
             .current_dir(&command.directory);
-        let run = run_captured(&mut clang, None, CLANG_BUDGET)
+        let budget = within(CLANG_BUDGET, deadline);
+        let run = run_captured(&mut clang, None, budget)
             .map_err(|error| LlvmError::Tool(format!("cannot run clang: {error}")))?;
         match run.success {
             Some(true) => return Ok(run.stdout),
             None => {
                 return Err(LlvmError::Tool(format!(
                     "clang ran out of time ({} s) compiling the file to LLVM IR",
-                    CLANG_BUDGET.as_secs()
+                    budget.as_secs()
                 )));
             }
             Some(false) => {}

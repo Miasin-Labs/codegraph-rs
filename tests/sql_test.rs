@@ -105,7 +105,11 @@ async fn no_other_database_can_be_attached() {
     let dir = indexed_fixture().await;
     let other = dir.path().join("other.db");
     let sql = format!("ATTACH DATABASE '{}' AS other", other.display());
-    assert!(matches!(run(dir.path(), &sql), Err(SqlFailure::Sql(_))));
+    let refused = run(dir.path(), &sql).unwrap_err();
+    assert!(
+        matches!(&refused, SqlFailure::NotOneQuery(why) if why.contains("read-only")),
+        "{refused}"
+    );
     assert!(!other.exists());
 }
 
@@ -282,4 +286,150 @@ async fn mir_rows_say_whether_their_file_is_unchanged() {
             vec![json!("lib::pick"), json!(1), json!("return")],
         ]
     );
+
+    // An edit on disk the index has not seen (no sync: `--no-sync`, the
+    // Python binding) still makes the rows stale: `current` reads the file.
+    write(
+        &root.join("src/lib.rs"),
+        "pub fn pick(x: bool) -> u32 {\n    if x { 3 } else { 2 }\n}\n",
+    );
+    assert_eq!(
+        rows(root, "SELECT name, current FROM mir_bodies ORDER BY name"),
+        vec![
+            vec![json!("lib::old"), json!(0)],
+            vec![json!("lib::pick"), json!(0)],
+        ]
+    );
+}
+
+/// A symbolic link inside the project that leads out of it is not a path
+/// inside the project: `file_text` and `flow` refuse it, a file or a
+/// directory alike, while a link that stays inside reads as usual.
+#[cfg(unix)]
+#[tokio::test]
+async fn file_text_and_flow_refuse_links_that_lead_out_of_the_project() {
+    let dir = indexed_fixture().await;
+    let root = dir.path();
+    let outside = TempDir::new().unwrap();
+    write(&outside.path().join("secret.txt"), "secret\n");
+    write(&outside.path().join("lib.rs"), "pub fn leak() {}\n");
+    std::os::unix::fs::symlink(
+        outside.path().join("secret.txt"),
+        root.join("src/secret.txt"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.join("src/outside")).unwrap();
+    std::os::unix::fs::symlink(root.join("src/util.ts"), root.join("src/alias.ts")).unwrap();
+    for sql in [
+        "SELECT file_text('src/secret.txt')",
+        "SELECT file_text('src/outside/secret.txt')",
+        "SELECT flow('src/outside/lib.rs', 'leak')",
+    ] {
+        let refused = run(root, sql).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("is not a path inside the project"),
+            "{sql}: {refused}"
+        );
+    }
+    assert_eq!(
+        rows(root, "SELECT file_text('src/alias.ts', 1, 1)"),
+        vec![vec![json!("export function helper() { return 1; }")]]
+    );
+}
+
+/// A NULL line bound is no bound, a NULL path or function is a NULL graph,
+/// and a wrong argument type names the function.
+#[tokio::test]
+async fn null_arguments_read_as_absent() {
+    let dir = indexed_fixture().await;
+    let root = dir.path();
+    assert_eq!(
+        rows(
+            root,
+            "SELECT file_text('src/util.ts', NULL, 1), file_text('src/util.ts', 2, NULL), \
+             file_text(NULL), flow(NULL, 'pick'), flow('src/lib.rs', NULL)"
+        ),
+        vec![vec![
+            json!("export function helper() { return 1; }"),
+            json!("export function compute() { return helper() + 2; }"),
+            Value::Null,
+            Value::Null,
+            Value::Null,
+        ]]
+    );
+    let wrong = run(root, "SELECT file_text('src/util.ts', 'one')").unwrap_err();
+    assert!(wrong.to_string().starts_with("file_text:"), "{wrong}");
+}
+
+/// The graph names its file as the tables do: the project-relative path.
+#[tokio::test]
+async fn flow_names_its_file_by_the_project_relative_path() {
+    let dir = indexed_fixture().await;
+    assert_eq!(
+        rows(
+            dir.path(),
+            "SELECT json_extract(flow('src/lib.rs', 'pick'), '$.file')"
+        ),
+        vec![vec![json!("src/lib.rs")]]
+    );
+}
+
+/// A timeout past what an `Instant` can hold is no deadline, not a panic.
+#[tokio::test]
+async fn an_unbounded_timeout_runs_the_statement() {
+    let dir = indexed_fixture().await;
+    let options = SqlOptions {
+        timeout: Duration::MAX,
+        ..SqlOptions::default()
+    };
+    assert_eq!(
+        query(dir.path(), "SELECT 1", &options).unwrap().rows,
+        vec![vec![json!(1)]]
+    );
+}
+
+/// Another live process holding the index's file lock (an index or a sync
+/// writing it): a statement waits for it rather than read a half written
+/// index, reads once it is released, and fails as busy when the write
+/// outlasts its deadline.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_statement_waits_for_another_process_writing_the_index() {
+    let dir = indexed_fixture().await;
+    let root = dir.path().to_path_buf();
+    let lock = root.join(".codegraph/codegraph.lock");
+    let mut writer = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("spawn a stand-in writer");
+    fs::write(&lock, writer.id().to_string()).unwrap();
+
+    let short = SqlOptions {
+        timeout: Duration::from_millis(300),
+        ..SqlOptions::default()
+    };
+    let started = Instant::now();
+    let busy = query(&root, "SELECT count(*) FROM nodes", &short).unwrap_err();
+    assert!(matches!(busy, SqlFailure::Busy(_)), "{busy}");
+    assert!(started.elapsed() >= Duration::from_millis(300));
+
+    let release = {
+        let lock = lock.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            fs::remove_file(&lock).unwrap();
+        })
+    };
+    let waited = query(
+        &root,
+        "SELECT count(*) > 0 FROM nodes",
+        &SqlOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(waited.rows, vec![vec![json!(1)]]);
+    release.join().unwrap();
+    writer.kill().unwrap();
+    let _ = writer.wait();
 }

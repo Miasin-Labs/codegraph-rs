@@ -126,9 +126,19 @@ pub struct MirOptions {
     /// Where drivers are built: `codegraph_home()` (tests point it at a
     /// scratch directory).
     pub driver_home: PathBuf,
+    /// No compile runs past this instant (a SQL statement's deadline): every
+    /// bounded run takes the smaller of its own budget and the time left.
+    pub deadline: Option<std::time::Instant>,
 }
 
 impl MirOptions {
+    /// `budget`, cut to the time left before [`Self::deadline`].
+    pub fn within(&self, budget: Duration) -> Duration {
+        self.deadline.map_or(budget, |deadline| {
+            budget.min(deadline.saturating_duration_since(std::time::Instant::now()))
+        })
+    }
+
     pub fn from_env() -> Self {
         let ms = |name: &str| {
             std::env::var(name)
@@ -145,6 +155,7 @@ impl MirOptions {
             probe_budget: ms("CODEGRAPH_MIR_PROBE_BUDGET_MS").unwrap_or(DEFAULT_PROBE_BUDGET),
             force: false,
             driver_home: crate::directory::codegraph_home(),
+            deadline: None,
         }
     }
 }

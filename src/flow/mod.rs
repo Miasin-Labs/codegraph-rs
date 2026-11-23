@@ -54,6 +54,32 @@ impl std::fmt::Display for FlowError {
     }
 }
 
+/// A C++ source or header extension (`.C` and `.H` are C++ by convention).
+pub fn is_cpp(extension: &str) -> bool {
+    matches!(extension, "C" | "H")
+        || matches!(
+            extension.to_ascii_lowercase().as_str(),
+            "cc" | "cpp"
+                | "cxx"
+                | "c++"
+                | "cp"
+                | "hpp"
+                | "hh"
+                | "hxx"
+                | "h++"
+                | "ipp"
+                | "inl"
+                | "tpp"
+                | "cu"
+                | "cuh"
+        )
+}
+
+/// A C or C++ source or header extension: the files LLVM IR graphs cover.
+pub fn is_c_family(extension: &str) -> bool {
+    matches!(extension, "c" | "h") || is_cpp(extension)
+}
+
 /// The graph of `selector` in `relative` (a path from `project_root`).
 pub fn flow(
     project_root: &Path,
@@ -65,11 +91,11 @@ pub fn flow(
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or_default();
-    match extension {
+    if is_c_family(extension) {
+        return c::flow(project_root, relative, selector, options);
+    }
+    match extension.to_ascii_lowercase().as_str() {
         "rs" => rust::flow(project_root, relative, selector, options),
-        "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" => {
-            c::flow(project_root, relative, selector, options)
-        }
         "py" | "pyi" | "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "mts" | "cts" => syntax::flow(
             project_root,
             relative,
@@ -79,5 +105,25 @@ pub fn flow(
         _ => Err(FlowError::NoBackend(format!(
             "no control-flow backend for .{extension} files"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_c_family, is_cpp};
+
+    #[test]
+    fn c_and_cpp_extensions_cover_their_conventional_spellings() {
+        for c in ["c", "h"] {
+            assert!(is_c_family(c) && !is_cpp(c), "{c}");
+        }
+        for cpp in [
+            "cc", "cpp", "CPP", "cxx", "C", "H", "hxx", "hpp", "inl", "cu",
+        ] {
+            assert!(is_cpp(cpp) && is_c_family(cpp), "{cpp}");
+        }
+        for other in ["rs", "py", "m", ""] {
+            assert!(!is_c_family(other), "{other}");
+        }
     }
 }
