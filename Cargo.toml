@@ -44,6 +44,9 @@ jsonc-parser = { version = "0.32", features = ["cst"] }
 # Span-carrying TOML parse (`toml::de::DeTable`) for the atlas's Cargo.toml
 # link evidence (manifest + line).
 toml = { version = "1", default-features = false, features = ["std", "parse"] }
+# Shell words of a `compile_commands.json` `command` (`src/llvm/compile.rs`).
+shlex = "2"
+tempfile = "3"
 
 # tree-sitter core + grammars (native — replaces web-tree-sitter + wasm files)
 tree-sitter = "0.26"

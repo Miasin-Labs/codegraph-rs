@@ -464,6 +464,15 @@ Detail: docs/architecture/mir-layer.md; evidence: docs/evidence.md#mir-layer.
   watcher or the hook. `codegraph mir off` (`.codegraph/mir.off`) or
   `CODEGRAPH_MIR=0` turns it off.
 
+## LLVM IR (C/C++ graphs, recursion)
+
+Detail: docs/architecture/llvm.md; evidence: docs/evidence.md#llvm-ir-cc-graphs-recursion.
+
+- **A C/C++ graph is the file compiled as its build compiles it**
+  (`llvm/compile.rs`): its `compile_commands.json` argv minus launchers
+  (`sccache c++` → `c++`), outputs, `-O`/`-g`/`-W`, then clang `-O0 -g`, the
+  raw graph from the IR (`llvm/ir.rs`); CLI-only, every subprocess bounded.
+
 ## Bug finding (`codegraph analyze`)
 
 Detail: docs/architecture/analyze.md (and compiler-detector.md).

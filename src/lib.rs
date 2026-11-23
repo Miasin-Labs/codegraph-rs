@@ -24,6 +24,7 @@ pub mod flow;
 pub mod graph;
 pub mod history;
 pub mod installer;
+pub mod llvm;
 pub mod mcp;
 pub mod mir;
 pub mod project_config;

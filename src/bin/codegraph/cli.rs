@@ -4,6 +4,7 @@ mod analyze;
 mod deps;
 mod findings;
 mod history;
+mod llvm;
 mod mir;
 mod models;
 mod projects;
@@ -12,6 +13,7 @@ pub(crate) use analyze::*;
 pub(crate) use deps::{BeliefsCommands, DepsCommands};
 pub(crate) use findings::FindingsCommands;
 pub(crate) use history::HistoryCommands;
+pub(crate) use llvm::LlvmCommands;
 pub(crate) use mir::MirCommands;
 pub(crate) use models::ModelsCommands;
 pub(crate) use projects::ProjectsCommands;
@@ -128,6 +130,12 @@ pub(crate) enum Commands {
     Mir {
         #[command(subcommand)]
         command: MirCommands,
+    },
+    /// Graphs from LLVM IR: a C/C++ function's control flow, a Rust
+    /// crate's unguarded recursion (show, recursion)
+    Llvm {
+        #[command(subcommand)]
+        command: LlvmCommands,
     },
     /// Library models for taint, imported from CodeQL's Models-as-Data
     /// (import-codeql, list, stats, match)

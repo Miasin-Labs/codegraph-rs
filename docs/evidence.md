@@ -266,6 +266,34 @@ load after a same-commit toolchain rebuild); `follow=1` 0.73 s (was 58 s),
 `follow=2` 2.5 s. A one-file probe of `parallel.rs` (test harness unit): 11 s
 warm, 20 s cold. `#[cfg(test)]` functions, syntax-only before, are MIR.
 
+## LLVM IR (C/C++ graphs, recursion)
+
+- Old-vs-new differential (2026-11-23, clang 22.1.8): raw graphs (blocks,
+  kinds, labels, steps, successors, lines, test, cleanup, function name)
+  from `codegraph llvm show --json` vs codeflow's `_llvm_cfg.llvm_cfg`.
+  llama.cpp (`build-cuda/compile_commands.json`): `ggml-quants.c`
+  `quantize_tq1_0`, `quantize_row_q5_1_impl`; `llama-grammar.cpp`
+  `get_symbol_id`, `llama_grammar_accept`, `print`; `ggml.c`
+  `ggml_mul_inplace`, `ggml_sum_rows`, `ggml_get_data_f32`, line 2511:
+  identical. `iq1_find_best_neighbour`: no function in both.
+  `deprecation-warning.cpp`: no compile command in both.
+  `test-llama-grammar.cpp` `main`: one block differs, an `invoke … to label
+  %unreachable` the Python left as a successor-less `goto` "to" (it matched
+  invokes by an `invoke.cont` label name); now a `call` with its normal and
+  `unwind` edges, and the pad it reaches is `cleanup`.
+- Waybar (`build/compile_commands.json`, Meson, `sccache c++ …`): every
+  file failed in Python (`no such file or directory: 'c++'`, in color); now
+  `Battery::worker`, `update`, `processEvents`, `Network::handleEvents`,
+  `matchInterface`, `cldGetWeekForLine`, `Clock::cldShift_down`/`_up`
+  build, and equal the Python with the same fixes applied.
+  `Network::getNetworkState` is `getNetworkState[abi:cxx11]`: unselectable
+  by name before, selectable now.
+- Recursion: a fixture crate (direct, mutual, indirect through `fn`
+  pointers, generic, closure-through-iterator cycles; debug and release, with
+  and without a guard): the text output is identical to the Python's, under
+  several `PYTHONHASHSEED`s (the Python's indirect-target order came from a
+  set; ours is definition order).
+
 ## Bug finding (`codegraph analyze`)
 
 ### Rules engine
