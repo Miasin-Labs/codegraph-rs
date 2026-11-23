@@ -10,10 +10,10 @@ use super::{
     Event,
     Graph,
     Walked,
-    innermost,
     named_children,
     node_lines,
     preorder,
+    select,
     text,
     text_of,
 };
@@ -54,14 +54,13 @@ fn graph(
             functions.push(node);
         }
     });
-    let target = match selector {
-        Selector::Line(line, col) => innermost(functions.into_iter(), *line, *col)
-            .ok_or_else(|| FlowError::NotFound(format!("no function around {relative}:{line}")))?,
-        Selector::Name(wanted) => functions
-            .into_iter()
-            .find(|f| name_matches(fn_name(source, *f).as_deref(), wanted))
-            .ok_or_else(|| FlowError::NotFound(format!("no function {wanted} in {relative}")))?,
-    };
+    let named = functions
+        .into_iter()
+        .map(|f| (f, vec![fn_name(source, f).unwrap_or_default()]))
+        .collect();
+    let (target, _) = select(named, relative, selector, |forms, wanted| {
+        name_matches(&forms[0], wanted)
+    })?;
     let mut walker = Walker {
         source,
         graph: Graph::new(),
@@ -106,8 +105,7 @@ fn fn_name(source: &[u8], node: Node) -> Option<String> {
 
 /// `name` (a function's declared name) answers to `wanted`: the same last segment, and when
 /// `wanted` is qualified, the same name or one ending in it.
-fn name_matches(name: Option<&str>, wanted: &str) -> bool {
-    let name = name.unwrap_or_default();
+fn name_matches(name: &str, wanted: &str) -> bool {
     let last = name.rsplit("::").next().unwrap_or_default();
     let wanted_last = wanted.rsplit("::").next().unwrap_or_default();
     (last == wanted || last == wanted_last)

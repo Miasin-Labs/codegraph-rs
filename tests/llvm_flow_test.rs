@@ -4,8 +4,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use codegraph::flow::{Block, FlowGraph};
+use codegraph::flow::{Block, FlowGraph, FlowOptions, Level, Selector as FlowSelector, flow};
 use codegraph::llvm::{LlvmError, Selector, llvm_cfg};
+use codegraph::mir::MirOptions;
 
 const C_SOURCE: &str = r#"#include <stdlib.h>
 int pick(int a, int b) {
@@ -304,4 +305,55 @@ fn query_answers_the_llvm_graph_through_flow() {
     let graph = rows["rows"][0][0].as_str().expect("a graph");
     let shown: FlowGraph = serde_json::from_str(graph).unwrap();
     assert_eq!(shown.function, "classify");
+}
+
+#[test]
+fn a_negated_condition_keeps_its_true_edge_on_the_body() {
+    if !have("clang") {
+        eprintln!("skipped: no clang");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::write(
+        root.join("n.c"),
+        "int f(int x, int *p) {\n  if (!x)\n    return 1;\n  if (p && !*p)\n    return 2;\n  return 0;\n}\n",
+    )
+    .unwrap();
+    let database = serde_json::json!([{
+        "directory": root,
+        "file": "n.c",
+        "arguments": ["cc", "-c", "n.c", "-o", "n.o"],
+    }]);
+    std::fs::write(root.join("compile_commands.json"), database.to_string()).unwrap();
+    let options = FlowOptions {
+        level: Level::default(),
+        cleanup: false,
+        refresh: true,
+        mir: MirOptions::from_env(),
+    };
+    let graph = flow(&root, "n.c", &FlowSelector::Name("f".into()), &options).unwrap();
+    // Where each branch's `true` edge goes, by the label of the block it reaches.
+    let label_of = |id: i64| {
+        graph
+            .blocks
+            .iter()
+            .find(|block| block.id == id)
+            .map_or("", |block| block.label.as_str())
+    };
+    let true_target = |test: &str| {
+        let branch = graph
+            .blocks
+            .iter()
+            .find(|block| block.label.ends_with(test))
+            .unwrap_or_else(|| panic!("no branch {test}: {graph:?}"));
+        let edge = branch
+            .succ
+            .iter()
+            .find(|edge| edge.label == "true")
+            .unwrap();
+        label_of(edge.to).to_string()
+    };
+    assert_eq!(true_target("if (!x)"), "return 1");
+    assert_eq!(true_target("[tests !*p]"), "return 2");
 }

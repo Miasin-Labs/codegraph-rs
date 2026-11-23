@@ -861,3 +861,13 @@ fn long_and_deep_functions_do_not_exhaust_the_stack() {
         );
     });
 }
+
+#[test]
+fn cpp_overloads_are_ambiguous_by_name_and_picked_by_line() {
+    let source = "int f(int x) {\n    return x;\n}\nint f(double x) {\n    return 0;\n}\n";
+    assert_eq!(
+        walk("o.cpp", source, "f").unwrap_err(),
+        FlowError::Ambiguous(vec!["f (line 1)".into(), "f (line 4)".into()])
+    );
+    assert_eq!(walk("o.cpp", source, "5").unwrap().line, 4);
+}

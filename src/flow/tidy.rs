@@ -354,7 +354,9 @@ fn label_branches(blocks: &mut Blocks, source: &[String], negation_folded: bool)
         return;
     }
     // LLVM IR: each `&&`/`||` operand is its own branch, starting at the leftmost column of its
-    // block's instructions on that line; it runs to the next operator at its depth.
+    // block's instructions on that line; it runs to the next operator at its depth. clang, like
+    // rustc, lowers a branch on `!c` as a branch on `c` with the targets swapped, so a tested
+    // `!c` gets its edges flipped back.
     for b in &mut blocks.list {
         let Some(test) = b.test else { continue };
         if b.kind != "switch"
@@ -364,8 +366,17 @@ fn label_branches(blocks: &mut Blocks, source: &[String], negation_folded: bool)
         {
             continue;
         }
+        let boolean = b
+            .succ
+            .iter()
+            .all(|e| e.label == "true" || e.label == "false");
         let row = &source[test[0] as usize - 1];
         if !SHORT_CIRCUIT.is_match(row) {
+            let line = row.trim().trim_end_matches('{').trim();
+            let condition = IF_WHILE.replace(line, "");
+            if boolean && negated(condition.trim_start_matches('(')) {
+                flip(&mut b.succ);
+            }
             continue;
         }
         let operand = operand_at(row, (test[1] as usize).saturating_sub(1));
@@ -373,9 +384,18 @@ fn label_branches(blocks: &mut Blocks, source: &[String], negation_folded: bool)
         // operand.
         let head: String = b.label.chars().take(operand.chars().count()).collect();
         if !operand.is_empty() && !SHORT_CIRCUIT.is_match(&operand) && !head.contains(&operand) {
+            if boolean && negated(&operand) {
+                flip(&mut b.succ);
+            }
             b.label = format!("{}   [tests {operand}]", b.label);
         }
     }
+}
+
+/// `!c`, not `!= c`.
+fn negated(text: &str) -> bool {
+    let text = text.trim_start();
+    text.starts_with('!') && !text.starts_with("!=")
 }
 
 fn flip(edges: &mut [Edge]) {
