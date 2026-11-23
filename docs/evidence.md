@@ -249,6 +249,14 @@ implementation, cg's are its `Box<dyn …>` calls relabelled.
 
 ## MIR layer
 
+- kuna (2026-11-24, `rustc-rdr-dev`, 78bb7ad): no root `Cargo.toml`; 13
+  workspaces (`decompiler/` + 12 verifier crates under `docs/`), 233 units,
+  91,601 bodies in 2,547 of 2,754 indexed `.rs` files, 65.5 s, 4.6 GB RSS.
+  Not covered: 325 files in no cargo package, 32 test fixtures compiled by
+  hand, and 3 `verifier/` manifests cargo rejects ("no targets specified").
+  Before: `mir sync` failed ("could not find `Cargo.toml`"); with one sync
+  per workspace but build scripts named by directory, 2,342 files.
+
 **Measured** (codegraph-rs, 2026-11-23, rustc-master 01afe5348): `codegraph mir
 sync` from cold 53 s (301 units, 38,777 bodies in 1,321 files; units JSON 209 MB,
 `mir.db` 43 MB deflated; build dir 1.4 GB); a second sync with no change 0.4 s.
