@@ -192,6 +192,47 @@ async fn flow_answers_the_syntax_graph_without_a_compiler() {
 }
 
 #[tokio::test]
+async fn flow_answers_a_python_function_from_its_syntax_graph() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write(
+        &root.join("app/greeter.py"),
+        "class Greeter:\n    def greet(self, name):\n        if not name:\n            raise ValueError(name)\n        return f'hi {name}'\n",
+    );
+    let cg = CodeGraph::init_sync(root).expect("init");
+    cg.index_all(&IndexOptions::default())
+        .await
+        .expect("index_all");
+    cg.close();
+    let found = rows(
+        root,
+        "SELECT json_extract(flow('app/greeter.py', 'Greeter::greet'), '$.function'), \
+         json_extract(flow('app/greeter.py', 'Greeter.greet'), '$.source')",
+    );
+    assert_eq!(
+        found,
+        vec![vec![
+            json!("Greeter.greet"),
+            json!("tree-sitter, syntax only: no compiler graph for .py files")
+        ]]
+    );
+    let blocks = rows(
+        root,
+        "SELECT json_extract(value, '$.kind'), json_extract(value, '$.label') \
+         FROM json_each(flow('app/greeter.py', 'greet'), '$.blocks') ORDER BY key",
+    );
+    assert_eq!(
+        blocks,
+        vec![
+            vec![json!("exit"), json!("exit")],
+            vec![json!("switch"), json!("if not name")],
+            vec![json!("return"), json!("return f'hi {name}'")],
+            vec![json!("raise"), json!("raise ValueError(name)")],
+        ]
+    );
+}
+
+#[tokio::test]
 async fn mir_rows_say_whether_their_file_is_unchanged() {
     let dir = indexed_fixture().await;
     let root = dir.path();

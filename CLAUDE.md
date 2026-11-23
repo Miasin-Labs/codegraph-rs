@@ -343,8 +343,9 @@ Detail: docs/architecture/flow.md; evidence: docs/evidence.md#control-flow-graph
 
 - **One graph type and one source view for every compiler** (`flow/graph.rs`,
   `flow/tidy.rs`): MIR (Rust), LLVM IR (C/C++), else the syntax graph
-  (`flow/syntax/`), whose `source` names why. The JSON is what agents read
-  through `flow()`: a field change is an API change.
+  (`flow/syntax/`, the only one for Python and JS/TS), whose `source` names
+  why. The JSON is what agents read through `flow()`: a field change is an
+  API change.
 - **An ambiguous name is an error listing every candidate**, never a pick
   (`FlowError::Ambiguous`); a Rust name rustc does not match is retried by
   its definition line from the index.
