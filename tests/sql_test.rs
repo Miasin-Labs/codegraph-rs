@@ -433,3 +433,41 @@ async fn a_statement_waits_for_another_process_writing_the_index() {
     writer.kill().unwrap();
     let _ = writer.wait();
 }
+
+#[tokio::test]
+async fn a_missing_layer_view_says_why() {
+    let dir = indexed_fixture().await;
+    let error = run(dir.path(), "SELECT * FROM llvm_calls")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with("no such table: llvm_calls: the LLVM layer has stored nothing"),
+        "{error}"
+    );
+    // A sync holding the layer's lock is still building it.
+    let lock = dir.path().join(".codegraph/llvm/sync.lock");
+    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    let held = std::fs::File::create(&lock).unwrap();
+    held.lock().unwrap();
+    let error = run(
+        dir.path(),
+        "SELECT * FROM mir_calls JOIN llvm_bodies USING (path)",
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("the MIR layer has stored nothing"),
+        "{error}"
+    );
+    let error = run(dir.path(), "SELECT * FROM llvm_bodies")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("first sync is running"), "{error}");
+    // Any other missing table keeps SQLite's message.
+    assert_eq!(
+        run(dir.path(), "SELECT * FROM nope")
+            .unwrap_err()
+            .to_string(),
+        "no such table: nope"
+    );
+}

@@ -211,7 +211,10 @@ pub fn query(project_root: &Path, sql: &str, options: &SqlOptions) -> Result<Sql
         SqlError::MultipleStatement => {
             SqlFailure::NotOneQuery("one statement per query (no `;` between statements)".into())
         }
-        other => failure(&other),
+        other => match failure(&other) {
+            SqlFailure::Sql(text) => SqlFailure::Sql(explain_missing_layer(project_root, text)),
+            failure => failure,
+        },
     };
     let mut stmt = conn.prepare(sql).map_err(stmt_error)?;
     if !stmt.readonly() {
@@ -264,6 +267,39 @@ fn failure(error: &SqlError) -> SqlFailure {
     } else {
         SqlFailure::Sql(text)
     }
+}
+
+/// A compiler layer's views exist only once its store does: say why one is
+/// missing (its first sync is still running, or nothing built it) instead of
+/// SQLite's bare "no such table".
+fn explain_missing_layer(project_root: &Path, text: String) -> String {
+    let Some(table) = text.strip_prefix("no such table: ") else {
+        return text;
+    };
+    let table = table.trim();
+    let (layer, lock, builds) = if table.starts_with("mir_") || table.starts_with("mir.") {
+        (
+            "MIR",
+            crate::mir::sync::lock_path(project_root),
+            "Rust files in a cargo package",
+        )
+    } else if table.starts_with("llvm_") || table.starts_with("llvm.") {
+        (
+            "LLVM",
+            crate::llvm::sync::lock_path(project_root),
+            "C/C++ files in a compile database or a CMake/Meson project",
+        )
+    } else {
+        return text;
+    };
+    let why = if crate::layer::StoreLock::is_held(&lock) {
+        format!(
+            "the {layer} layer's first sync is running; its views appear once it has stored the project"
+        )
+    } else {
+        format!("the {layer} layer has stored nothing for this project (it needs {builds})")
+    };
+    format!("{text}: {why}")
 }
 
 /// Interrupt the statement at `deadline` or when `cancel` is set, unless
