@@ -336,8 +336,10 @@ fn rust_in_subdirectory_workspaces_is_synced_workspace_by_workspace() {
     );
     write(
         "engine/core/src/lib.rs",
-        "pub fn engine(n: u8) -> u8 {\n    n.wrapping_add(1)\n}\n",
+        "pub mod consts;\n\npub fn engine(n: u8) -> u8 {\n    n.wrapping_add(consts::STEP)\n}\n",
     );
+    // A file with no function bodies: compiled, so current too.
+    write("engine/core/src/consts.rs", "pub const STEP: u8 = 1;\n");
     write(
         "tools/check/Cargo.toml",
         "[package]\nname = \"check\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n",
@@ -346,15 +348,33 @@ fn rust_in_subdirectory_workspaces_is_synced_workspace_by_workspace() {
         "tools/check/src/main.rs",
         "fn main() {\n    println!(\"ok\");\n}\n",
     );
+    // Its build script: cargo names that unit by directory, not by suffix.
+    write(
+        "tools/check/build.rs",
+        "fn main() {\n    if std::env::var_os(\"X\").is_none() {\n        println!(\"cargo:rerun-if-changed=build.rs\");\n    }\n}\n",
+    );
     let files = vec![
+        "engine/core/src/consts.rs".to_string(),
         "engine/core/src/lib.rs".to_string(),
+        "tools/check/build.rs".to_string(),
         "tools/check/src/main.rs".to_string(),
     ];
 
     let outcome = sync(root, &files, &options);
     assert_eq!(outcome.status, SyncStatus::Ran, "{outcome:#?}");
     assert_eq!(outcome.workspaces, 2, "{outcome:#?}");
-    assert_eq!(outcome.files_updated, 2, "{outcome:#?}");
+    assert_eq!(outcome.files_updated, 4, "{outcome:#?}");
+    let store = Store::open(root, false).unwrap().unwrap();
+    assert!(is_current(&store, root, "engine/core/src/consts.rs"));
+    let build = lookup(
+        root,
+        Some("tools/check/build.rs"),
+        &Selector::Name("main".into()),
+        &options,
+        false,
+    )
+    .unwrap();
+    assert_eq!(build.row.name, "build_script_build::main");
     let engine = lookup(
         root,
         None,
@@ -377,7 +397,7 @@ fn rust_in_subdirectory_workspaces_is_synced_workspace_by_workspace() {
     // A file of the nested workspace is recompiled from its own workspace.
     std::fs::write(
         root.join("engine/core/src/lib.rs"),
-        "pub fn engine(n: u8) -> u8 {\n    n.wrapping_add(2)\n}\n\npub fn added() {}\n",
+        "pub mod consts;\n\npub fn engine(n: u8) -> u8 {\n    n.wrapping_add(2)\n}\n\npub fn added() {}\n",
     )
     .unwrap();
     let added = lookup(

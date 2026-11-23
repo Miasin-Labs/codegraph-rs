@@ -388,13 +388,19 @@ impl Messages {
 }
 
 /// The unit an artifact belongs to, as the driver names its graphs:
-/// `lib<crate>-<hash>.rmeta`, `<crate>-<hash>` (a test or binary),
-/// `build_script_build-<hash>` → `<crate>-<hash>`.
+/// `lib<crate>-<hash>.rmeta` or `<crate>-<hash>` (a test or binary) →
+/// `<crate>-<hash>`; a file cargo names by directory instead
+/// (`build/<pkg>/<hash>/out/build_script_build`) → `<stem>-<hash>`.
 fn unit_name(file: &Path) -> Option<String> {
+    let is_hash = |text: &str| text.len() == 16 && text.bytes().all(|b| b.is_ascii_hexdigit());
     let stem = file.file_stem()?.to_string_lossy().into_owned();
     let stem = stem.strip_prefix("lib").map(str::to_string).unwrap_or(stem);
-    let (_, hash) = stem.rsplit_once('-')?;
-    (hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit())).then_some(stem)
+    if stem.rsplit_once('-').is_some_and(|(_, hash)| is_hash(hash)) {
+        return Some(stem);
+    }
+    let out = file.parent()?;
+    let hash = out.parent()?.file_name()?.to_string_lossy();
+    (out.file_name()? == "out" && is_hash(&hash)).then(|| format!("{stem}-{hash}"))
 }
 
 /// The units whose graphs are not stored yet: those the driver wrote since
@@ -435,6 +441,9 @@ fn units_to_read<'a>(
 #[derive(Deserialize)]
 struct UnitFile {
     test: bool,
+    /// The unit's own source files (absolute), bodies or not.
+    #[serde(default)]
+    files: Vec<String>,
     bodies: Vec<Box<RawValue>>,
     /// Bodies the driver could not convert (`rustc_public` panics on types it
     /// does not lower yet, such as async closures).
@@ -468,27 +477,49 @@ fn collect(
     let mut files: BTreeMap<String, FileBodies> = BTreeMap::new();
     let mut seen: HashSet<(String, String, [u32; 4])> = HashSet::new();
     let mut changed: HashSet<String> = HashSet::new();
+    let mut current = |relative: &str| -> Option<String> {
+        match before.get(relative) {
+            Some(hash) if after.get(relative) == Some(hash) => Some(hash.clone()),
+            Some(_) => None,
+            None => unlisted
+                .entry(relative.to_string())
+                .or_insert_with(|| unlisted_hash(&project_root.join(relative), started))
+                .clone(),
+        }
+    };
+    let relative_to_root = |file: &str| -> Option<String> {
+        let relative = Path::new(file).strip_prefix(&root).ok()?;
+        Some(relative.to_string_lossy().replace('\\', "/"))
+    };
     for unit in parsed {
         for name in unit.skipped {
             if !outcome.bodies_skipped.contains(&name) {
                 outcome.bodies_skipped.push(name);
             }
         }
-        for record in unit.bodies {
-            let body = Body::parse(record)?;
-            let Ok(relative) = Path::new(&body.header.file).strip_prefix(&root) else {
+        // Every source file of the unit, so one without bodies is current too.
+        for file in &unit.files {
+            let Some(relative) = relative_to_root(file) else {
                 continue;
             };
-            let relative = relative.to_string_lossy().replace('\\', "/");
-            let hash = match before.get(&relative) {
-                Some(hash) if after.get(&relative) == Some(hash) => Some(hash.clone()),
-                Some(_) => None,
-                None => unlisted
-                    .entry(relative.clone())
-                    .or_insert_with(|| unlisted_hash(&project_root.join(&relative), started))
-                    .clone(),
+            match current(&relative) {
+                Some(hash) => {
+                    files.entry(relative).or_insert_with(|| FileBodies {
+                        hash,
+                        bodies: Vec::new(),
+                    });
+                }
+                None => {
+                    changed.insert(relative);
+                }
+            }
+        }
+        for record in unit.bodies {
+            let body = Body::parse(record)?;
+            let Some(relative) = relative_to_root(&body.header.file) else {
+                continue;
             };
-            let Some(hash) = hash else {
+            let Some(hash) = current(&relative) else {
                 changed.insert(relative);
                 continue;
             };
@@ -545,6 +576,7 @@ mod tests {
             r#"{"reason":"compiler-artifact","target":{"name":"dep"},"filenames":["/t/debug/deps/libdep-0123456789abcdef.rmeta"],"fresh":true}"#,
             r#"{"reason":"compiler-artifact","target":{"name":"app"},"filenames":["/t/debug/deps/app-fedcba9876543210"]}"#,
             r#"{"reason":"compiler-artifact","target":{"name":"build-script-build"},"filenames":["/t/debug/build/x-1/build_script_build-00112233445566ff","/t/debug/build/x-1/build-script-build"]}"#,
+            r#"{"reason":"compiler-artifact","target":{"name":"build-script-build"},"filenames":["/t/debug/build/y/a0b1c2d3e4f5a6b7/out/build_script_build"]}"#,
             r#"{"reason":"compiler-message","target":{"name":"broken"},"message":{"level":"error"}}"#,
             r#"{"reason":"compiler-message","target":{"name":"app"},"message":{"level":"warning"}}"#,
             r#"{"reason":"build-finished","success":false}"#,
@@ -557,7 +589,8 @@ mod tests {
             [
                 "dep-0123456789abcdef",
                 "app-fedcba9876543210",
-                "build_script_build-00112233445566ff"
+                "build_script_build-00112233445566ff",
+                "build_script_build-a0b1c2d3e4f5a6b7"
             ]
         );
         assert_eq!(messages.failed.into_iter().collect::<Vec<_>>(), ["broken"]);

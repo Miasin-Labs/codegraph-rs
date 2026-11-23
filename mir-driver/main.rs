@@ -53,8 +53,8 @@ fn main() {
     } else {
         match (std::env::var_os("CODEGRAPH_MIR_OUT"), crate_name(&args)) {
             (Some(dir), Some(name)) => {
-                let unit = match extra_filename(&args) {
-                    Some(extra) => format!("{name}{extra}"),
+                let unit = match unit_suffix(&args) {
+                    Some(suffix) => format!("{name}{suffix}"),
                     None => name.to_string(),
                 };
                 Some(Mode::All { out: PathBuf::from(dir).join(format!("{unit}.json")) })
@@ -108,15 +108,26 @@ fn crate_name(args: &[String]) -> Option<&str> {
 }
 
 /// The `-C extra-filename=-<hash>` cargo gives each unit: it names the unit's output files.
-fn extra_filename(args: &[String]) -> Option<&str> {
-    args.iter().find_map(|a| a.strip_prefix("extra-filename=")).filter(|e| !e.is_empty())
+/// The unit's `-<hash>` suffix: `-C extra-filename`, or for a unit cargo
+/// names by directory (a build script: `--out-dir .../<hash>/out`) that
+/// directory's hash. codegraph derives the same name from the artifact paths
+/// cargo reports (`src/mir/sync.rs::unit_name`).
+fn unit_suffix(args: &[String]) -> Option<String> {
+    if let Some(extra) = args.iter().find_map(|a| a.strip_prefix("extra-filename=")).filter(|e| !e.is_empty()) {
+        return Some(extra.to_string());
+    }
+    let out_dir = args.windows(2).find(|w| w[0] == "--out-dir").map(|w| Path::new(&w[1]))?;
+    let hash = out_dir.parent().filter(|_| out_dir.file_name().is_some_and(|name| name == "out"))?.file_name()?;
+    Some(format!("-{}", hash.to_string_lossy()))
 }
 
 fn write_unit(out: &Path, crate_name: &str, test: bool, bodies: Bodies) {
     let skipped: Vec<Json> = bodies.skipped.into_iter().map(Json::from).collect();
+    let files: Vec<Json> = bodies.files.into_iter().map(Json::from).collect();
     let unit = obj! {
         "crate" => crate_name,
         "test" => test,
+        "files" => Json::Arr(files),
         "bodies" => Json::Arr(bodies.records),
         "skipped" => Json::Arr(skipped),
     };
@@ -206,6 +217,16 @@ fn bodies(tcx: TyCtxt<'_>, only: Option<&Path>) -> Bodies {
     }
     let lifted: HashSet<rustc_public::DefId> = async_bodies.values().map(|item| item.def_id()).collect();
     let mut out = Bodies::default();
+    for source in tcx.sess.source_map().files().iter() {
+        if source.cnum != rustc_span::def_id::LOCAL_CRATE {
+            continue;
+        }
+        let Some(path) = source.name.clone().into_local_path() else { continue };
+        let path = canonical(&path);
+        if only.is_none_or(|only| only == path) && path.is_absolute() && path.is_file() {
+            out.files.push(path.to_string_lossy().into_owned());
+        }
+    }
     for item in &items {
         if lifted.contains(&item.def_id()) || kinds.is_test_harness_main(item) {
             continue;
@@ -225,6 +246,9 @@ fn bodies(tcx: TyCtxt<'_>, only: Option<&Path>) -> Bodies {
 
 #[derive(Default)]
 struct Bodies {
+    /// The crate's own source files (absolute), bodies or not: a file of only
+    /// `mod`s or constants is compiled too, and codegraph marks it current.
+    files: Vec<String>,
     records: Vec<Json>,
     /// Bodies whose conversion panicked, by name.
     skipped: Vec<String>,
