@@ -72,6 +72,14 @@ pub(crate) async fn cmd_mir(command: MirCommands) {
             !no_refresh,
             cleanup,
         ),
+        MirCommands::Callers {
+            target,
+            file,
+            path,
+            depth,
+            json,
+            no_refresh,
+        } => cmd_callers(&target, &file, path.as_deref(), depth, json, !no_refresh),
         MirCommands::Status { path, json } => cmd_status(path.as_deref(), json),
         MirCommands::Off { path } => cmd_off(path.as_deref()),
     }
@@ -338,6 +346,68 @@ fn cmd_show(
                 ));
             }
             print_graph(&found.graph, &found.row.path, cleanup);
+        }
+        Err(error) if json => {
+            print_pretty(&json!({"notFound": true, "error": error, "message": error.to_string()}));
+            process::exit(1);
+        }
+        Err(error) => {
+            error_msg(&error.to_string());
+            process::exit(1);
+        }
+    }
+}
+
+/// codegraph mir callers <name|LINE[:COL]> --file F [--depth N]
+fn cmd_callers(
+    target: &str,
+    file: &str,
+    path: Option<&str>,
+    depth: u32,
+    json: bool,
+    refresh: bool,
+) {
+    let project_path = resolve_project_path(path);
+    let file = project_relative(&project_path, file);
+    let result = codegraph::mir::callers::callers(
+        &project_path,
+        &file,
+        &Selector::parse(target),
+        &MirOptions::from_env(),
+        refresh,
+        depth,
+    );
+    match result {
+        Ok(found) if json => print_pretty(&found),
+        Ok(found) => {
+            println!(
+                "{}  {}:{}",
+                found.function, found.file_path, found.start_line
+            );
+            let mut depth_of = std::collections::HashMap::from([(found.id.clone(), 0usize)]);
+            for caller in &found.callers {
+                let level = depth_of.get(&caller.via).copied().unwrap_or(0) + 1;
+                depth_of.entry(caller.id.clone()).or_insert(level);
+                let dispatch = caller
+                    .dispatch
+                    .as_deref()
+                    .map(|d| format!("  [{d}]"))
+                    .unwrap_or_default();
+                println!(
+                    "{}{}  {}:{}  (at line {}){dispatch}",
+                    "  ".repeat(level),
+                    caller.name,
+                    caller.file_path,
+                    caller.start_line,
+                    caller.line
+                );
+            }
+            if !found.stale_files.is_empty() {
+                clack_log_warn(&format!(
+                    "{} files changed since they were compiled and were not read (`codegraph mir sync`)",
+                    found.stale_files.len()
+                ));
+            }
         }
         Err(error) if json => {
             print_pretty(&json!({"notFound": true, "error": error, "message": error.to_string()}));

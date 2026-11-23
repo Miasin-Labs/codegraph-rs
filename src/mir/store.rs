@@ -3,8 +3,10 @@
 //!
 //! A body row holds where the body is (its definition's and its body's
 //! spans, 1-based lines and columns) and its graph: the driver's JSON
-//! record, deflated. The store is the layer's own small database, not the
-//! project schema: it is rebuilt whenever [`STORE_VERSION`] changes.
+//! record, deflated. A call row holds one call the compiler resolved to a
+//! function of the project (from a body's blocks), so callers are a lookup.
+//! The store is the layer's own small database, not the project schema: it
+//! is rebuilt whenever [`STORE_VERSION`] changes.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -17,7 +19,7 @@ use serde_json::value::RawValue;
 use crate::error::{CodeGraphError, Result};
 
 /// Bump when what a row means changes: the store is then rebuilt.
-pub const STORE_VERSION: u32 = 1;
+pub const STORE_VERSION: u32 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -44,6 +46,18 @@ CREATE TABLE IF NOT EXISTS bodies (
 );
 CREATE INDEX IF NOT EXISTS idx_bodies_path ON bodies(path, body_line);
 CREATE INDEX IF NOT EXISTS idx_bodies_name ON bodies(name);
+CREATE TABLE IF NOT EXISTS calls (
+    path TEXT NOT NULL,
+    caller TEXT NOT NULL,
+    caller_line INTEGER NOT NULL,
+    line INTEGER NOT NULL,
+    target TEXT NOT NULL,
+    target_path TEXT NOT NULL,
+    target_line INTEGER NOT NULL,
+    dispatch TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_calls_target ON calls(target_path, target_line);
+CREATE INDEX IF NOT EXISTS idx_calls_path ON calls(path);
 ";
 
 /// `.codegraph/mir/mir.db`.
@@ -104,6 +118,26 @@ pub struct FileBodies {
 
 pub struct Store {
     conn: Connection,
+    /// The project root, canonical: the driver's paths are, and calls are
+    /// stored by project-relative path.
+    root: PathBuf,
+}
+
+/// One call of a project function, by a body of the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallRow {
+    /// The caller's file (project-relative).
+    pub path: String,
+    /// The calling function as rustc names it; a closure's call is its
+    /// enclosing function's.
+    pub caller: String,
+    /// The caller's definition line.
+    pub caller_line: u32,
+    /// The line of the call.
+    pub line: u32,
+    /// `None`: rustc's own target. `dyn`/`generic`: the target is one of
+    /// the implementations a dispatched call may run.
+    pub dispatch: Option<String>,
 }
 
 fn db_error(error: rusqlite::Error) -> CodeGraphError {
@@ -126,11 +160,15 @@ impl Store {
         conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))
             .map_err(db_error)?;
         conn.execute_batch(SCHEMA).map_err(db_error)?;
-        let store = Store { conn };
+        let root =
+            std::fs::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
+        let store = Store { conn, root };
         if store.meta("version")?.as_deref() != Some(&STORE_VERSION.to_string()) {
             store
                 .conn
-                .execute_batch("DELETE FROM bodies; DELETE FROM files; DELETE FROM meta;")
+                .execute_batch(
+                    "DELETE FROM bodies; DELETE FROM calls; DELETE FROM files; DELETE FROM meta;",
+                )
                 .map_err(db_error)?;
             store.set_meta("version", &STORE_VERSION.to_string())?;
         }
@@ -167,6 +205,15 @@ impl Store {
             let mut delete = tx
                 .prepare("DELETE FROM bodies WHERE path = ?1")
                 .map_err(db_error)?;
+            let mut delete_calls = tx
+                .prepare("DELETE FROM calls WHERE path = ?1")
+                .map_err(db_error)?;
+            let mut call = tx
+                .prepare(
+                    "INSERT INTO calls (path, caller, caller_line, line, target, target_path,
+                     target_line, dispatch) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                )
+                .map_err(db_error)?;
             let mut file = tx
                 .prepare(
                     "INSERT INTO files (path, hash, updated_at) VALUES (?1, ?2, ?3)
@@ -183,10 +230,29 @@ impl Store {
                 .map_err(db_error)?;
             for (path, entry) in files {
                 delete.execute([path]).map_err(db_error)?;
+                delete_calls.execute([path]).map_err(db_error)?;
                 file.execute(params![path, entry.hash, now])
                     .map_err(db_error)?;
+                let functions: BTreeMap<&str, u32> = entry
+                    .bodies
+                    .iter()
+                    .map(|body| (body.header.name.as_str(), body.header.def[0]))
+                    .collect();
                 for body in &entry.bodies {
                     insert_body(&mut insert, path, body)?;
+                    for row in calls_of(body, &functions, &self.root) {
+                        call.execute(params![
+                            path,
+                            row.caller,
+                            row.caller_line,
+                            row.line,
+                            row.target,
+                            row.target_path,
+                            row.target_line,
+                            row.dispatch,
+                        ])
+                        .map_err(db_error)?;
+                    }
                     written += 1;
                 }
             }
@@ -205,6 +271,8 @@ impl Store {
         let tx = self.conn.transaction().map_err(db_error)?;
         for path in &paths {
             tx.execute("DELETE FROM bodies WHERE path = ?1", [path])
+                .map_err(db_error)?;
+            tx.execute("DELETE FROM calls WHERE path = ?1", [path])
                 .map_err(db_error)?;
             tx.execute("DELETE FROM files WHERE path = ?1", [path])
                 .map_err(db_error)?;
@@ -274,6 +342,29 @@ impl Store {
         rows.collect::<rusqlite::Result<_>>().map_err(db_error)
     }
 
+    /// The calls of the function defined at `path:line`, in source order.
+    pub fn callers_of(&self, path: &str, line: u32) -> Result<Vec<CallRow>> {
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT path, caller, caller_line, line, dispatch FROM calls
+                 WHERE target_path = ?1 AND target_line = ?2 ORDER BY path, line, caller",
+            )
+            .map_err(db_error)?;
+        let rows = statement
+            .query_map(params![path, line], |row| {
+                Ok(CallRow {
+                    path: row.get(0)?,
+                    caller: row.get(1)?,
+                    caller_line: row.get(2)?,
+                    line: row.get(3)?,
+                    dispatch: row.get(4)?,
+                })
+            })
+            .map_err(db_error)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(db_error)
+    }
+
     /// The driver's record of a body.
     pub fn graph(&self, rowid: i64) -> Result<Value> {
         let blob: Vec<u8> = self
@@ -313,6 +404,91 @@ fn insert_body(insert: &mut rusqlite::Statement<'_>, path: &str, body: &Body) ->
         ])
         .map_err(db_error)?;
     Ok(())
+}
+
+/// A call row before it is stored.
+struct NewCall {
+    caller: String,
+    caller_line: u32,
+    line: u32,
+    target: String,
+    target_path: String,
+    target_line: u32,
+    dispatch: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CallBlocks {
+    #[serde(default)]
+    blocks: Vec<CallBlock>,
+}
+
+#[derive(Deserialize)]
+struct CallBlock {
+    at: Option<u32>,
+    lines: Option<[u32; 2]>,
+    callsite: Option<u32>,
+    #[serde(default)]
+    cleanup: bool,
+    target: Option<CallTarget>,
+    dispatch: Option<String>,
+    #[serde(default)]
+    impls: Vec<CallTarget>,
+}
+
+#[derive(Deserialize)]
+struct CallTarget {
+    name: String,
+    file: String,
+    line: u32,
+}
+
+/// The project functions `body` calls (outside unwind paths): rustc's target,
+/// and for a dispatched call each implementation it may run. A closure's
+/// calls are its enclosing function's (`functions`: the file's bodies by
+/// name), which is what runs it.
+fn calls_of(body: &Body, functions: &BTreeMap<&str, u32>, root: &Path) -> Vec<NewCall> {
+    let Ok(record) = serde_json::from_str::<CallBlocks>(body.record.get()) else {
+        return Vec::new();
+    };
+    let caller = match body.header.name.find("::{closure#") {
+        Some(end) => &body.header.name[..end],
+        None => body.header.name.as_str(),
+    };
+    let caller_line = functions.get(caller).copied().unwrap_or(body.header.def[0]);
+    let relative = |file: &str| {
+        Path::new(file)
+            .strip_prefix(root)
+            .ok()
+            .map(|path| path.to_string_lossy().into_owned())
+    };
+    let mut calls = Vec::new();
+    for block in record.blocks.iter().filter(|block| !block.cleanup) {
+        let Some(target) = &block.target else {
+            continue;
+        };
+        let line = block
+            .at
+            .or(block.lines.map(|[first, _]| first))
+            .or(block.callsite)
+            .unwrap_or(body.header.def[0]);
+        let dispatched = block.impls.iter().map(|imp| (imp, block.dispatch.clone()));
+        for (callee, dispatch) in std::iter::once((target, None)).chain(dispatched) {
+            let Some(target_path) = relative(&callee.file) else {
+                continue;
+            };
+            calls.push(NewCall {
+                caller: caller.to_string(),
+                caller_line,
+                line,
+                target: callee.name.clone(),
+                target_path,
+                target_line: callee.line,
+                dispatch,
+            });
+        }
+    }
+    calls
 }
 
 const ROW_COLUMNS: &str = "SELECT rowid, path, name, kind, is_async, parent, def_line, def_col, \

@@ -146,6 +146,48 @@ fn rust_graphs_come_from_the_compiler_in_source_terms() {
         "{impls:?}"
     );
 
+    // Callers as rustc resolved the calls: `total` calls `Square::area`
+    // directly and, through `dyn Shape`, maybe; `Circle::area` only maybe.
+    let line_of = |needle: &str| LIB.lines().position(|l| l.contains(needle)).unwrap() as u32 + 1;
+    let square_area = line_of("self.0 * self.0");
+    let found = codegraph::mir::callers::callers(
+        &root,
+        "src/lib.rs",
+        &Selector::Line(square_area, None),
+        &options.mir,
+        true,
+        2,
+    )
+    .unwrap();
+    let rows: Vec<(String, u32, Option<String>)> = found
+        .callers
+        .iter()
+        .map(|c| {
+            (
+                c.name.rsplit("::").next().unwrap().to_string(),
+                c.line,
+                c.dispatch.clone(),
+            )
+        })
+        .collect();
+    assert!(
+        rows.contains(&("total".into(), line_of("square.area()"), None)),
+        "{rows:?}"
+    );
+    assert!(
+        rows.contains(&("total".into(), line_of("shape.area()"), Some("dyn".into()))),
+        "{rows:?}"
+    );
+    // Two levels: the test calls `total`.
+    assert!(
+        found
+            .callers
+            .iter()
+            .any(|c| c.name.ends_with("tests::totals")),
+        "{:?}",
+        found.callers
+    );
+
     // The test by its own line, not the closure `#[test]` wraps it in.
     let line = LIB.lines().position(|l| l.contains("fn totals")).unwrap() as u32 + 1;
     let test = flow(&root, "src/lib.rs", &Selector::Line(line, None), &options).unwrap();
@@ -154,6 +196,70 @@ fn rust_graphs_come_from_the_compiler_in_source_terms() {
         "{}",
         test.function
     );
+}
+
+/// A call into another crate of the workspace is a call of the project.
+#[test]
+fn a_call_into_another_workspace_crate_is_a_caller() {
+    let Some(options) = options() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"core\", \"app\"]\nresolver = \"3\"\n",
+    );
+    write(
+        "core/Cargo.toml",
+        "[package]\nname = \"core_fx\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    write(
+        "core/src/lib.rs",
+        "pub fn double(n: u32) -> u32 {\n    n * 2\n}\n",
+    );
+    write(
+        "app/Cargo.toml",
+        "[package]\nname = \"app_fx\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\ncore_fx = { path = \"../core\" }\n",
+    );
+    write(
+        "app/src/lib.rs",
+        "pub fn quadruple(n: u32) -> u32 {\n    core_fx::double(core_fx::double(n))\n}\n",
+    );
+    let files = vec!["core/src/lib.rs".to_string(), "app/src/lib.rs".to_string()];
+    let outcome = sync(root, &files, &options.mir);
+    assert_eq!(outcome.status, SyncStatus::Ran, "{outcome:#?}");
+    let found = codegraph::mir::callers::callers(
+        root,
+        "core/src/lib.rs",
+        &Selector::Name("double".into()),
+        &options.mir,
+        false,
+        1,
+    )
+    .unwrap();
+    let callers: Vec<(&str, &str, u32)> = found
+        .callers
+        .iter()
+        .map(|c| (c.name.as_str(), c.file_path.as_str(), c.line))
+        .collect();
+    assert_eq!(
+        callers,
+        [("app_fx::quadruple", "app/src/lib.rs", 2)],
+        "{callers:?}"
+    );
+    let graph = flow(
+        root,
+        "app/src/lib.rs",
+        &Selector::Name("quadruple".into()),
+        &options,
+    )
+    .unwrap();
+    assert_eq!(graph.calls.len(), 1, "{:?}", graph.calls);
+    assert_eq!(graph.calls[0].call_lines, [2, 2]);
 }
 
 #[test]

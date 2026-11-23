@@ -47,6 +47,30 @@ pub(crate) enum MirCommands {
         #[arg(long)]
         cleanup: bool,
     },
+    /// Who calls a function, as the compiler resolved each call (a `dyn` or
+    /// generic call counts for every implementation it may run), from files
+    /// compiled as they read now
+    Callers {
+        /// A name or path suffix, or LINE / LINE:COL in --file
+        #[arg(value_name = "name-or-line")]
+        target: String,
+        /// The file that defines it
+        #[arg(short = 'f', long, value_name = "file")]
+        file: String,
+        /// Project path
+        #[arg(short = 'p', long, value_name = "path")]
+        path: Option<String>,
+        /// Levels of callers
+        #[arg(short = 'd', long, value_name = "number", default_value = "1",
+              value_parser = clap::value_parser!(u32).range(1..=10))]
+        depth: u32,
+        /// Output as JSON
+        #[arg(short = 'j', long)]
+        json: bool,
+        /// Answer only from stored graphs (never recompile a changed file)
+        #[arg(long)]
+        no_refresh: bool,
+    },
     /// The layer's state: toolchain, files described, how many changed since
     Status {
         #[arg(value_name = "path")]

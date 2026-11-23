@@ -59,6 +59,15 @@ elaboration and method resolution. codeflow's Rust graphs read it
   sync never blocks it. A probe stores a file only when the crate holds it
   (the driver lists the file in `files`); an empty answer used to mark the
   file current with no bodies.
+- **Callers** (`src/mir/callers.rs`, `codegraph mir callers`). Each stored
+  body's calls of project functions are rows of the store's `calls` table
+  (written with the body: the caller, the call's own line, the target's file
+  and definition line, `dispatch`). rustc's target is the implementation the
+  types pick; a call through `dyn` or a generic bound is a row for the trait
+  method and one for each project implementation, marked `dyn`/`generic`. A
+  closure's calls are its enclosing function's. Callers of a function are an
+  index lookup, breadth first for `--depth`; rows from a file that changed
+  since it was compiled are left out and the file named (`staleFiles`).
 - **Files in no cargo target** (a fixture the tests compile by hand, a
   loose script). When no package's directory holds the file, or a complete
   sync compiled every target and never met it, the probe runs the driver on

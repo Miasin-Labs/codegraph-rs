@@ -83,7 +83,14 @@ pub fn refresh_file(
         Some(_) => missed_by_sync(project_root, relative),
     };
     if outside {
-        match standalone(&toolchain, &driver_path, &dir, &absolute, options) {
+        match standalone(
+            &toolchain,
+            project_root,
+            &driver_path,
+            &dir,
+            &absolute,
+            options,
+        ) {
             Ok((bodies, how)) => {
                 return store_bodies(project_root, relative, &absolute, hash, bodies, how);
             }
@@ -98,6 +105,7 @@ pub fn refresh_file(
     for target in &targets {
         match compile(
             &toolchain,
+            project_root,
             &workspace,
             &driver_path,
             &dir,
@@ -126,7 +134,14 @@ pub fn refresh_file(
         }
     }
     if !outside
-        && let Ok((bodies, how)) = standalone(&toolchain, &driver_path, &dir, &absolute, options)
+        && let Ok((bodies, how)) = standalone(
+            &toolchain,
+            project_root,
+            &driver_path,
+            &dir,
+            &absolute,
+            options,
+        )
     {
         return store_bodies(project_root, relative, &absolute, hash, bodies, how);
     }
@@ -205,6 +220,7 @@ const STANDALONE: [(&str, &[&str]); 4] = [
 /// library), the first way of [`STANDALONE`] that compiles.
 fn standalone(
     toolchain: &driver::Toolchain,
+    project_root: &Path,
     driver_path: &Path,
     dir: &Path,
     file: &Path,
@@ -252,6 +268,7 @@ fn standalone(
             .arg(format!("codegraph_mir_probe_{nonce}"))
             .env("CODEGRAPH_MIR_FILE", file)
             .env("CODEGRAPH_MIR_PROBE_OUT", &out)
+            .env(cargo::ROOT_VAR, project_root)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::from(log_file));
@@ -281,8 +298,10 @@ fn standalone(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compile(
     toolchain: &driver::Toolchain,
+    project_root: &Path,
     workspace: &Path,
     driver_path: &Path,
     dir: &Path,
@@ -295,7 +314,13 @@ fn compile(
     let log = dir.join("probe.log");
     let log_file =
         std::fs::File::create(&log).map_err(|error| format!("{}: {error}", log.display()))?;
-    let mut command = cargo::command(toolchain, workspace, driver_path, &dir.join("probe-target"));
+    let mut command = cargo::command(
+        toolchain,
+        project_root,
+        workspace,
+        driver_path,
+        &dir.join("probe-target"),
+    );
     command
         .args(["rustc", "-p", &target.package])
         .args(&target.selector)

@@ -44,6 +44,13 @@ use rustc_public::ty::{GenericArgs, RigidTy, Span, Ty, TyConst, TyConstKind, TyK
 use rustc_public::visitor::{Visitable, Visitor};
 use rustc_public::{CrateDef, CrateItem, ItemKind};
 
+/// The project root call targets are kept under (`CODEGRAPH_MIR_ROOT`, canonical).
+fn project_root() -> Option<&'static Path> {
+    static ROOT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| std::env::var_os("CODEGRAPH_MIR_ROOT").map(|root| canonical(Path::new(&root))))
+        .as_deref()
+}
+
 /// At most this many implementations are listed for a call rustc cannot resolve.
 const MAX_IMPLS: usize = 64;
 
@@ -319,6 +326,8 @@ fn record(kinds: &ItemKinds<'_>, item: &CrateItem, body_item: CrateItem, file: P
             }
             if let Some(target) = cfg.call_target(block) {
                 fields.extend(target);
+                // The call's own line (a block's lines also cover the statements before it).
+                fields.push(("at", Json::from(block.terminator.source_info.span.get_lines().start_line)));
             }
             if cfg.is_drop_flag_switch(block) {
                 fields.push(("drop_flag", Json::Bool(true)));
@@ -838,21 +847,22 @@ impl Cfg<'_, '_> {
         let tcx = self.tcx;
         let Some(trait_id) = tcx.trait_of_assoc(method) else { return Vec::new() };
         tcx.all_impls(trait_id)
-            .filter(|imp| imp.is_local())
             .filter_map(|imp| tcx.impl_item_implementor_ids(imp).get(&method).copied())
             .filter_map(|item| self.definition(item))
             .take(MAX_IMPLS)
             .collect()
     }
 
-    /// `{name, file, line}` of a local definition.
+    /// `{name, file, line}` of a project function: one of this crate, or of another crate whose
+    /// source is under the project root (`CODEGRAPH_MIR_ROOT`: a workspace member, a path
+    /// dependency).
     fn definition(&self, id: rustc_hir::def_id::DefId) -> Option<Json> {
-        if !id.is_local() {
-            return None;
-        }
         let tcx = self.tcx;
         let span = tcx.def_span(id);
         let file = span_file(&rustc_internal::stable(span));
+        if !id.is_local() && !project_root().is_some_and(|root| file.starts_with(root)) {
+            return None;
+        }
         let line = tcx.sess.source_map().lookup_char_pos(span.lo()).line;
         let name = with_resolve_crate_name!(with_no_trimmed_paths!(tcx.def_path_str(id)));
         Some(obj! {"name" => name, "file" => file.to_string_lossy().into_owned(), "line" => line})

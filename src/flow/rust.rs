@@ -95,8 +95,8 @@ fn calls(raw: &FlowGraph) -> Vec<Call> {
                 calls.len() - 1
             }
         };
-        if let Some([first, _]) = block.lines {
-            calls[index].call_lines.push(first);
+        if let Some(line) = block.at.or(block.lines.map(|[first, _]| first)) {
+            calls[index].call_lines.push(line);
         }
     }
     calls
@@ -106,6 +106,10 @@ fn calls(raw: &FlowGraph) -> Vec<Call> {
 fn build_error(error: &LookupError) -> String {
     let message = error.to_string();
     for line in message.lines() {
+        if message.contains("building the MIR driver failed") {
+            return "the MIR driver does not build with this toolchain".to_string();
+        }
+
         let line = line.trim();
         let summary = line.contains("could not compile") || line.contains("aborting due to");
         if line.starts_with("error") && !summary {

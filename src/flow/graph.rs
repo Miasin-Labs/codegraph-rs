@@ -73,6 +73,9 @@ pub struct Block {
     /// What a merged straight-line run did, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<String>,
+    /// A call's own line (the block's `lines` also cover the statements before it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u32>,
     /// The project function a call block runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<Target>,

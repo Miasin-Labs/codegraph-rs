@@ -278,6 +278,7 @@ fn check_workspaces(
         let stderr = log_file.try_clone().map_err(|error| failed(&log, error))?;
         let mut command = cargo::command(
             toolchain,
+            project_root,
             workspace,
             driver_path,
             &dir.join("target").join(&name),

@@ -470,6 +470,10 @@ Detail: docs/architecture/mir-layer.md; evidence: docs/evidence.md#mir-layer.
   environment (else the trait method plus `impls`). `flow/tidy.rs` reads
   these; text heuristics only where a graph lacks them. A file in no cargo
   target is compiled on its own (`mir/probe.rs::standalone`).
+- **Callers from the compiler** (`mir/callers.rs`, store `calls` rows written
+  with each body): a dispatched call counts for every implementation, marked;
+  rows from a changed file are never answered, only named. Bump
+  `STORE_VERSION` when a row's meaning changes.
 
 ## Control-flow graphs (`codegraph flow`)
 

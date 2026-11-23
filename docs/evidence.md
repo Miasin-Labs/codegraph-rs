@@ -293,6 +293,15 @@ warm, 20 s cold. `#[cfg(test)]` functions, syntax-only before, are MIR.
 - C/C++ through `flow` (LLVM, tidied): the llama.cpp cases equal the Python's
   `ir_tidy(llvm_cfg(..))` but for the `invoke … to label %unreachable` fix
   (below); Waybar, which failed in Python, now builds.
+- Compiler callers (`codegraph mir callers`) vs the index's `codegraph
+  callers` on 31 random ers-rs functions (2026-11-23): 88 callers from the
+  compiler, 100 from the index, 71 in both. The 17 the index missed are real
+  calls (in `assert_eq!` arguments, closures, a `macro_rules!` body, another
+  workspace crate); the 29 only the index has are other functions of the same
+  name (`Filter::new` answered with `new`s of other types, every
+  `Default::default`). Before the driver recorded targets in other workspace
+  crates, a call from `ers_rs` into `ers_sync` was missing: 26,460 call rows,
+  31,189 after.
 - codeflow after the port: `cfg` on Rust 0.06–0.4 s (stored MIR), C/C++
   0.1–2 s (clang); 66 codeflow tests pass with codegraph as the only Rust/C
   backend.

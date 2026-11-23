@@ -12,8 +12,14 @@ use super::driver::Toolchain;
 
 /// `cargo +<toolchain>` in `workspace`, building in `target_dir` with the
 /// driver as `RUSTC_WORKSPACE_WRAPPER`.
+/// Cargo running the MIR driver for `project_root`: the driver records calls
+/// of functions defined under it, in whichever crate.
+/// The project root the driver keeps call targets under.
+pub(super) const ROOT_VAR: &str = "CODEGRAPH_MIR_ROOT";
+
 pub(super) fn command(
     toolchain: &Toolchain,
+    project_root: &Path,
     workspace: &Path,
     driver: &Path,
     target_dir: &Path,
@@ -23,6 +29,7 @@ pub(super) fn command(
         .arg(format!("+{}", toolchain.name))
         .current_dir(workspace)
         .env("RUSTC_WORKSPACE_WRAPPER", driver)
+        .env(ROOT_VAR, project_root)
         .env("CARGO_TARGET_DIR", target_dir)
         // A shared unit cache (patched cargo's `-Zunit-cache`) keys units by
         // `rustc -vV`, which two locally built toolchains can share while
