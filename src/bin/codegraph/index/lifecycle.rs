@@ -82,6 +82,7 @@ pub(crate) async fn cmd_init(path_arg: Option<&str>, force: bool, verbose: bool)
 
         super::super::projects::register_after_write(&project_path, false);
         let _ = codegraph::deps::trigger::after_project_indexed(&project_path);
+        super::super::mir::after_write(&project_path, true, false, true);
         super::external::resolve_external_after_write(
             &cg,
             ExternalScope::AllUnresolved,

@@ -15,10 +15,11 @@
 //! target that holds it, its bodies only), so an edit costs one crate's
 //! check, not a workspace's, and every other file stays answered.
 //!
-//! Opt-in and CLI-only, like the compiler layer: `codegraph mir sync` turns
-//! it on (creates the store); from then on the CLI's `index`/`sync` start a
-//! detached `codegraph mir sync` when Rust files changed. Never the MCP
-//! server, the watcher or the prompt hook. `CODEGRAPH_MIR=0` turns it off.
+//! On for every cargo project and CLI-only: `codegraph init`, `index` and
+//! `sync` start a detached `codegraph mir sync` (it returns at once when no
+//! input changed). Never the MCP server, the watcher or the prompt hook.
+//! `codegraph mir off` turns it off for a project, `CODEGRAPH_MIR=0`
+//! everywhere.
 //! It needs a nightly toolchain with the `rustc-dev` component
 //! (`CODEGRAPH_MIR_TOOLCHAIN`, else `rustc-master` or `nightly`); cargo
 //! builds in `.codegraph/mir/target` (and `probe-target`), never in the
@@ -58,15 +59,18 @@ pub fn mir_layer_allowed() -> bool {
     })
 }
 
-/// Whether the layer is on for the project: a `codegraph mir sync` ran (a
-/// store that only one-file refreshes filled does not turn on background
-/// syncs).
+/// `.codegraph/mir.off`: `codegraph mir off` turned the layer off for the
+/// project (`codegraph mir sync` turns it back on).
+pub fn off_marker(project_root: &Path) -> PathBuf {
+    crate::directory::get_codegraph_dir(project_root).join("mir.off")
+}
+
+/// Whether the layer is on for the project: every cargo project (a
+/// `Cargo.toml` at its root) unless `CODEGRAPH_MIR=0` or `codegraph mir off`.
 pub fn layer_enabled(project_root: &Path) -> bool {
     mir_layer_allowed()
-        && store::Store::open(project_root, false)
-            .ok()
-            .flatten()
-            .is_some_and(|store| store.meta(sync::SYNCED_AT_KEY).ok().flatten().is_some())
+        && !off_marker(project_root).exists()
+        && project_root.join("Cargo.toml").is_file()
 }
 
 /// Knobs of a sync or a probe.
@@ -106,8 +110,8 @@ impl MirOptions {
     }
 }
 
-/// Start `codegraph mir sync --quiet <root>` detached (the CLI's `index`
-/// and `sync` do when the layer is on and Rust files changed).
+/// Start `codegraph mir sync --quiet <root>` detached (the CLI's `init`,
+/// `index` and `sync` do when the layer is on and files changed).
 pub fn spawn_background_mir_sync(project_root: &Path) -> BackgroundSync {
     if crate::sync::background::background_disabled() {
         return BackgroundSync::Disabled;

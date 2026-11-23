@@ -14,6 +14,7 @@ use codegraph::mir::{
     layer_enabled,
     mir_dir,
     mir_layer_allowed,
+    off_marker,
     spawn_background_mir_sync,
 };
 use codegraph::sync::background::BackgroundSync;
@@ -107,6 +108,8 @@ fn cmd_sync(path: Option<&str>, quiet: bool, json: bool, force: bool, background
         }
         return;
     }
+    // An explicit sync turns the layer back on after `codegraph mir off`.
+    let _ = std::fs::remove_file(off_marker(&project_path));
     if background {
         let started = spawn_background_mir_sync(&project_path);
         if !quiet {
@@ -210,9 +213,9 @@ fn background_message(started: BackgroundSync) -> String {
     }
 }
 
-/// After `index`/`sync`: when the layer is on and Rust sources may have
-/// moved on, a detached `codegraph mir sync` brings it up to date (it
-/// returns at once when nothing changed).
+/// After `init`/`index`/`sync` of a cargo project: when files changed, a
+/// detached `codegraph mir sync` brings the layer up to date (it returns at
+/// once when no Rust file, manifest or toolchain changed).
 pub(crate) fn after_write(project_path: &Path, changed: bool, quiet: bool, verbose: bool) {
     if !changed || !layer_enabled(project_path) {
         return;
@@ -381,14 +384,17 @@ fn cmd_status(path: Option<&str>, json: bool) {
     let project_path = resolve_project_path(path);
     initialized_or_exit(&project_path, json);
     let store = match Store::open(&project_path, false) {
-        Ok(Some(store)) if mir_layer_allowed() => store,
+        Ok(Some(store)) if layer_enabled(&project_path) => store,
         Ok(_) => {
-            if json {
-                print_pretty(&json!({"enabled": false}));
+            let why = if layer_enabled(&project_path) {
+                "not built yet (`codegraph mir sync` builds it)"
             } else {
-                clack_log_info(
-                    "The MIR layer is off for this project (`codegraph mir sync` turns it on)",
-                );
+                "off for this project (`codegraph mir sync` turns it on)"
+            };
+            if json {
+                print_pretty(&json!({"enabled": false, "reason": why}));
+            } else {
+                clack_log_info(&format!("The MIR layer is {why}"));
             }
             return;
         }
@@ -434,15 +440,19 @@ fn cmd_status(path: Option<&str>, json: bool) {
 fn cmd_off(path: Option<&str>) {
     let project_path =
         resolve_writable_project_path(path).unwrap_or_else(|m| refuse_foreign_index(&m, false));
+    initialized_or_exit(&project_path, false);
     let dir = mir_dir(&project_path);
-    match std::fs::remove_dir_all(&dir) {
-        Ok(()) => clack_log_success(&format!("Removed {}", dir.display())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            clack_log_info("The MIR layer was not on for this project");
+    if let Err(error) = std::fs::write(off_marker(&project_path), "").and_then(|()| {
+        match std::fs::remove_dir_all(&dir) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            other => other,
         }
-        Err(error) => {
-            error_msg(&format!("Cannot remove {}: {error}", dir.display()));
-            process::exit(1);
-        }
+    }) {
+        error_msg(&format!("Cannot turn the MIR layer off: {error}"));
+        process::exit(1);
     }
+    clack_log_success(&format!(
+        "The MIR layer is off for this project (removed {}; `codegraph mir sync` turns it back on)",
+        dir.display()
+    ));
 }

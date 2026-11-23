@@ -1,6 +1,6 @@
 # The MIR layer
 
-`src/mir/`, `mir-driver/main.rs`, CLI `codegraph mir sync|show|status|off`.
+`src/mir/`, `mir-driver/main.rs`, CLI `codegraph mir sync|show|status|off`; `init`/`index`/`sync` start it.
 
 rustc's control-flow graph (MIR) of every Rust function, closure and async
 block in a project, stored next to the index and answered without compiling
@@ -67,12 +67,15 @@ elaboration and method resolution. codeflow's Rust graphs read it
   hash is the whole freshness story: no timestamps, no "probably fine".
 - **Never the project's `target/`.** The driver is a different rustc: in the
   project's build directory it would invalidate every unit.
-- **Opt-in and CLI-only.** `codegraph mir sync` turns the layer on (the store
-  then holds `synced_at`). From then on the CLI's `index`/`sync` start a
-  detached `codegraph mir sync` when Rust files changed. The MCP server, the
-  watcher and the prompt hook never run it. A store filled only by probes
-  (`mir show --file` in a project nobody synced) starts no background syncs.
-  `CODEGRAPH_MIR=0` turns the layer off.
+- **On for every cargo project, CLI-only.** `codegraph init`, `index` and
+  `sync` start a detached `codegraph mir sync` when the project root has a
+  `Cargo.toml` (`mir::layer_enabled`); a sync with no changed input returns
+  at once (`cached`). The MCP server, the watcher and the prompt hook never
+  run it; a file the watcher re-indexed is recompiled when asked for.
+  `codegraph mir off` deletes the store and writes `.codegraph/mir.off`
+  (no background syncs, no lookups) until `codegraph mir sync`;
+  `CODEGRAPH_MIR=0` turns the layer off everywhere. A project without a
+  toolchain that has `rustc-dev` gets a `noToolchain` sync and syntax graphs.
 - **Bounded.** Sync and probe run under `utils::run_bounded`
   (`CODEGRAPH_MIR_BUDGET_MS`, default 30 min; `CODEGRAPH_MIR_PROBE_BUDGET_MS`,
   default 10 min). At the deadline the whole process group is killed, and a

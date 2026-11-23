@@ -52,8 +52,8 @@ pub struct BodyLookup {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", tag = "reason", content = "detail")]
 pub enum LookupError {
-    /// The project has no MIR store (`codegraph mir sync` creates it), or
-    /// `CODEGRAPH_MIR=0`.
+    /// The project has no MIR store (`codegraph mir sync` creates it),
+    /// `codegraph mir off` or `CODEGRAPH_MIR=0`.
     Off,
     NotFound(String),
     /// Several bodies fit: each as `name  path:line`.
@@ -68,7 +68,7 @@ impl std::fmt::Display for LookupError {
         match self {
             LookupError::Off => write!(
                 f,
-                "the MIR layer is off for this project: run `codegraph mir sync`"
+                "the MIR layer is off for this project (`codegraph mir sync` turns it on)"
             ),
             LookupError::NotFound(why) | LookupError::Stale(why) => write!(f, "{why}"),
             LookupError::Ambiguous(candidates) => {
@@ -106,7 +106,7 @@ pub fn lookup(
             .map_err(|error| LookupError::NotFound(error.to_string()))?
             .ok_or(LookupError::Off)
     };
-    if !super::mir_layer_allowed() {
+    if !super::mir_layer_allowed() || super::off_marker(project_root).exists() {
         return Err(LookupError::Off);
     }
     let mut store = open()?;

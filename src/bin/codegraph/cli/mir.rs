@@ -5,8 +5,8 @@ use super::Subcommand;
 #[derive(Subcommand)]
 pub(crate) enum MirCommands {
     /// Check the workspace with the MIR driver and store every body's graph
-    /// (turns the layer on; later `index`/`sync` keep it current in the
-    /// background)
+    /// (`init`/`index`/`sync` start it in the background for every cargo
+    /// project; this runs it now, and turns the layer back on after `off`)
     Sync {
         #[arg(value_name = "path")]
         path: Option<String>,
@@ -55,7 +55,8 @@ pub(crate) enum MirCommands {
         #[arg(short = 'j', long)]
         json: bool,
     },
-    /// Turn the layer off for the project (deletes .codegraph/mir)
+    /// Turn the layer off for the project (deletes .codegraph/mir; no
+    /// background syncs until `codegraph mir sync`)
     Off {
         #[arg(value_name = "path")]
         path: Option<String>,

@@ -459,8 +459,9 @@ Detail: docs/architecture/mir-layer.md; evidence: docs/evidence.md#mir-layer.
   target` and `probe-target`, never the project's `target/`; it is built from
   `mir-driver/main.rs` (no dependencies) per toolchain stamp (the
   `librustc_driver` file, not `rustc -vV`).
-- **Opt-in and CLI-only** (`codegraph mir sync` turns it on; `index`/`sync`
-  then start a detached sync): never MCP, the watcher or the hook.
+- **On for every cargo project, CLI-only**: `init`/`index`/`sync` start a
+  detached `codegraph mir sync` (`mir::layer_enabled`); never MCP, the
+  watcher or the hook. `codegraph mir off` (`.codegraph/mir.off`) or
   `CODEGRAPH_MIR=0` turns it off.
 
 ## Bug finding (`codegraph analyze`)

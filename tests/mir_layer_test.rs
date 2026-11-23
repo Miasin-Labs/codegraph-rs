@@ -284,4 +284,17 @@ fn the_cli_syncs_and_shows_a_body_as_json() {
         serde_json::from_str(&run(&["mir", "status", "--json"])).unwrap();
     assert_eq!(status["files"], 2);
     assert_eq!(status["filesChanged"], 0);
+
+    // `mir off` removes the store and keeps the layer off until a sync.
+    run(&["mir", "off", "."]);
+    assert!(!root.join(".codegraph/mir").exists());
+    let status: serde_json::Value =
+        serde_json::from_str(&run(&["mir", "status", "--json"])).unwrap();
+    assert_eq!(status["enabled"], false);
+    let outcome: serde_json::Value =
+        serde_json::from_str(&run(&["mir", "sync", "--json", "."])).unwrap();
+    assert_eq!(outcome["status"]["status"], "ran", "{outcome}");
+    let status: serde_json::Value =
+        serde_json::from_str(&run(&["mir", "status", "--json"])).unwrap();
+    assert_eq!(status["enabled"], true);
 }
