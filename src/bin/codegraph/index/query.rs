@@ -7,7 +7,6 @@ use codegraph::sql::{SqlOptions, query};
 use super::{
     CodeGraph,
     IndexOptions,
-    OpenOptions,
     error_msg,
     is_initialized,
     process,
@@ -65,7 +64,7 @@ async fn sync_first(path_arg: Option<&str>) {
     let Ok(project_path) = resolve_writable_project_path(path_arg) else {
         return;
     };
-    let Ok(cg) = CodeGraph::open(&project_path, &OpenOptions::default()) else {
+    let Ok(cg) = CodeGraph::open(&project_path) else {
         return;
     };
     let options = IndexOptions {

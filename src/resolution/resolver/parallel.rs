@@ -47,12 +47,8 @@ pub(super) async fn resolve_all(
             tasks.spawn_blocking(move || {
                 let mut results = Vec::with_capacity(end - start);
                 for index in start..end {
-                    let resolved = engine::resolve_one(
-                        &refs[index],
-                        context.as_ref(),
-                        frameworks.as_slice(),
-                        context.as_ref(),
-                    );
+                    let resolved =
+                        engine::resolve_one(&refs[index], context.as_ref(), frameworks.as_slice());
                     results.push((index, resolved));
                 }
                 results

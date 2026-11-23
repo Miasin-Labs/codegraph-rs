@@ -190,8 +190,7 @@ its line) binds only inside the fns enclosing that line, and shadows the
 module's names there. `use std::fmt` + a project `fmt` elsewhere stays std's;
 a private free item is never reached from outside its module; exactly one
 target or nothing, and a scoped path gets no same-crate shape guess. The
-sequential and snapshot resolvers share one prefilter
-(`has_any_possible_match_by`).
+resolver's prefilter is `has_any_possible_match_by`.
 
 ## Rust dependency method names
 

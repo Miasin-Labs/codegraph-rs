@@ -2,8 +2,6 @@
 //!
 //! Schema versioning and migration support.
 
-use std::path::Path;
-
 use crate::db::connection::Db;
 use crate::error::Result;
 use crate::utils::now_ms;
@@ -295,64 +293,4 @@ pub fn run_migrations(db: &Db, from_version: u32) -> Result<()> {
         })?;
     }
     Ok(())
-}
-
-/// Check if the database needs migration.
-pub fn needs_migration(db: &Db) -> bool {
-    get_current_version(db) < CURRENT_SCHEMA_VERSION
-}
-
-/// Whether the database file at `db_path` is already at the current schema,
-/// checked through a read-only connection that can never start a migration.
-/// Unreadable or missing databases report `false`.
-pub fn database_schema_is_current(db_path: &Path) -> bool {
-    let Ok(conn) = rusqlite::Connection::open_with_flags(
-        db_path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    ) else {
-        return false;
-    };
-    conn.query_row("SELECT MAX(version) FROM schema_versions", [], |row| {
-        row.get::<_, Option<u32>>(0)
-    })
-    .ok()
-    .flatten()
-    .is_some_and(|version| version >= CURRENT_SCHEMA_VERSION)
-}
-
-/// Get list of pending migrations.
-pub fn get_pending_migrations(db: &Db) -> Vec<&'static Migration> {
-    let current = get_current_version(db);
-    let mut pending: Vec<&'static Migration> =
-        MIGRATIONS.iter().filter(|m| m.version > current).collect();
-    pending.sort_by_key(|m| m.version);
-    pending
-}
-
-/// One applied-migration record from `schema_versions`.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MigrationRecord {
-    pub version: u32,
-    pub applied_at: i64,
-    pub description: Option<String>,
-}
-
-/// Get migration history from database.
-pub fn get_migration_history(db: &Db) -> Result<Vec<MigrationRecord>> {
-    let mut stmt = db.conn().prepare_cached(
-        "SELECT version, applied_at, description FROM schema_versions ORDER BY version",
-    )?;
-    let rows = stmt.query_map([], |row| {
-        Ok(MigrationRecord {
-            version: row.get(0)?,
-            applied_at: row.get(1)?,
-            description: row.get(2)?,
-        })
-    })?;
-    let mut out = Vec::new();
-    for r in rows {
-        out.push(r?);
-    }
-    Ok(out)
 }

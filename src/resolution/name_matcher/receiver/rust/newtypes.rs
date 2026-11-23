@@ -21,7 +21,7 @@ use super::bindings::word_positions;
 use super::lookup::{RustType, resolve_type};
 use super::types::{matching_close, matching_paren, split_path, split_top_level, type_args};
 use super::variants::without_visibility;
-use super::{Inference, Origin, Value};
+use super::{Inference, Value};
 use crate::resolution::line_index::Lines;
 
 /// A well-known wrapper outside the project whose definition is
@@ -161,7 +161,7 @@ impl Inference<'_> {
         Some(Value::Written {
             text: field.to_string(),
             self_ty: Some(ty.clone()),
-            file: Origin::Project(declaration.file_path.clone()),
+            file: declaration.file_path.clone(),
         })
     }
 }

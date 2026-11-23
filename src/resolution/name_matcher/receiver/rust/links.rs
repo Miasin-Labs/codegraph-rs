@@ -26,7 +26,7 @@ use super::types::{
     strip_type_prefixes,
     type_args,
 };
-use super::{Inference, Origin, Value};
+use super::{Inference, Value};
 
 /// The toolchain's crates, whose generic wrappers (`Option<T>`, `Arc<T>`)
 /// can hand back a project type (see `adaptors`).
@@ -67,11 +67,8 @@ impl Inference<'_> {
             return Some(Value::Written {
                 text,
                 self_ty: Some(ty),
-                file: Origin::Project(file),
+                file,
             });
-        }
-        if let Some(value) = self.foreign_method_value(&ty, method) {
-            return Some(value);
         }
         let adapted = match &value {
             Value::Written { text, .. } => adapt(text, method),
@@ -157,58 +154,14 @@ impl Inference<'_> {
         };
         let ty = self.resolve(value)?;
         if !ty.is_project_type(self.context) {
-            return self.foreign_field_value(&ty, field);
+            return None;
         }
         let nodes = self.context.get_nodes_by_name(field);
         let declaration = ty.field(field, &nodes, self.reference, self.context)?;
         Some(Value::Written {
             text: declared_type(declaration, self.context)?,
             self_ty: Some(ty),
-            file: Origin::Project(declaration.file_path.clone()),
-        })
-    }
-
-    /// What `ty.method(..)` returns when `ty` is a type of a crate outside
-    /// the project whose graph the external pass reaches: the return type
-    /// that crate declares. `None` without such a graph (the in-project
-    /// pass), or when the crate has no one such method.
-    pub(super) fn foreign_method_value(&self, ty: &RustType, method: &str) -> Option<Value> {
-        let foreign = self.context.foreign_types()?;
-        let found = match ty.external_crate() {
-            Some(krate) => foreign.method_return(krate, ty.external_path(), method)?,
-            None => {
-                // `Vec::new()`: the prelude type, when the toolchain's graph
-                // is reachable.
-                let (krate, path) = ty.prelude_home(self.context)?;
-                let path: Vec<String> = path.iter().map(|part| part.to_string()).collect();
-                foreign.method_return(krate, &path, method)?
-            }
-        };
-        Some(Value::Written {
-            text: found.text,
-            self_ty: Some(ty.clone()),
-            file: Origin::Foreign {
-                krate: found.krate,
-                file: found.file,
-            },
-        })
-    }
-
-    /// The declared type of the public field `ty.field` of a crate outside
-    /// the project (see [`Self::foreign_method_value`]).
-    fn foreign_field_value(&self, ty: &RustType, field: &str) -> Option<Value> {
-        let krate = ty.external_crate()?;
-        let found = self
-            .context
-            .foreign_types()?
-            .field_type(krate, ty.external_path(), field)?;
-        Some(Value::Written {
-            text: found.text,
-            self_ty: Some(ty.clone()),
-            file: Origin::Foreign {
-                krate: found.krate,
-                file: found.file,
-            },
+            file: declaration.file_path.clone(),
         })
     }
 

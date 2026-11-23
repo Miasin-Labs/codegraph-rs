@@ -1,17 +1,6 @@
-use std::collections::HashSet;
-
 pub(in crate::resolution::resolver) use crate::utils::capitalize_first;
 
-pub(in crate::resolution::resolver) fn has_any_possible_match_in(
-    known: &HashSet<String>,
-    name: &str,
-) -> bool {
-    has_any_possible_match_by(|candidate| known.contains(candidate), name)
-}
-
-/// Whether any node could answer `name`, by the names `known` holds. The
-/// sequential resolver and the parallel snapshot share this one rule, so a
-/// reference is never filtered by one and resolved by the other.
+/// Whether any node could answer `name`, by the names `known` holds.
 pub(in crate::resolution::resolver) fn has_any_possible_match_by(
     known: impl Fn(&str) -> bool,
     name: &str,

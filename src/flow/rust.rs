@@ -5,7 +5,7 @@ use std::path::Path;
 use super::graph::{Call, FlowGraph};
 use super::tidy::tidy;
 use super::{FlowError, FlowOptions, syntax};
-use crate::codegraph::{CodeGraph, OpenOptions};
+use crate::codegraph::CodeGraph;
 use crate::mir::query::{LookupError, Selector, lookup};
 
 /// `relative`'s function `selector` from the MIR layer. A name the compiler's paths do not match is
@@ -127,7 +127,7 @@ fn build_error(error: &LookupError) -> String {
 /// The definitions in `relative` that `name` (`f`, `Type::f`, `Trait::f`) matches, from the
 /// index: `(line, qualified name)`.
 fn definition_lines(project_root: &Path, relative: &str, name: &str) -> Vec<(u32, String)> {
-    let Ok(cg) = CodeGraph::open(project_root, &OpenOptions::default()) else {
+    let Ok(cg) = CodeGraph::open(project_root) else {
         return Vec::new();
     };
     let last = name.rsplit("::").next().unwrap_or(name);

@@ -5,8 +5,7 @@ mod imports;
 mod metadata;
 mod nodes;
 
-use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashSet;
+use std::cell::{OnceCell, RefCell};
 use std::sync::{Arc, LazyLock};
 
 use super::cache::resolve_cache_limit;
@@ -40,10 +39,7 @@ pub struct ResolverContext {
     pub(super) name_cache: RefCell<LRUCache<String, Vec<Node>>>,
     pub(super) lower_name_cache: RefCell<LRUCache<String, Vec<Node>>>,
     pub(super) qualified_name_cache: RefCell<LRUCache<String, Vec<Node>>>,
-    pub(super) known_names: RefCell<Option<HashSet<String>>>,
-    pub(super) known_files: RefCell<Option<HashSet<String>>>,
     pub(super) files_list: RefCell<Option<std::sync::Arc<Vec<String>>>>,
-    pub(super) caches_warmed: Cell<bool>,
     pub(super) project_aliases: OnceCell<Option<AliasMap>>,
     pub(super) go_module: OnceCell<Option<GoModule>>,
     pub(super) workspace_packages: OnceCell<Option<WorkspacePackages>>,
@@ -106,10 +102,7 @@ impl ResolverContext {
             name_cache: RefCell::new(LRUCache::new(limit)),
             lower_name_cache: RefCell::new(LRUCache::new(limit)),
             qualified_name_cache: RefCell::new(LRUCache::new(limit)),
-            known_names: RefCell::new(None),
-            known_files: RefCell::new(None),
             files_list: RefCell::new(None),
-            caches_warmed: Cell::new(false),
             project_aliases: OnceCell::new(),
             go_module: OnceCell::new(),
             workspace_packages: OnceCell::new(),
@@ -128,19 +121,8 @@ impl ResolverContext {
         self.name_cache.borrow_mut().clear();
         self.lower_name_cache.borrow_mut().clear();
         self.qualified_name_cache.borrow_mut().clear();
-        *self.known_names.borrow_mut() = None;
-        *self.known_files.borrow_mut() = None;
         *self.files_list.borrow_mut() = None;
         *self.rust_dependency_api.borrow_mut() = None;
-        self.caches_warmed.set(false);
-    }
-
-    /// `this.knownNames?.has(name)` — false when the cache isn't warmed.
-    pub(super) fn known_has(&self, name: &str) -> bool {
-        self.known_names
-            .borrow()
-            .as_ref()
-            .is_some_and(|names| names.contains(name))
     }
 }
 

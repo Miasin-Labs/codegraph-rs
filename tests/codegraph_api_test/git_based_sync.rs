@@ -66,11 +66,6 @@ mod git_based_sync {
         // The file is still untracked in git, but now lives in the DB.
         assert!(search_count(&cg, "newFunc") > 0);
 
-        // status must not keep flagging it as a pending addition...
-        let changes = cg.get_changed_files().unwrap();
-        assert!(!changes.added.iter().any(|i: &String| i == "src/new.ts"));
-        assert!(!changes.modified.iter().any(|i: &String| i == "src/new.ts"));
-
         // ...and a second sync must be a no-op for it.
         let second = cg.sync(&IndexOptions::default()).await.unwrap();
         assert_eq!(second.files_added, 0);
@@ -88,9 +83,6 @@ mod git_based_sync {
 
         // Modify the still-untracked file.
         write(&file_path, "export function renamedFunc() { return 7; }");
-
-        let changes = cg.get_changed_files().unwrap();
-        assert!(changes.modified.iter().any(|i: &String| i == "src/new.ts"));
 
         let result = cg.sync(&IndexOptions::default()).await.unwrap();
         assert_eq!(result.files_modified, 1);
@@ -203,8 +195,8 @@ mod git_based_sync {
         let status = git_stdout(dir.path(), &["status", "--porcelain"]);
         assert!(!status.contains("src/index.ts"));
 
-        let changes = cg.get_changed_files().unwrap();
-        assert!(changes.modified.iter().any(|i: &String| i == "src/index.ts"));
+        let result = cg.sync(&IndexOptions::default()).await.unwrap();
+        assert_eq!(result.files_modified, 1);
     }
 
     // =========================================================================
@@ -255,14 +247,13 @@ mod git_based_sync {
             "export function appFn() { return 'app v2'; }",
         );
 
-        let changes = cg.get_changed_files().unwrap();
-        assert!(
-            changes.modified.iter().any(|i: &String| i == "src/index.ts"),
-            "subdir project edit must be reported project-relative: {changes:?}"
-        );
-
         let result = cg.sync(&IndexOptions::default()).await.unwrap();
         assert_eq!(result.files_modified, 1);
+        assert_eq!(
+            result.changed_file_paths.as_deref(),
+            Some(&["src/index.ts".to_string()][..]),
+            "a subdir project's edit is reported project-relative"
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -278,10 +269,11 @@ mod git_based_sync {
             "export function serverFn() { return 'server v2'; }",
         );
 
-        let changes = cg.get_changed_files().unwrap();
-        assert!(
-            changes.added.is_empty() && changes.modified.is_empty() && changes.removed.is_empty(),
-            "a sibling package edit must not count as the subdir project's change: {changes:?}"
+        let result = cg.sync(&IndexOptions::default()).await.unwrap();
+        assert_eq!(
+            (result.files_added, result.files_modified, result.files_removed),
+            (0, 0, 0),
+            "a sibling package edit must not count as the subdir project's change"
         );
     }
 }

@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::Path;
 
 use codegraph::{CodeGraph, IndexOptions};
 
@@ -16,8 +17,22 @@ const HANDWRITTEN_WORKFLOW: &str = r#"package payroll
 func BuildPayslip() error { return nil }
 "#;
 
+/// The paths whose `files.generated` verdict is set, in path order.
+fn generated_paths(root: &Path) -> Vec<String> {
+    let connection = rusqlite::Connection::open(root.join(".codegraph").join("codegraph.db"))
+        .expect("open database");
+    let mut statement = connection
+        .prepare("SELECT path FROM files WHERE generated = 1 ORDER BY path")
+        .expect("prepare");
+    statement
+        .query_map([], |row| row.get(0))
+        .expect("query")
+        .map(|path| path.expect("row"))
+        .collect()
+}
+
 #[tokio::test(flavor = "current_thread")]
-async fn generated_metadata_persists_and_unions_with_path_fallback() {
+async fn index_persists_header_and_path_generated_verdicts() {
     let dir = tempfile::tempdir().expect("tempdir");
     fs::write(dir.path().join("payroll.go"), GENERATED_PAYROLL).expect("write generated");
     fs::write(dir.path().join("workflow.go"), HANDWRITTEN_WORKFLOW).expect("write handwritten");
@@ -31,45 +46,7 @@ async fn generated_metadata_persists_and_unions_with_path_fallback() {
     let indexed = cg.index_all(&IndexOptions::default()).await.expect("index");
     assert!(indexed.success, "index errors: {:?}", indexed.errors);
 
-    let mut candidates = vec![
-        "payroll.go".to_string(),
-        "workflow.go".to_string(),
-        "payroll.pb.go".to_string(),
-    ];
-    candidates.extend((0..600).map(|index| format!("missing/{index}.go")));
-    let generated = cg.generated_file_predicate(&candidates).expect("predicate");
-    assert!(generated.is_generated("payroll.go"));
-    assert!(generated.is_generated("payroll.pb.go"));
-    assert!(!generated.is_generated("workflow.go"));
-    assert_eq!(cg.get_generated_file_count().expect("count"), 2);
-
-    let fallback = cg
-        .generated_file_predicate(&[])
-        .expect("fallback predicate");
-    assert!(fallback.is_generated("some/other/tx.pb.go"));
-    assert!(!fallback.is_generated("some/other/keeper.go"));
-
-    let persisted: i64 =
-        rusqlite::Connection::open(dir.path().join(".codegraph").join("codegraph.db"))
-            .expect("open database")
-            .query_row(
-                "SELECT generated FROM files WHERE path = 'payroll.go'",
-                [],
-                |row| row.get(0),
-            )
-            .expect("persisted flag");
-    assert_eq!(persisted, 1);
-
-    let connection = rusqlite::Connection::open(dir.path().join(".codegraph").join("codegraph.db"))
-        .expect("open database for legacy simulation");
-    connection
-        .execute("UPDATE files SET generated = 0", [])
-        .expect("simulate un-backfilled v9 rows");
-    let unbackfilled = cg
-        .generated_file_predicate(&candidates)
-        .expect("unbackfilled predicate");
-    assert!(unbackfilled.is_generated("payroll.pb.go"));
-    assert!(!unbackfilled.is_generated("payroll.go"));
+    assert_eq!(generated_paths(dir.path()), ["payroll.go", "payroll.pb.go"]);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -81,11 +58,11 @@ async fn sync_clears_and_restores_the_header_verdict() {
 
     fs::write(dir.path().join("payroll.go"), HANDWRITTEN_WORKFLOW).expect("remove banner");
     cg.sync(&IndexOptions::default()).await.expect("sync clear");
-    assert_eq!(cg.get_generated_file_count().expect("cleared count"), 0);
+    assert!(generated_paths(dir.path()).is_empty());
 
     fs::write(dir.path().join("payroll.go"), GENERATED_PAYROLL).expect("restore banner");
     cg.sync(&IndexOptions::default())
         .await
         .expect("sync restore");
-    assert_eq!(cg.get_generated_file_count().expect("restored count"), 1);
+    assert_eq!(generated_paths(dir.path()), ["payroll.go"]);
 }

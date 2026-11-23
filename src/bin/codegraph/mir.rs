@@ -18,7 +18,6 @@ use codegraph::sync::background::BackgroundSync;
 
 use super::{
     MirCommands,
-    OpenOptions,
     clack_intro,
     clack_log_info,
     clack_log_success,
@@ -65,7 +64,7 @@ fn initialized_or_exit(project_path: &Path, quiet: bool) {
 
 /// The project's Rust files, from the index.
 fn rust_files(project_path: &Path) -> Result<Vec<String>, String> {
-    let cg = CodeGraph::open(project_path, &OpenOptions::default()).map_err(|e| e.to_string())?;
+    let cg = CodeGraph::open(project_path).map_err(|e| e.to_string())?;
     let files = cg.rust_files().map_err(|e| e.to_string());
     cg.close();
     files

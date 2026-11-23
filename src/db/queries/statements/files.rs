@@ -1,9 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-use super::rows::{file_from_row, placeholders};
-use super::{QueryBuilder, SQLITE_PARAM_CHUNK_SIZE};
+use super::QueryBuilder;
+use super::rows::file_from_row;
 use crate::error::Result;
-use crate::extraction::{GeneratedFilePredicate, GenerationStatus};
+use crate::extraction::GenerationStatus;
 use crate::types::{FileRecord, Language};
 
 impl QueryBuilder {
@@ -80,44 +80,6 @@ impl QueryBuilder {
         Ok(())
     }
 
-    /// Build a generated-file predicate over only the supplied candidate paths.
-    pub fn generated_file_predicate(
-        &self,
-        file_paths: &[String],
-    ) -> Result<GeneratedFilePredicate> {
-        let unique: HashSet<&str> = file_paths.iter().map(String::as_str).collect();
-        let mut found = HashSet::new();
-        for chunk in unique
-            .iter()
-            .copied()
-            .collect::<Vec<_>>()
-            .chunks(SQLITE_PARAM_CHUNK_SIZE)
-        {
-            let sql = format!(
-                "SELECT path FROM files WHERE generated = 1 AND path IN ({})",
-                placeholders(chunk.len())
-            );
-            let mut stmt = self.db.conn().prepare(&sql)?;
-            let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
-                row.get::<_, String>(0)
-            })?;
-            for row in rows {
-                found.insert(row?);
-            }
-        }
-        Ok(GeneratedFilePredicate::new(found))
-    }
-
-    /// Count files whose persisted source metadata marks them generated.
-    pub fn count_generated_files(&self) -> Result<i64> {
-        let count = self.db.conn().query_row(
-            "SELECT COUNT(*) FROM files WHERE generated = 1",
-            [],
-            |row| row.get::<_, i64>(0),
-        )?;
-        Ok(count)
-    }
-
     /// Delete a file record and its nodes.
     pub fn delete_file(&self, file_path: &str) -> Result<()> {
         self.db.transaction(|| {
@@ -186,22 +148,6 @@ impl QueryBuilder {
         rows.map(|r| r.map_err(Into::into)).collect()
     }
 
-    /// Return files with non-containment edges into any node in `file_path`.
-    pub fn get_dependent_file_paths(&self, file_path: &str) -> Result<Vec<String>> {
-        let mut stmt = self.db.conn().prepare_cached(
-            "SELECT DISTINCT source.file_path
-             FROM edges
-             JOIN nodes AS target ON target.id = edges.target
-             JOIN nodes AS source ON source.id = edges.source
-             WHERE target.file_path = ?
-               AND edges.kind != 'contains'
-               AND source.file_path != ?
-             ORDER BY source.file_path",
-        )?;
-        let rows = stmt.query_map([file_path, file_path], |row| row.get::<_, String>(0))?;
-        rows.map(|row| row.map_err(Into::into)).collect()
-    }
-
     /// Languages present in the tracked file table. Synthesis uses this one
     /// indexed query to skip whole-graph passes whose result must be empty.
     pub fn get_distinct_file_languages(&self) -> Result<HashSet<String>> {
@@ -220,22 +166,5 @@ impl QueryBuilder {
             .db
             .conn()
             .query_row("SELECT MAX(indexed_at) FROM files", [], |row| row.get(0))?)
-    }
-
-    /// Get files that need re-indexing (hash changed).
-    pub fn get_stale_files(
-        &self,
-        current_hashes: &HashMap<String, String>,
-    ) -> Result<Vec<FileRecord>> {
-        let files = self.get_all_files()?;
-        Ok(files
-            .into_iter()
-            .filter(|f| {
-                current_hashes
-                    .get(&f.path)
-                    .map(|h| !h.is_empty() && h != &f.content_hash)
-                    .unwrap_or(false)
-            })
-            .collect())
     }
 }

@@ -4,16 +4,23 @@ use std::path::Path;
 
 use tokio_util::sync::CancellationToken;
 
-use super::parse::{FILE_IO_BATCH_SIZE, parse_batch};
+use super::parse::{
+    BatchItem,
+    BatchOutcome,
+    FILE_IO_BATCH_SIZE,
+    extraction_error_result,
+    parse_batch,
+};
 use super::pipeline::ExtractionOrchestrator;
-use super::progress::{ChangedFiles, FileStats, IndexPhase, IndexProgress, SyncResult, emit};
+use super::progress::{FileStats, IndexPhase, IndexProgress, SyncResult, emit};
 use super::reconcile::{restore_unresolved_refs_for_removed_targets, restored_reference_names};
 use super::scan::scan_directory_with_config;
 use super::store::hash_content;
 use crate::db::QueryBuilder;
 use crate::error::{Result, log_debug};
+use crate::extraction::grammars::detect_language_with_overrides;
 use crate::project_config::ProjectConfig;
-use crate::types::FileRecord;
+use crate::types::{ExtractionResult, FileRecord};
 use crate::utils::now_ms;
 
 // =============================================================================
@@ -271,16 +278,34 @@ impl<'a> ExtractionOrchestrator<'a> {
         })
     }
 
-    /// Get files that have changed since last index.
-    /// Uses filesystem-vs-DB state rather than git status so clean-tree changes
-    /// from pull/checkout/merge are still reported as stale.
-    pub fn get_changed_files(&self) -> Result<ChangedFiles> {
-        let diff =
-            diff_filesystem_against_index(&self.root_dir, self.queries, &self.project_config)?;
-        Ok(ChangedFiles {
-            added: diff.added,
-            modified: diff.modified,
-            removed: diff.removed,
-        })
+    fn persist_batch_item(&self, item: BatchItem) -> Result<ExtractionResult> {
+        match item.outcome {
+            BatchOutcome::ReadError(failure) => {
+                let code = failure.code();
+                let message = failure.extraction_message();
+                Ok(extraction_error_result(message, &item.file_path, code))
+            }
+            BatchOutcome::Parsed {
+                content,
+                stats,
+                result,
+            } => {
+                let language = detect_language_with_overrides(
+                    &item.file_path,
+                    Some(&content),
+                    self.project_config.extension_overrides(),
+                );
+                if !result.nodes.is_empty() || result.errors.is_empty() {
+                    self.store_extraction_result(
+                        &item.file_path,
+                        &content,
+                        language,
+                        &stats,
+                        &result,
+                    )?;
+                }
+                Ok(result)
+            }
+        }
     }
 }

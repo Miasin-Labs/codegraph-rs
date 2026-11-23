@@ -5,7 +5,7 @@
 
 use super::lookup::resolve_type;
 use super::types::{matching_paren, split_top_level};
-use super::{Inference, Origin, Value};
+use super::{Inference, Value};
 use crate::resolution::line_index::Lines;
 use crate::types::{Language, NodeKind};
 
@@ -65,7 +65,7 @@ impl Inference<'_> {
         Some(Value::Written {
             text,
             self_ty,
-            file: Origin::Project(declaration.file_path.clone()),
+            file: declaration.file_path.clone(),
         })
     }
 }

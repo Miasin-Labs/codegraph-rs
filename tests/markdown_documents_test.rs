@@ -101,7 +101,7 @@ async fn fixture() -> (tempfile::TempDir, std::path::PathBuf) {
 #[tokio::test(flavor = "current_thread")]
 async fn documents_link_rfcs_sections_and_features() {
     let (_temp, root) = fixture().await;
-    let cg = CodeGraph::open_sync(&root).unwrap();
+    let cg = CodeGraph::open(&root).unwrap();
 
     // RFC 1327's Summary cites RFC 1238 by number.
     let rfc1238 = node(&cg, "RFC 1238", NodeKind::Module);
@@ -154,7 +154,7 @@ async fn editing_a_cited_document_relinks_it_on_sync() {
         "text/1238-nonparametric-dropck.md",
         &DROPCK.replace("# Detailed design\n", "# Detailed design\n\nMore.\n"),
     );
-    let cg = CodeGraph::open_sync(&root).unwrap();
+    let cg = CodeGraph::open(&root).unwrap();
     cg.sync(&IndexOptions::default()).await.unwrap();
     let rule = node(&cg, "Changes to the Drop-Check Rule", NodeKind::Section);
     assert_eq!(rule.start_line, 12);

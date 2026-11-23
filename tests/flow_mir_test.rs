@@ -101,6 +101,34 @@ fn labels(graph: &FlowGraph) -> String {
         .join(" | ")
 }
 
+/// The `mir_calls` rows of the project at `root` as (caller, line, target,
+/// dispatch, path), in file and line order.
+fn mir_calls(root: &Path) -> Vec<(String, u64, String, Option<String>, String)> {
+    // The SQL surface reads an index; the fixture has only the MIR store.
+    if !codegraph::is_initialized(root) {
+        codegraph::CodeGraph::init_sync(root).unwrap();
+    }
+    let rows = codegraph::sql::query(
+        root,
+        "SELECT caller, line, target, dispatch, path FROM mir_calls ORDER BY path, line, target",
+        &codegraph::sql::SqlOptions::default(),
+    )
+    .unwrap();
+    let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_string();
+    rows.rows
+        .iter()
+        .map(|row| {
+            (
+                text(&row[0]),
+                row[1].as_u64().unwrap(),
+                text(&row[2]),
+                row[3].as_str().map(str::to_string),
+                text(&row[4]),
+            )
+        })
+        .collect()
+}
+
 #[test]
 fn rust_graphs_come_from_the_compiler_in_source_terms() {
     let Some(options) = options() else { return };
@@ -146,46 +174,32 @@ fn rust_graphs_come_from_the_compiler_in_source_terms() {
         "{impls:?}"
     );
 
-    // Callers as rustc resolved the calls: `total` calls `Square::area`
-    // directly and, through `dyn Shape`, maybe; `Circle::area` only maybe.
-    let line_of = |needle: &str| LIB.lines().position(|l| l.contains(needle)).unwrap() as u32 + 1;
-    let square_area = line_of("self.0 * self.0");
-    let found = codegraph::mir::callers::callers(
-        &root,
-        "src/lib.rs",
-        &Selector::Line(square_area, None),
-        &options.mir,
-        true,
-        2,
-    )
-    .unwrap();
-    let rows: Vec<(String, u32, Option<String>)> = found
-        .callers
-        .iter()
-        .map(|c| {
-            (
-                c.name.rsplit("::").next().unwrap().to_string(),
-                c.line,
-                c.dispatch.clone(),
-            )
+    // The compiler's call rows (the `mir_calls` view): `total` calls
+    // `Square::area` directly and, through `dyn Shape`, maybe; the test
+    // calls `total`.
+    let line_of = |needle: &str| LIB.lines().position(|l| l.contains(needle)).unwrap() as u64 + 1;
+    let rows = mir_calls(&root);
+    let calls_square_area = |line: u64, dispatch: Option<&str>| {
+        rows.iter().any(|row| {
+            row.0.ends_with("::total")
+                && row.1 == line
+                && row.2.contains("Square")
+                && row.2.ends_with("area")
+                && row.3.as_deref() == dispatch
         })
-        .collect();
+    };
     assert!(
-        rows.contains(&("total".into(), line_of("square.area()"), None)),
+        calls_square_area(line_of("square.area()"), None),
         "{rows:?}"
     );
     assert!(
-        rows.contains(&("total".into(), line_of("shape.area()"), Some("dyn".into()))),
+        calls_square_area(line_of("shape.area()"), Some("dyn")),
         "{rows:?}"
     );
-    // Two levels: the test calls `total`.
     assert!(
-        found
-            .callers
-            .iter()
-            .any(|c| c.name.ends_with("tests::totals")),
-        "{:?}",
-        found.callers
+        rows.iter()
+            .any(|row| row.0.ends_with("tests::totals") && row.2.ends_with("::total")),
+        "{rows:?}"
     );
 
     // The test by its own line, not the closure `#[test]` wraps it in.
@@ -232,25 +246,29 @@ fn a_call_into_another_workspace_crate_is_a_caller() {
     let files = vec!["core/src/lib.rs".to_string(), "app/src/lib.rs".to_string()];
     let outcome = sync(root, &files, &options.mir);
     assert_eq!(outcome.status, SyncStatus::Ran, "{outcome:#?}");
-    let found = codegraph::mir::callers::callers(
-        root,
-        "core/src/lib.rs",
-        &Selector::Name("double".into()),
-        &options.mir,
-        false,
-        1,
-    )
-    .unwrap();
-    let callers: Vec<(&str, &str, u32)> = found
-        .callers
-        .iter()
-        .map(|c| (c.name.as_str(), c.file_path.as_str(), c.line))
+    let callers: Vec<(String, String, u64)> = mir_calls(root)
+        .into_iter()
+        .filter(|row| row.2 == "core_fx::double")
+        .map(|row| (row.0, row.4, row.1))
         .collect();
     assert_eq!(
         callers,
         [
-            ("app_fx::quadruple", "app/src/lib.rs", 2),
-            ("app_fx::sextuple", "app/src/lib.rs", 6)
+            (
+                "app_fx::quadruple".to_string(),
+                "app/src/lib.rs".to_string(),
+                2
+            ),
+            (
+                "app_fx::quadruple".to_string(),
+                "app/src/lib.rs".to_string(),
+                2
+            ),
+            (
+                "app_fx::sextuple".to_string(),
+                "app/src/lib.rs".to_string(),
+                6
+            )
         ],
         "{callers:?}"
     );

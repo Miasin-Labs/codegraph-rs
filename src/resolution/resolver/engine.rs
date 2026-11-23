@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use super::snapshot::SnapshotContext;
 use crate::resolution::import_resolver::{resolve_jvm_import, resolve_via_import};
 use crate::resolution::types::{
     FrameworkResolver,
@@ -13,13 +14,6 @@ use crate::resolution::types::{
 use crate::resolution::{alias_binding, call_target, name_matcher, php_functions, python_super};
 use crate::types::{EdgeKind, Language, NodeKind};
 
-pub(super) trait ResolutionPolicy {
-    fn is_built_in_or_external(&self, reference: &UnresolvedRef) -> bool;
-    fn has_any_possible_match(&self, name: &str) -> bool;
-    fn has_any_possible_match_ci(&self, name: &str) -> bool;
-    fn matches_any_import(&self, reference: &UnresolvedRef) -> bool;
-}
-
 /// Resolve one reference, then forward calls that landed on an alias binding
 /// to the symbol the alias names (see [`crate::resolution::alias_binding`]).
 ///
@@ -27,16 +21,12 @@ pub(super) trait ResolutionPolicy {
 /// the truth: the real function then reports zero callers even though the edge
 /// was built. The hop is applied here rather than inside each strategy because
 /// every strategy can produce such a target - import, name-match, or framework.
-pub(super) fn resolve_one<P>(
+pub(super) fn resolve_one(
     reference: &UnresolvedRef,
-    context: &dyn ResolutionContext,
+    context: &SnapshotContext,
     frameworks: &[Box<dyn FrameworkResolver>],
-    policy: &P,
-) -> Option<ResolvedRef>
-where
-    P: ResolutionPolicy + ?Sized,
-{
-    let resolved = resolve_one_strategies(reference, context, frameworks, policy)?;
+) -> Option<ResolvedRef> {
+    let resolved = resolve_one_strategies(reference, context, frameworks)?;
     if reference.reference_kind != EdgeKind::Calls {
         return Some(resolved);
     }
@@ -61,8 +51,7 @@ where
         .reference_name
         .rsplit_once('.')
         .map(|(_, member)| member);
-    let Some(forwarded) = alias_binding::resolve_alias_binding(&target, member_name, context)
-    else {
+    let Some(forwarded) = alias_binding::resolve_alias_binding(target, member_name, context) else {
         return Some(resolved);
     };
     if forwarded.id == resolved.target_node_id {
@@ -76,15 +65,11 @@ where
     })
 }
 
-fn resolve_one_strategies<P>(
+fn resolve_one_strategies(
     reference: &UnresolvedRef,
-    context: &dyn ResolutionContext,
+    context: &SnapshotContext,
     frameworks: &[Box<dyn FrameworkResolver>],
-    policy: &P,
-) -> Option<ResolvedRef>
-where
-    P: ResolutionPolicy + ?Sized,
-{
+) -> Option<ResolvedRef> {
     // Before the built-in filter: a base's `close` is not `IO.close`.
     if let Some(call) = python_super::super_call(reference, context) {
         return call.map(|method| ResolvedRef {
@@ -99,7 +84,7 @@ where
     if let Some(access) = name_matcher::match_php_access(reference, context) {
         return access;
     }
-    if policy.is_built_in_or_external(reference) {
+    if context.is_built_in_or_external(reference) {
         return None;
     }
 
@@ -123,10 +108,10 @@ where
     } else {
         &reference.reference_name
     };
-    if !policy.has_any_possible_match(existence_name)
+    if !context.has_any_possible_match(existence_name)
         && !(reference.language == Language::Apex
-            && policy.has_any_possible_match_ci(&reference.reference_name))
-        && !policy.matches_any_import(reference)
+            && context.has_any_possible_match_ci(&reference.reference_name))
+        && !context.matches_any_import(reference)
         && !frameworks
             .iter()
             .any(|f| f.claims_reference(&reference.reference_name))

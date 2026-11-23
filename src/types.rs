@@ -451,8 +451,6 @@ pub enum Visibility {
 pub enum Provenance {
     #[serde(rename = "tree-sitter")]
     TreeSitter,
-    #[serde(rename = "scip")]
-    Scip,
     #[serde(rename = "heuristic")]
     Heuristic,
 }
@@ -461,7 +459,6 @@ impl Provenance {
     pub fn as_str(&self) -> &'static str {
         match self {
             Provenance::TreeSitter => "tree-sitter",
-            Provenance::Scip => "scip",
             Provenance::Heuristic => "heuristic",
         }
     }
@@ -472,7 +469,6 @@ impl FromStr for Provenance {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "tree-sitter" => Ok(Provenance::TreeSitter),
-            "scip" => Ok(Provenance::Scip),
             "heuristic" => Ok(Provenance::Heuristic),
             other => Err(format!("unknown provenance: {other}")),
         }
@@ -707,13 +703,6 @@ pub struct Edge {
     pub provenance: Option<Provenance>,
 }
 
-/// The resolution confidence at and above which an edge is not a guess: a
-/// sole candidate, a typed receiver, a qualified or imported name, a
-/// framework rule, the compiler. Below it the edge is a pick among
-/// same-named candidates (0.7 near, 0.4 far), a word-overlap or fuzzy
-/// match, or crosses languages.
-pub const SURE_CONFIDENCE: f64 = 0.9;
-
 impl Edge {
     pub fn new(source: impl Into<String>, target: impl Into<String>, kind: EdgeKind) -> Self {
         Edge {
@@ -725,17 +714,6 @@ impl Edge {
             column: None,
             provenance: None,
         }
-    }
-
-    /// The confidence and strategy (`resolvedBy`) of a resolution below
-    /// [`SURE_CONFIDENCE`].
-    pub fn guess(&self) -> Option<(f64, Option<&str>)> {
-        let metadata = self.metadata.as_ref()?;
-        let confidence = metadata.get("confidence")?.as_f64()?;
-        let resolved_by = metadata
-            .get("resolvedBy")
-            .and_then(serde_json::Value::as_str);
-        (confidence < SURE_CONFIDENCE).then_some((confidence, resolved_by))
     }
 }
 
@@ -839,160 +817,6 @@ pub struct UnresolvedReference {
 }
 
 // =============================================================================
-// Query Types
-// =============================================================================
-
-/// Retrieval confidence for context-style queries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Confidence {
-    High,
-    Low,
-}
-
-/// A subgraph containing a subset of the knowledge graph.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Subgraph {
-    /// Nodes in this subgraph, keyed by node ID
-    pub nodes: HashMap<String, Node>,
-    /// Edges in this subgraph
-    pub edges: Vec<Edge>,
-    /// Root node IDs (entry points)
-    pub roots: Vec<String>,
-    /// Retrieval confidence for context-style queries. `Low` means the query
-    /// resolved only to isolated common-word matches — callers should surface
-    /// an honest handoff rather than present results as comprehensive.
-    /// `None` for graph traversals that don't run the search-ranking path.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub confidence: Option<Confidence>,
-}
-
-/// Direction of traversal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Direction {
-    Outgoing,
-    Incoming,
-    Both,
-}
-
-/// Options for graph traversal.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TraversalOptions {
-    /// Maximum depth to traverse (default: unlimited)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_depth: Option<u32>,
-    /// Edge types to follow (default: all)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub edge_kinds: Option<Vec<EdgeKind>>,
-    /// Node types to include (default: all)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub node_kinds: Option<Vec<NodeKind>>,
-    /// Direction of traversal
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub direction: Option<Direction>,
-    /// Maximum nodes to return
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub limit: Option<usize>,
-    /// Whether to include the starting node
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub include_start: Option<bool>,
-}
-
-/// Options for searching the graph.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SearchOptions {
-    /// Node types to search
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub kinds: Option<Vec<NodeKind>>,
-    /// Languages to include
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub languages: Option<Vec<Language>>,
-    /// File path patterns to include
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub include_patterns: Option<Vec<String>>,
-    /// File path patterns to exclude
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub exclude_patterns: Option<Vec<String>>,
-    /// Maximum results to return
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub limit: Option<usize>,
-    /// Offset for pagination
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub offset: Option<usize>,
-    /// Whether search is case-sensitive
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub case_sensitive: Option<bool>,
-}
-
-/// A search result with relevance scoring.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SearchResult {
-    /// Matching node
-    pub node: Node,
-    /// Relevance score (0-1)
-    pub score: f64,
-    /// Matched text snippets for highlighting
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub highlights: Option<Vec<String>>,
-}
-
-// =============================================================================
-// Context Types
-// =============================================================================
-
-/// A node + edge pair used for incoming/outgoing reference lists.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NodeRef {
-    pub node: Node,
-    pub edge: Edge,
-}
-
-/// Context information for code understanding.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Context {
-    /// Primary node being examined
-    pub focal: Node,
-    /// Nodes containing the focal node (file, class, etc.)
-    pub ancestors: Vec<Node>,
-    /// Nodes directly contained by focal node
-    pub children: Vec<Node>,
-    /// Incoming references (who calls/uses this)
-    pub incoming_refs: Vec<NodeRef>,
-    /// Outgoing references (what this calls/uses)
-    pub outgoing_refs: Vec<NodeRef>,
-    /// Related type information
-    pub types: Vec<Node>,
-    /// Relevant imports
-    pub imports: Vec<Node>,
-}
-
-/// A block of code with context.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CodeBlock {
-    /// The code content
-    pub content: String,
-    /// File path
-    pub file_path: String,
-    /// Starting line
-    pub start_line: u32,
-    /// Ending line
-    pub end_line: u32,
-    /// Language for syntax highlighting
-    pub language: Language,
-    /// Associated node if extracted
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub node: Option<Node>,
-}
-
-// =============================================================================
 // Database Types
 // =============================================================================
 
@@ -1029,139 +853,6 @@ pub struct GraphStats {
     pub db_size_bytes: u64,
     /// Last update timestamp (epoch milliseconds)
     pub last_updated: i64,
-}
-
-// =============================================================================
-// Task Context Types (for buildContext)
-// =============================================================================
-
-/// Input for building task context (string or {title, description}).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum TaskInput {
-    Text(String),
-    Titled {
-        title: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        description: Option<String>,
-    },
-}
-
-impl TaskInput {
-    /// Flatten to the query string ("title: description" form for Titled).
-    pub fn as_query(&self) -> String {
-        match self {
-            TaskInput::Text(s) => s.clone(),
-            TaskInput::Titled { title, description } => match description {
-                Some(d) => format!("{title}: {d}"),
-                None => title.clone(),
-            },
-        }
-    }
-}
-
-impl From<&str> for TaskInput {
-    fn from(s: &str) -> Self {
-        TaskInput::Text(s.to_string())
-    }
-}
-
-/// Output format for buildContext.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ContextFormat {
-    Markdown,
-    Json,
-}
-
-/// Options for building task context.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BuildContextOptions {
-    /// Maximum number of nodes to include (default: 50)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_nodes: Option<usize>,
-    /// Maximum number of code blocks to include (default: 10)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_code_blocks: Option<usize>,
-    /// Maximum characters per code block (default: 2000)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_code_block_size: Option<usize>,
-    /// Whether to include code blocks (default: true)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub include_code: Option<bool>,
-    /// Output format (default: markdown)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub format: Option<ContextFormat>,
-    /// Number of semantic search results (default: 5)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub search_limit: Option<usize>,
-    /// Graph traversal depth from entry points (default: 2)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub traversal_depth: Option<u32>,
-    /// Minimum semantic similarity score (default: 0.3)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub min_score: Option<f64>,
-}
-
-/// Statistics about a built context.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TaskContextStats {
-    /// Number of nodes included
-    pub node_count: usize,
-    /// Number of edges included
-    pub edge_count: usize,
-    /// Number of files touched
-    pub file_count: usize,
-    /// Number of code blocks included
-    pub code_block_count: usize,
-    /// Total characters in code blocks
-    pub total_code_size: usize,
-}
-
-/// Full context for a task, ready for an AI agent.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TaskContext {
-    /// The original query/task
-    pub query: String,
-    /// Subgraph of relevant nodes and edges
-    pub subgraph: Subgraph,
-    /// Entry point nodes (from semantic search)
-    pub entry_points: Vec<Node>,
-    /// Code blocks extracted from key nodes
-    pub code_blocks: Vec<CodeBlock>,
-    /// Files involved in this context
-    pub related_files: Vec<String>,
-    /// Brief summary of the context
-    pub summary: String,
-    /// Statistics about the context
-    pub stats: TaskContextStats,
-}
-
-/// Options for finding relevant context.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FindRelevantContextOptions {
-    /// Number of semantic search results (default: 5)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub search_limit: Option<usize>,
-    /// Graph traversal depth (default: 2)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub traversal_depth: Option<u32>,
-    /// Maximum nodes in result (default: 50)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_nodes: Option<usize>,
-    /// Minimum semantic similarity score (default: 0.3)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub min_score: Option<f64>,
-    /// Edge types to follow in traversal
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub edge_kinds: Option<Vec<EdgeKind>>,
-    /// Node types to include
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub node_kinds: Option<Vec<NodeKind>>,
 }
 
 #[cfg(test)]

@@ -2,10 +2,10 @@
 mod jvm_resolution;
 
 use codegraph::types::{EdgeKind, NodeKind};
-use jvm_resolution::{Fx, class_node, node, ref_from};
+use jvm_resolution::{Fx, class_node, node, ref_from, resolve};
 
-#[test]
-fn java_same_package_class_receiver_beats_global_class_order() {
+#[tokio::test(flavor = "current_thread")]
+async fn java_same_package_class_receiver_beats_global_class_order() {
     let fx = Fx::new();
     let q = fx.q();
     let caller_file = "server/src/test/java/com/acme/web/Handler.java";
@@ -69,15 +69,12 @@ fn java_same_package_class_receiver_beats_global_class_order() {
     .expect("insert nodes");
 
     let resolver = fx.resolver();
-    resolver.warm_caches();
-    let resolved = resolver
-        .resolve_one(&ref_from(
-            &caller,
-            "Settings.builder",
-            EdgeKind::Calls,
-            caller_file,
-        ))
-        .expect("Settings.builder resolves");
+    let resolved = resolve(
+        &resolver,
+        &ref_from(&caller, "Settings.builder", EdgeKind::Calls, caller_file),
+    )
+    .await
+    .expect("Settings.builder resolves");
 
     assert_eq!(resolved.target_node_id, correct_method.id);
 }

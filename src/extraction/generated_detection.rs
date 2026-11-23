@@ -6,7 +6,6 @@
 //! path conventions and stored per file, so a query can tell them apart
 //! (`files.generated`); path conventions alone answer without a database.
 
-use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use regex::{Regex, RegexSet};
@@ -178,21 +177,6 @@ impl GenerationStatus {
 /// Whether either the path convention or source header marks a file generated.
 pub fn detect_generated_file(file_path: &str, content: &str) -> bool {
     is_generated_file(file_path) || has_generated_header(content)
-}
-
-/// Bounded generated-file lookup over a set of indexed paths.
-pub struct GeneratedFilePredicate {
-    indexed_paths: HashSet<String>,
-}
-
-impl GeneratedFilePredicate {
-    pub(crate) fn new(indexed_paths: HashSet<String>) -> Self {
-        Self { indexed_paths }
-    }
-
-    pub fn is_generated(&self, file_path: &str) -> bool {
-        self.indexed_paths.contains(file_path) || is_generated_file(file_path)
-    }
 }
 
 #[cfg(test)]

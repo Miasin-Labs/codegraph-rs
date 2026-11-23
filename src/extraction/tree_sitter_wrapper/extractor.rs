@@ -90,11 +90,6 @@ impl<'a> TreeSitterExtractor<'a> {
             rust_impl_owner: None,
         }
     }
-
-    /// The language this extractor will parse as.
-    pub fn language(&self) -> Language {
-        self.language
-    }
 }
 
 impl ExtractorContext for TreeSitterExtractor<'_> {

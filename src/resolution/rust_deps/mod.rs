@@ -59,16 +59,6 @@ impl RustDependencyApi {
     pub fn has_method(&self, name: &str) -> bool {
         self.methods.contains(name)
     }
-
-    /// How many distinct method names the dependencies define.
-    pub fn method_count(&self) -> usize {
-        self.methods.len()
-    }
-
-    /// How many dependencies contributed names.
-    pub fn crate_count(&self) -> usize {
-        self.crates
-    }
 }
 
 /// Where dependency sources and artifacts are.

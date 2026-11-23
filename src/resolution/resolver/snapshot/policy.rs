@@ -3,7 +3,6 @@ use crate::resolution::resolver::context::{
     is_js_ts_language,
     is_low_value_js_ts_resolution_source,
 };
-use crate::resolution::resolver::engine::ResolutionPolicy;
 use crate::resolution::resolver::policy::{
     APEX_BUILT_IN_METHODS,
     APEX_SYSTEM_TYPES,
@@ -30,8 +29,11 @@ use crate::resolution::resolver::policy::{
 use crate::resolution::types::{ResolutionContext, UnresolvedRef};
 use crate::types::{EdgeKind, Language};
 
-impl ResolutionPolicy for SnapshotContext {
-    fn is_built_in_or_external(&self, reference: &UnresolvedRef) -> bool {
+impl SnapshotContext {
+    pub(in crate::resolution::resolver) fn is_built_in_or_external(
+        &self,
+        reference: &UnresolvedRef,
+    ) -> bool {
         let name = reference.reference_name.as_str();
         if is_low_value_js_ts_resolution_source(reference) {
             return true;
@@ -172,11 +174,11 @@ impl ResolutionPolicy for SnapshotContext {
         false
     }
 
-    fn has_any_possible_match(&self, name: &str) -> bool {
+    pub(in crate::resolution::resolver) fn has_any_possible_match(&self, name: &str) -> bool {
         has_any_possible_match_by(|candidate| self.known_has(candidate), name)
     }
 
-    fn has_any_possible_match_ci(&self, name: &str) -> bool {
+    pub(in crate::resolution::resolver) fn has_any_possible_match_ci(&self, name: &str) -> bool {
         let lower = name.to_lowercase();
         let probe = |value: &str| !self.get_nodes_by_lower_name(value).is_empty();
         if probe(&lower) {
@@ -198,7 +200,10 @@ impl ResolutionPolicy for SnapshotContext {
         false
     }
 
-    fn matches_any_import(&self, reference: &UnresolvedRef) -> bool {
+    pub(in crate::resolution::resolver) fn matches_any_import(
+        &self,
+        reference: &UnresolvedRef,
+    ) -> bool {
         let imports = self.get_import_mappings(&reference.file_path, reference.language);
         if imports.is_empty() {
             return false;

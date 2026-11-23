@@ -69,8 +69,7 @@ impl Fx {
         fs::write(p, content).expect("write fixture file");
     }
 
-    /// Track a file in the `files` table (what indexing does) so
-    /// `warm_caches`' known-files set sees it.
+    /// Track a file in the `files` table (what indexing does).
     pub(crate) fn track(&self, q: &QueryBuilder, path: &str, language: Language) {
         q.upsert_file(&FileRecord {
             path: path.to_string(),
@@ -201,3 +200,28 @@ impl ResolutionContext for MockCtx {
 // =============================================================================
 // Framework Detection (resolution.test.ts)
 // =============================================================================
+
+/// Resolve one reference the way an index does
+/// (`ReferenceResolver::resolve_all`, the snapshot resolver).
+pub(crate) async fn resolve(
+    resolver: &ReferenceResolver,
+    reference: &UnresolvedRef,
+) -> Option<ResolvedRef> {
+    let stored = UnresolvedReference {
+        from_node_id: reference.from_node_id.clone(),
+        reference_name: reference.reference_name.clone(),
+        reference_kind: reference.reference_kind,
+        line: reference.line,
+        column: reference.column,
+        file_path: Some(reference.file_path.clone()),
+        language: Some(reference.language),
+        candidates: reference.candidates.clone(),
+        metadata: reference.metadata.clone(),
+    };
+    resolver
+        .resolve_all(&[stored], None)
+        .await
+        .expect("resolve")
+        .resolved
+        .pop()
+}

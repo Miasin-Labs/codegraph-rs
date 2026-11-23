@@ -1,18 +1,15 @@
 //! Detached `codegraph` runs for callers that must not block: the hidden
 //! `codegraph mir sync` that `init`/`index`/`sync` start
-//! (`spawn_detached_cli`), or a `codegraph sync` (`spawn_background_sync`).
+//! (`spawn_detached_cli`).
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::directory::get_codegraph_dir;
-use crate::utils::FileLock;
-
-/// Outcome of asking for a background sync.
+/// Outcome of asking for a background run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackgroundSync {
-    /// A detached `codegraph sync` was started for the project.
+    /// A detached `codegraph` run was started for the project.
     Started,
     /// Another live process holds the project lock and is doing the work.
     AlreadyRunning,
@@ -20,14 +17,6 @@ pub enum BackgroundSync {
     Disabled,
     /// No `codegraph` CLI binary could be located or started.
     Unavailable,
-}
-
-impl BackgroundSync {
-    /// True when the work is happening elsewhere and the caller should not
-    /// also do it inline.
-    pub fn in_progress(self) -> bool {
-        matches!(self, Self::Started | Self::AlreadyRunning)
-    }
 }
 
 /// `CODEGRAPH_NO_BACKGROUND_SYNC=1` keeps all work inline (deterministic tests,
@@ -52,20 +41,6 @@ pub(crate) fn cli_binary() -> Option<PathBuf> {
     }
     let sibling = exe.with_file_name(format!("codegraph{}", std::env::consts::EXE_SUFFIX));
     sibling.is_file().then_some(sibling)
-}
-
-/// Start `codegraph sync --quiet <root>` detached from this process.
-pub fn spawn_background_sync(root: &Path) -> BackgroundSync {
-    if background_disabled() {
-        return BackgroundSync::Disabled;
-    }
-    if FileLock::new(get_codegraph_dir(root).join("codegraph.lock"))
-        .live_holder()
-        .is_some()
-    {
-        return BackgroundSync::AlreadyRunning;
-    }
-    spawn_detached_cli([OsStr::new("sync"), OsStr::new("--quiet"), root.as_os_str()])
 }
 
 /// Start the `codegraph` CLI with `args`, detached from this process: no

@@ -99,33 +99,6 @@ impl QueryBuilder {
         Ok(())
     }
 
-    /// Remove a metadata key (absent is fine).
-    pub fn delete_metadata(&self, key: &str) -> Result<()> {
-        let mut stmt = self
-            .db
-            .conn()
-            .prepare_cached("DELETE FROM project_metadata WHERE key = ?")?;
-        stmt.execute([key])?;
-        Ok(())
-    }
-
-    /// Get all metadata as a key-value map.
-    pub fn get_all_metadata(&self) -> Result<HashMap<String, String>> {
-        let mut stmt = self
-            .db
-            .conn()
-            .prepare_cached("SELECT key, value FROM project_metadata")?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        let mut out = HashMap::new();
-        for row in rows {
-            let (key, value) = row?;
-            out.insert(key, value);
-        }
-        Ok(out)
-    }
-
     /// Clear all data from the database.
     pub fn clear(&self) -> Result<()> {
         self.node_cache.borrow_mut().clear();

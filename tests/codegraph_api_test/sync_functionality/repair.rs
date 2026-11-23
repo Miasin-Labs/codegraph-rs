@@ -28,38 +28,6 @@ async fn index_all_keeps_unresolved_refs_repairable_by_a_later_full_index() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn index_files_resolves_refs_and_repairs_late_targets() {
-    let dir = TempDir::new().unwrap();
-    write(
-        &dir.path().join("src/caller.ts"),
-        "export function caller() { return missingLater(); }",
-    );
-    let cg = CodeGraph::init_sync(dir.path()).unwrap();
-
-    let first = cg.index_files(&["src/caller.ts".to_string()]).await.unwrap();
-    assert!(first.success);
-    assert_eq!(first.files_indexed, 1);
-
-    write(
-        &dir.path().join("src/target.ts"),
-        "export function missingLater() { return 42; }",
-    );
-    let second = cg.index_files(&["src/target.ts".to_string()]).await.unwrap();
-    assert!(second.success);
-    assert_eq!(second.files_indexed, 1);
-
-    let target = cg
-        .get_nodes_by_name("missingLater").unwrap().into_iter()
-        .find(|n| n.kind == NodeKind::Function)
-        .expect("target function should be indexed");
-    let callers = callers(&cg, &target.id);
-    assert!(
-        callers.iter().any(|r| r.name == "caller"),
-        "index_files should resolve existing refs after a late target is indexed"
-    );
-}
-
-#[tokio::test(flavor = "current_thread")]
 async fn sync_repairs_callers_when_removed_target_reappears() {
     let dir = TempDir::new().unwrap();
     write(

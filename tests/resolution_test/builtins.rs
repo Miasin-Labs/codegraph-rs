@@ -47,7 +47,7 @@ async fn go_leaves_stdlib_calls_external() {
 // =============================================================================
 
 #[tokio::test(flavor = "current_thread")]
-async fn resolve_one_skips_builtins_best_candidate_api() {
+async fn resolution_skips_builtins_best_candidate_api() {
     // "Best-Candidate Resolution" — TS only asserted resolveOne exists on
     // the prototype; in Rust that's a compile-time fact, so exercise the
     // built-in short-circuit through the public API instead.
@@ -64,5 +64,5 @@ async fn resolve_one_skips_builtins_best_candidate_api() {
         candidates: None,
         metadata: None,
     };
-    assert!(resolver.resolve_one(&r).is_none());
+    assert!(resolve(&resolver, &r).await.is_none());
 }

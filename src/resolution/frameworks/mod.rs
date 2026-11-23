@@ -123,13 +123,6 @@ pub fn get_all_framework_resolvers() -> Vec<Box<dyn FrameworkResolver>> {
     build_framework_resolvers()
 }
 
-/// Get a resolver by name.
-pub fn get_framework_resolver(name: &str) -> Option<Box<dyn FrameworkResolver>> {
-    build_framework_resolvers()
-        .into_iter()
-        .find(|r| r.name() == name)
-}
-
 /// Detect which frameworks are used in a project.
 ///
 /// Resolvers signal detection failure by returning `false`.

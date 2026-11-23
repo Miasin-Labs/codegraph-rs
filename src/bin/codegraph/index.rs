@@ -5,7 +5,6 @@ use super::{
     DIM,
     IndexOptions,
     IndexProgress,
-    OpenOptions,
     RESET,
     RefCell,
     UiIndexProgress,

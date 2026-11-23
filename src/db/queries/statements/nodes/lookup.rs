@@ -126,11 +126,6 @@ impl QueryBuilder {
         self.node_cache.borrow_mut().insert(node);
     }
 
-    /// Clear the node cache.
-    pub fn clear_cache(&self) {
-        self.node_cache.borrow_mut().clear();
-    }
-
     /// Get all nodes in a file.
     pub fn get_nodes_by_file(&self, file_path: &str) -> Result<Vec<Node>> {
         let mut stmt = self
@@ -138,15 +133,6 @@ impl QueryBuilder {
             .conn()
             .prepare_cached("SELECT * FROM nodes WHERE file_path = ? ORDER BY start_line")?;
         let rows = stmt.query_map([file_path], node_from_row)?;
-        rows.map(|r| r.map_err(Into::into)).collect()
-    }
-
-    /// The nodes of one kind in a file.
-    pub fn get_nodes_by_file_and_kind(&self, file_path: &str, kind: NodeKind) -> Result<Vec<Node>> {
-        let mut stmt = self.db.conn().prepare_cached(
-            "SELECT * FROM nodes WHERE file_path = ? AND kind = ? ORDER BY start_line",
-        )?;
-        let rows = stmt.query_map([file_path, kind.as_str()], node_from_row)?;
         rows.map(|r| r.map_err(Into::into)).collect()
     }
 

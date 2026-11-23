@@ -235,9 +235,12 @@ fn budgets_bound_sections_blocks_and_references() {
         max_example_nodes: 100,
         max_references: 5,
     };
-    let result = MarkdownExtractor::new("a.md", &source)
-        .with_budget(budget)
-        .extract();
+    let result = MarkdownExtractor {
+        file_path: "a.md".to_string(),
+        source: &source,
+        budget,
+    }
+    .extract();
     assert_eq!(count(&result, NodeKind::Section), 10);
     assert_eq!(count(&result, NodeKind::Function), 3);
     assert_eq!(result.unresolved_references.len(), 5);

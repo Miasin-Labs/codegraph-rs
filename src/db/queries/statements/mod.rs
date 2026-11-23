@@ -7,7 +7,6 @@
 mod cache;
 mod edges;
 mod files;
-mod links;
 mod models;
 mod nodes;
 mod rows;
@@ -17,7 +16,6 @@ mod unresolved;
 use std::cell::RefCell;
 
 use cache::NodeLru;
-pub use links::CrossFileLink;
 pub use models::*;
 
 use crate::db::connection::Db;
@@ -38,10 +36,5 @@ impl QueryBuilder {
             db,
             node_cache: RefCell::new(NodeLru::new(MAX_CACHE_SIZE)),
         }
-    }
-
-    /// Borrow the underlying shared handle (for callers that need raw SQL).
-    pub fn db(&self) -> &Db {
-        &self.db
     }
 }

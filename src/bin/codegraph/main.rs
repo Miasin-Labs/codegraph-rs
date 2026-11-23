@@ -10,15 +10,7 @@ use clap::{Args, Parser, Subcommand};
 use codegraph::directory::is_initialized;
 use codegraph::ui::{IndexProgress as UiIndexProgress, create_shimmer_progress, get_glyphs};
 use codegraph::utils::lexical_resolve;
-use codegraph::{
-    CodeGraph,
-    ExtractionError,
-    IndexOptions,
-    IndexProgress,
-    IndexResult,
-    OpenOptions,
-    Severity,
-};
+use codegraph::{CodeGraph, ExtractionError, IndexOptions, IndexProgress, IndexResult, Severity};
 
 mod cli;
 mod index;

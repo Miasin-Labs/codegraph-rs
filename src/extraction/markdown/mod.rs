@@ -108,11 +108,6 @@ impl<'a> MarkdownExtractor<'a> {
         }
     }
 
-    pub fn with_budget(mut self, budget: Budget) -> Self {
-        self.budget = budget;
-        self
-    }
-
     pub fn extract(self) -> ExtractionResult {
         let started = std::time::Instant::now();
         let mut result = ExtractionResult::default();

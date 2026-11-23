@@ -12,8 +12,6 @@
 //!
 //! Real files, real SQLite, no mocks — same as the TS suite.
 
-use std::collections::HashMap;
-
 use codegraph::db::{CURRENT_SCHEMA_VERSION, DatabaseConnection, QueryBuilder, ResolvedRefKey};
 use codegraph::types::{Edge, EdgeKind, FileRecord, Language, Node, NodeKind, UnresolvedReference};
 use tempfile::tempdir;
@@ -256,13 +254,8 @@ fn run_maintenance_swallows_failures_after_close() {
 fn initializes_new_database() {
     let dir = tempdir().unwrap();
     let db_path = dir.path().join("test.db");
-    let mut db = DatabaseConnection::initialize(&db_path).unwrap();
-
-    assert!(db.is_open());
+    let _db = DatabaseConnection::initialize(&db_path).unwrap();
     assert!(db_path.exists());
-
-    db.close();
-    assert!(!db.is_open());
 }
 
 #[test]
@@ -277,14 +270,14 @@ fn gets_schema_version() {
 #[test]
 fn supports_transactions() {
     let (_dir, db, _q) = setup();
-    let result = db.transaction(|| Ok(42)).unwrap();
+    let result = db.get_db().unwrap().transaction(|| Ok(42)).unwrap();
     assert_eq!(result, 42);
 }
 
 #[test]
 fn transaction_rolls_back_on_error() {
     let (_dir, db, q) = setup();
-    let result: codegraph::Result<()> = db.transaction(|| {
+    let result: codegraph::Result<()> = db.get_db().unwrap().transaction(|| {
         q.insert_node(&make_node("doomed", "doomed"))?;
         Err(codegraph::CodeGraphError::other("boom"))
     });
@@ -295,6 +288,7 @@ fn transaction_rolls_back_on_error() {
 #[test]
 fn nested_transactions_use_savepoints() {
     let (_dir, db, q) = setup();
+    let db = db.get_db().unwrap();
     db.transaction(|| {
         q.insert_node(&make_node("outer", "outer"))?;
         // Inner failure rolls back only the inner savepoint.
@@ -354,13 +348,6 @@ fn returns_database_size() {
     assert!(db.get_size().unwrap() > 0);
 }
 
-#[test]
-fn supports_optimize_operation() {
-    let (_dir, db, q) = setup();
-    q.insert_nodes(&[make_node("n1", "n1")]).unwrap();
-    db.optimize().unwrap();
-}
-
 // =============================================================================
 // foundation.test.ts — Query Builder (empty-result behavior)
 // =============================================================================
@@ -406,9 +393,8 @@ fn returns_empty_for_files_when_none_tracked() {
 // =============================================================================
 
 #[test]
-fn backend_reports_native_in_wal_mode() {
+fn database_runs_in_wal_mode() {
     let (_dir, db, _q) = setup();
-    assert_eq!(db.get_backend().as_str(), "native");
     assert_eq!(db.get_journal_mode().unwrap(), "wal");
 }
 
@@ -537,6 +523,18 @@ fn iterate_supports_early_stop() {
     assert_eq!(seen, 1);
 }
 
+/// The versions `schema_versions` records, in order.
+fn migration_versions(conn: &rusqlite::Connection) -> Vec<u32> {
+    let mut statement = conn
+        .prepare("SELECT version FROM schema_versions ORDER BY version")
+        .unwrap();
+    statement
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(|version| version.unwrap())
+        .collect()
+}
+
 // =============================================================================
 // Migrations — a legacy v1 database is upgraded on open
 // =============================================================================
@@ -627,9 +625,10 @@ fn open_migrates_legacy_v1_database_to_current() {
         .unwrap();
     assert_eq!(dropped, 0);
     // History records each applied migration
-    let history = codegraph::db::get_migration_history(&handle).unwrap();
-    let versions: Vec<u32> = history.iter().map(|h| h.version).collect();
-    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    assert_eq!(
+        migration_versions(handle.conn()),
+        vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    );
 }
 
 #[test]
@@ -642,10 +641,7 @@ fn open_does_not_rerun_migrations_on_current_database() {
     let db = DatabaseConnection::open(&db_path).unwrap();
     assert_eq!(db.get_schema_version().unwrap().unwrap().version, 12);
     let handle = db.get_db().unwrap();
-    assert!(!codegraph::db::needs_migration(&handle));
-    let history = codegraph::db::get_migration_history(&handle).unwrap();
-    let versions: Vec<u32> = history.iter().map(|h| h.version).collect();
-    assert_eq!(versions, vec![1, 12]);
+    assert_eq!(migration_versions(handle.conn()), vec![1, 12]);
 }
 
 #[test]
@@ -739,7 +735,8 @@ fn open_migrates_v4_database_adding_byte_offset_columns() {
     node.size = Some(308);
     node.return_type = Some("Widget".to_string());
     q.insert_node(&node).unwrap();
-    q.clear_cache();
+    // A new QueryBuilder has an empty node cache: the row is read back.
+    let q = QueryBuilder::new(handle.clone());
     let fresh = q.get_node_by_id("new1").unwrap().expect("fresh row");
     assert_eq!(fresh.start_byte, Some(10));
     assert_eq!(fresh.end_byte, Some(42));
@@ -748,9 +745,10 @@ fn open_migrates_v4_database_adding_byte_offset_columns() {
     assert_eq!(fresh.size, Some(308));
     assert_eq!(fresh.return_type.as_deref(), Some("Widget"));
 
-    let history = codegraph::db::get_migration_history(&handle).unwrap();
-    let versions: Vec<u32> = history.iter().map(|h| h.version).collect();
-    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    assert_eq!(
+        migration_versions(handle.conn()),
+        vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    );
 }
 
 #[test]
@@ -801,13 +799,8 @@ fn open_migrates_rust_v7_shape_and_enforces_edge_identity() {
         .unwrap();
     }
 
-    // The read-only check sees the pending migration without running it.
-    assert!(!codegraph::db::database_schema_is_current(&db_path));
-    assert!(!codegraph::db::database_schema_is_current(&db_path));
-
     let db = DatabaseConnection::open(&db_path).unwrap();
     assert_eq!(db.get_schema_version().unwrap().unwrap().version, 12);
-    assert!(codegraph::db::database_schema_is_current(&db_path));
     let handle = db.get_db().unwrap();
 
     let return_type_exists: i64 = handle
@@ -1004,7 +997,7 @@ fn open_repairs_a_typescript_v9_database_to_the_shared_superset_shape() {
         .expect("source node should remain readable");
     assert_eq!(node.start_byte, None);
     assert_eq!(node.address, None);
-    assert!(q.get_unresolved_references().unwrap().is_empty());
+    assert_eq!(q.get_unresolved_references_count().unwrap(), 0);
     let handle = db.get_db().unwrap();
     for (table, column) in [
         ("nodes", "start_byte"),
@@ -1074,21 +1067,6 @@ fn file_upsert_get_delete_roundtrip() {
     assert!(q.get_nodes_by_file("a.ts").unwrap().is_empty());
 }
 
-#[test]
-fn get_stale_files_detects_hash_changes() {
-    let (_dir, _db, q) = setup();
-    q.upsert_file(&make_file("a.ts")).unwrap();
-    q.upsert_file(&make_file("b.ts")).unwrap();
-
-    let mut hashes = HashMap::new();
-    hashes.insert("a.ts".to_string(), "different".to_string());
-    hashes.insert("b.ts".to_string(), "hash-b.ts".to_string()); // unchanged
-
-    let stale = q.get_stale_files(&hashes).unwrap();
-    assert_eq!(stale.len(), 1);
-    assert_eq!(stale[0].path, "a.ts");
-}
-
 fn make_ref(from: &str, name: &str, file: &str) -> UnresolvedReference {
     UnresolvedReference {
         from_node_id: from.to_string(),
@@ -1121,8 +1099,10 @@ fn unresolved_refs_roundtrip() {
     .unwrap();
 
     assert_eq!(q.get_unresolved_references_count().unwrap(), 3);
-    assert_eq!(q.get_unresolved_by_name("helper").unwrap().len(), 2);
-    let all_refs = q.get_unresolved_references().unwrap();
+    let all_refs = q
+        .get_unresolved_references_batch_after_id(0, 10)
+        .unwrap()
+        .refs;
     assert_eq!(all_refs.len(), 3);
     assert!(all_refs.iter().any(|r| {
         r.reference_name == "helper"
@@ -1153,9 +1133,6 @@ fn unresolved_refs_roundtrip() {
         .unwrap();
     assert_eq!(rest.refs.len(), 1);
 
-    // LIMIT/OFFSET pagination
-    assert_eq!(q.get_unresolved_references_batch(1, 10).unwrap().len(), 2);
-
     // Precise deletion by source location.
     q.delete_specific_resolved_references(&[ResolvedRefKey {
         from_node_id: "n1".to_string(),
@@ -1166,13 +1143,6 @@ fn unresolved_refs_roundtrip() {
     }])
     .unwrap();
     assert_eq!(q.get_unresolved_references_count().unwrap(), 2);
-
-    // Bulk deletion by from-node ids
-    q.delete_resolved_references(&["n1".to_string()]).unwrap();
-    assert_eq!(q.get_unresolved_references_count().unwrap(), 1);
-
-    q.clear_unresolved_references().unwrap();
-    assert_eq!(q.get_unresolved_references_count().unwrap(), 0);
 }
 
 #[test]
@@ -1200,10 +1170,6 @@ fn stats_and_metadata() {
     q.set_metadata("k", "v1").unwrap();
     q.set_metadata("k", "v2").unwrap(); // upsert
     assert_eq!(q.get_metadata("k").unwrap(), Some("v2".to_string()));
-    assert_eq!(
-        q.get_all_metadata().unwrap().get("k"),
-        Some(&"v2".to_string())
-    );
 
     q.clear().unwrap();
     let counts = q.get_node_and_edge_count().unwrap();
@@ -1245,34 +1211,19 @@ fn edge_queries_filter_by_kind_and_provenance() {
         0
     );
 
-    // json_each batched variants
-    assert_eq!(
-        q.get_outgoing_edges_for_sources(&["a".to_string()], None)
-            .unwrap()
-            .len(),
-        2
-    );
+    // json_each batched variant
     assert_eq!(
         q.get_incoming_edges_for_targets(&["b".to_string(), "c".to_string()], None)
             .unwrap()
             .len(),
         2
     );
-    assert_eq!(
-        q.find_edges_between_nodes(&["a".to_string(), "b".to_string()], None)
-            .unwrap()
-            .len(),
-        1
-    );
-
-    q.delete_edges_by_source("a").unwrap();
-    assert!(q.get_outgoing_edges("a", None, None).unwrap().is_empty());
 }
 
 #[test]
 fn node_json_roundtrips_optional_fields() {
     // decorators / type_parameters / docstring survive the JSON columns.
-    let (_dir, _db, q) = setup();
+    let (_dir, db, q) = setup();
     let mut node = make_node("d1", "decorated");
     node.docstring = Some("Does things.".to_string());
     node.signature = Some("fn decorated()".to_string());
@@ -1282,7 +1233,8 @@ fn node_json_roundtrips_optional_fields() {
     node.decorators = Some(vec!["@deprecated".to_string()]);
     node.type_parameters = Some(vec!["T".to_string()]);
     q.insert_node(&node).unwrap();
-    q.clear_cache(); // force a DB read
+    // A new QueryBuilder has an empty node cache: the row is read back.
+    let q = QueryBuilder::new(db.get_db().unwrap());
 
     let got = q.get_node_by_id("d1").unwrap().unwrap();
     assert_eq!(got.docstring.as_deref(), Some("Does things."));
@@ -1296,7 +1248,7 @@ fn node_json_roundtrips_optional_fields() {
 }
 
 #[test]
-fn update_and_delete_node() {
+fn update_node_and_skip_an_empty_id() {
     let (_dir, _db, q) = setup();
     q.insert_node(&make_node("n1", "before")).unwrap();
     let mut changed = make_node("n1", "after");
@@ -1307,9 +1259,6 @@ fn update_and_delete_node() {
     assert_eq!(got.name, "after");
     assert_eq!(got.start_line, 7);
     assert_eq!(got.return_type.as_deref(), Some("Updated"));
-
-    q.delete_node("n1").unwrap();
-    assert!(q.get_node_by_id("n1").unwrap().is_none());
 
     // Validation: empty id is skipped silently (no error, no row)
     let bogus = make_node("", "nameless");

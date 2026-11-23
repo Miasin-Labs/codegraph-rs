@@ -2,10 +2,10 @@
 mod jvm_resolution;
 
 use codegraph::types::{EdgeKind, NodeKind};
-use jvm_resolution::{Fx, class_node, node, ref_from};
+use jvm_resolution::{Fx, class_node, node, ref_from, resolve};
 
-#[test]
-fn java_imported_type_reference_wins_over_same_package_candidate() {
+#[tokio::test(flavor = "current_thread")]
+async fn java_imported_type_reference_wins_over_same_package_candidate() {
     let fx = Fx::new();
     let q = fx.q();
     let caller_file = "server/src/main/java/com/acme/web/Handler.java";
@@ -51,21 +51,18 @@ fn java_imported_type_reference_wins_over_same_package_candidate() {
         .expect("insert nodes");
 
     let resolver = fx.resolver();
-    resolver.warm_caches();
-    let resolved = resolver
-        .resolve_one(&ref_from(
-            &caller,
-            "Settings",
-            EdgeKind::References,
-            caller_file,
-        ))
-        .expect("Settings resolves");
+    let resolved = resolve(
+        &resolver,
+        &ref_from(&caller, "Settings", EdgeKind::References, caller_file),
+    )
+    .await
+    .expect("Settings resolves");
 
     assert_eq!(resolved.target_node_id, imported.id);
 }
 
-#[test]
-fn java_same_package_type_reference_beats_path_proximity() {
+#[tokio::test(flavor = "current_thread")]
+async fn java_same_package_type_reference_beats_path_proximity() {
     let fx = Fx::new();
     let q = fx.q();
     let caller_file = "server/src/test/java/com/acme/web/Handler.java";
@@ -108,21 +105,18 @@ fn java_same_package_type_reference_beats_path_proximity() {
         .expect("insert nodes");
 
     let resolver = fx.resolver();
-    resolver.warm_caches();
-    let resolved = resolver
-        .resolve_one(&ref_from(
-            &caller,
-            "Settings",
-            EdgeKind::References,
-            caller_file,
-        ))
-        .expect("Settings resolves");
+    let resolved = resolve(
+        &resolver,
+        &ref_from(&caller, "Settings", EdgeKind::References, caller_file),
+    )
+    .await
+    .expect("Settings resolves");
 
     assert_eq!(resolved.target_node_id, correct.id);
 }
 
-#[test]
-fn java_global_fallback_still_resolves_without_package_scope() {
+#[tokio::test(flavor = "current_thread")]
+async fn java_global_fallback_still_resolves_without_package_scope() {
     let fx = Fx::new();
     let q = fx.q();
     let caller_file = "src/Main.java";
@@ -156,10 +150,12 @@ fn java_global_fallback_still_resolves_without_package_scope() {
         .expect("insert nodes");
 
     let resolver = fx.resolver();
-    resolver.warm_caches();
-    let resolved = resolver
-        .resolve_one(&ref_from(&caller, "Foo", EdgeKind::References, caller_file))
-        .expect("Foo resolves through global fallback");
+    let resolved = resolve(
+        &resolver,
+        &ref_from(&caller, "Foo", EdgeKind::References, caller_file),
+    )
+    .await
+    .expect("Foo resolves through global fallback");
 
     assert_eq!(resolved.target_node_id, target.id);
 }

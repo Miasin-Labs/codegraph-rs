@@ -1,7 +1,7 @@
 use crate::fixture::*;
 
 #[tokio::test(flavor = "current_thread")]
-async fn warm_caches_and_resolve_completes() {
+async fn resolve_completes() {
     // "Resolution Warm Caches" — resolveReferences internally warms caches
     // and completes without error.
     let fx = Fx::new();
@@ -45,7 +45,6 @@ async fn warm_caches_and_resolve_completes() {
     .unwrap();
 
     let resolver = fx.resolver();
-    resolver.warm_caches();
     let result = resolver
         .resolve_and_persist_batched(None, None)
         .await

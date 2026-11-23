@@ -6,7 +6,6 @@ use super::{
     DIM,
     IndexOptions,
     IndexProgress,
-    OpenOptions,
     RESET,
     RefCell,
     UiIndexProgress,
@@ -98,8 +97,7 @@ pub(crate) async fn cmd_index(path_arg: Option<&str>, force: bool, quiet: bool, 
             process::exit(1);
         }
 
-        let cg =
-            CodeGraph::open(&project_path, &OpenOptions::default()).map_err(|e| e.to_string())?;
+        let cg = CodeGraph::open(&project_path).map_err(|e| e.to_string())?;
         // An index built by an older extractor keeps its old nodes and edges
         // for every unchanged file, so rebuild it from scratch.
         let stale = !force && cg.is_index_stale().unwrap_or(false);
@@ -177,8 +175,7 @@ pub(crate) async fn cmd_sync(path_arg: Option<&str>, quiet: bool) {
             process::exit(1);
         }
 
-        let cg =
-            CodeGraph::open(&project_path, &OpenOptions::default()).map_err(|e| e.to_string())?;
+        let cg = CodeGraph::open(&project_path).map_err(|e| e.to_string())?;
 
         if quiet {
             let result = cg

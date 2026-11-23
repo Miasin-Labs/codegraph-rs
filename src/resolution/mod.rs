@@ -7,7 +7,6 @@
 pub mod alias_binding;
 mod call_target;
 pub mod callback_synthesizer;
-pub mod foreign;
 pub mod frameworks;
 pub mod go_module;
 pub mod import_resolver;
@@ -26,6 +25,5 @@ pub mod swift_objc_bridge;
 pub mod types;
 pub mod workspace_packages;
 
-pub use foreign::{ForeignText, ForeignTypes};
 pub use resolver::{ReferenceResolver, ResolverContext, create_resolver};
 pub use types::*;

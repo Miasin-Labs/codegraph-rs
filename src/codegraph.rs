@@ -14,56 +14,26 @@ use std::sync::atomic::AtomicBool;
 
 use tokio::sync::{Mutex, MutexGuard};
 
-// =============================================================================
-// Re-exports for consumers (lib.rs surfaces these at the crate root via
-// `pub use codegraph::*`). The types module and the core error types are
-// re-exported by lib.rs directly.
-// =============================================================================
-
-// Storage building blocks for embedded/SDK consumers that drive the graph
-// directly (open a DB, run prepared queries) rather than through the CodeGraph
-// facade (issue #354). RoutingManifest/TopRouteFile/SqliteBackend appear in
-// facade method signatures, so they're surfaced too.
-pub use crate::db::{
-    CrossFileLink,
-    DatabaseConnection,
-    QueryBuilder,
-    RoutingManifest,
-    SqliteBackend,
-    TopRouteFile,
-    get_database_path,
-};
-pub use crate::directory::{
-    CODEGRAPH_DIR,
-    codegraph_dir_name,
-    find_nearest_codegraph_root,
-    get_codegraph_dir,
-    is_codegraph_data_dir,
-    is_initialized,
-};
-use crate::directory::{create_directory, remove_directory, validate_directory};
+// Re-exported at the crate root (`pub use codegraph::*` in lib.rs) for the
+// CLI, the Python binding and the tests.
+pub use crate::db::DatabaseConnection;
+use crate::db::{QueryBuilder, get_database_path};
+use crate::directory::{create_directory, get_codegraph_dir, validate_directory};
+pub use crate::directory::{find_nearest_codegraph_root, is_initialized};
 use crate::error::{CodeGraphError, Result};
-pub use crate::error::{DefaultLogger, set_logger};
 use crate::extraction::markdown::links::{DocLinkScope, resolve_document_links};
 pub use crate::extraction::{
-    ChangedFiles,
     EXTRACTION_VERSION,
     IndexProgress,
     IndexResult,
     SyncResult,
     detect_language,
-    get_supported_languages,
-    is_grammar_loaded,
-    is_language_supported,
 };
-use crate::extraction::{ExtractionOrchestrator, IndexPhase, extract_from_source};
-pub use crate::resolution::ResolutionResult;
+use crate::extraction::{ExtractionOrchestrator, IndexPhase};
 use crate::resolution::{ReferenceResolver, create_resolver};
 use crate::types::{
     Edge,
     ExtractionError,
-    ExtractionResult,
-    FileRecord,
     GraphStats,
     Language,
     Node,
@@ -71,7 +41,7 @@ use crate::types::{
     Severity,
     UnresolvedReference,
 };
-pub use crate::utils::FileLock;
+use crate::utils::FileLock;
 
 // =============================================================================
 // Options
@@ -82,13 +52,6 @@ pub use crate::utils::FileLock;
 pub struct InitOptions<'a> {
     /// Progress callback for indexing
     pub on_progress: Option<&'a dyn Fn(&IndexProgress)>,
-}
-
-/// Options for opening an existing CodeGraph project.
-#[derive(Clone, Copy, Default)]
-pub struct OpenOptions {
-    /// Whether to run sync if files have changed
-    pub sync: bool,
 }
 
 /// Options for indexing.
@@ -111,7 +74,7 @@ pub struct IndexOptions<'a> {
 
 /// Completeness of the most recent full-index run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IndexState {
+enum IndexState {
     Indexing,
     Complete,
     Partial,
@@ -119,22 +82,12 @@ pub enum IndexState {
 }
 
 impl IndexState {
-    pub fn as_str(self) -> &'static str {
+    fn as_str(self) -> &'static str {
         match self {
             Self::Indexing => "indexing",
             Self::Complete => "complete",
             Self::Partial => "partial",
             Self::Failed => "failed",
-        }
-    }
-
-    fn parse(value: &str) -> Option<Self> {
-        match value {
-            "indexing" => Some(Self::Indexing),
-            "complete" => Some(Self::Complete),
-            "partial" => Some(Self::Partial),
-            "failed" => Some(Self::Failed),
-            _ => None,
         }
     }
 }
@@ -157,7 +110,7 @@ fn resolve_root(project_root: &Path) -> PathBuf {
     crate::utils::lexical_resolve(&cwd, &project_root.to_string_lossy())
 }
 
-/// The result `index_all`/`index_files` return when the cross-process file
+/// The result `index_all` returns when the cross-process file
 /// lock cannot be acquired.
 fn lock_failure_index_result() -> IndexResult {
     IndexResult {
@@ -254,9 +207,8 @@ pub struct CodeGraph {
     project_root: PathBuf,
     resolver: ReferenceResolver,
 
-    /// Mutex for preventing concurrent indexing operations (in-process).
-    /// The instance is `!Sync`, so this mostly powers `is_indexing()`
-    /// (observable from progress callbacks).
+    /// Serializes this instance's index and sync calls: two futures on one
+    /// thread can interleave at an `.await`.
     index_mutex: Mutex<()>,
 
     /// File lock for preventing concurrent writes across processes.
@@ -269,21 +221,11 @@ impl CodeGraph {
         queries: Rc<QueryBuilder>,
         project_root: PathBuf,
     ) -> Result<CodeGraph> {
-        let lock_path = get_codegraph_dir(&project_root).join("codegraph.lock");
-        Self::build_with_lock(db, queries, project_root, lock_path)
-    }
-
-    fn build_with_lock(
-        db: DatabaseConnection,
-        queries: Rc<QueryBuilder>,
-        project_root: PathBuf,
-        lock_path: PathBuf,
-    ) -> Result<CodeGraph> {
         let resolver = create_resolver(
             project_root.to_string_lossy().to_string(),
             QueryBuilder::new(db.get_db()?),
         );
-        let file_lock = FileLock::new(lock_path);
+        let file_lock = FileLock::new(get_codegraph_dir(&project_root).join("codegraph.lock"));
         Ok(CodeGraph {
             db: RefCell::new(db),
             queries,
@@ -359,59 +301,8 @@ impl CodeGraph {
         Self::build(db, queries, resolved_root)
     }
 
-    /// Open an existing CodeGraph project.
-    pub async fn open_async(
-        project_root: impl AsRef<Path>,
-        options: &OpenOptions,
-    ) -> Result<CodeGraph> {
-        let resolved_root = resolve_root(project_root.as_ref());
-
-        // Check if initialized
-        if !is_initialized(&resolved_root) {
-            return Err(CodeGraphError::other(format!(
-                "CodeGraph not initialized in {}. Run init() first.",
-                resolved_root.display()
-            )));
-        }
-
-        // Validate directory structure
-        let validation = validate_directory(&resolved_root);
-        if !validation.valid {
-            return Err(CodeGraphError::other(format!(
-                "Invalid CodeGraph directory: {}",
-                validation.errors.join(", ")
-            )));
-        }
-
-        // Open database
-        let db_path = get_database_path(&resolved_root);
-        let db = DatabaseConnection::open(db_path)?;
-        let queries = Rc::new(QueryBuilder::new(db.get_db()?));
-
-        let instance = Self::build(db, queries, resolved_root)?;
-
-        // Sync if requested
-        if options.sync {
-            instance.sync(&IndexOptions::default()).await?;
-        }
-
-        Ok(instance)
-    }
-
-    /// Open without running an index sync. Use [`Self::open_async`] when
-    /// `OpenOptions::sync` is enabled so the caller's Tokio runtime owns the
-    /// asynchronous parsing and resolution work.
-    pub fn open(project_root: impl AsRef<Path>, options: &OpenOptions) -> Result<CodeGraph> {
-        if options.sync {
-            return Err(CodeGraphError::other(
-                "OpenOptions::sync requires CodeGraph::open_async",
-            ));
-        }
-        Self::open_sync(project_root)
-    }
-
-    /// Open synchronously (without sync).
-    pub fn open_sync(project_root: impl AsRef<Path>) -> Result<CodeGraph> {
+    /// Open an existing index for building and syncing.
+    pub fn open(project_root: impl AsRef<Path>) -> Result<CodeGraph> {
         let resolved_root = resolve_root(project_root.as_ref());
 
         // Check if initialized
@@ -439,59 +330,11 @@ impl CodeGraph {
         Self::build(db, queries, resolved_root)
     }
 
-    /// Create an empty *detached* index: a graph of the tree at
-    /// `source_root` whose database and write lock live in `data_dir`
-    /// instead of `<source_root>/.codegraph/`. For source trees that must
-    /// never be written into — shared dependency sources such as
-    /// `~/.cargo/registry/src` or a project's `node_modules` — the tree is
-    /// only ever read, and node file paths stay relative to `source_root`.
-    /// Fails when `data_dir` already holds an index.
-    pub fn init_detached(
-        source_root: impl AsRef<Path>,
-        data_dir: impl AsRef<Path>,
-    ) -> Result<CodeGraph> {
-        let source_root = resolve_root(source_root.as_ref());
-        let data_dir = resolve_root(data_dir.as_ref());
-        let db_path = data_dir.join(crate::db::DATABASE_FILENAME);
-        if db_path.exists() {
-            return Err(CodeGraphError::other(format!(
-                "A detached index already exists in {}",
-                data_dir.display()
-            )));
-        }
-        std::fs::create_dir_all(&data_dir)?;
-        let db = DatabaseConnection::initialize(&db_path)?;
-        let queries = Rc::new(QueryBuilder::new(db.get_db()?));
-        Self::build_with_lock(db, queries, source_root, data_dir.join("codegraph.lock"))
-    }
-
-    /// Open a detached index made by [`Self::init_detached`] for writing.
-    pub fn open_detached(
-        source_root: impl AsRef<Path>,
-        data_dir: impl AsRef<Path>,
-    ) -> Result<CodeGraph> {
-        let source_root = resolve_root(source_root.as_ref());
-        let data_dir = resolve_root(data_dir.as_ref());
-        let db = DatabaseConnection::open(data_dir.join(crate::db::DATABASE_FILENAME))?;
-        let queries = Rc::new(QueryBuilder::new(db.get_db()?));
-        Self::build_with_lock(db, queries, source_root, data_dir.join("codegraph.lock"))
-    }
-
-    /// Check if a directory has been initialized as a CodeGraph project.
-    pub fn is_initialized(project_root: impl AsRef<Path>) -> bool {
-        is_initialized(&resolve_root(project_root.as_ref()))
-    }
-
     /// Close the CodeGraph instance and release resources.
     pub fn close(&self) {
         // Release file lock if held
         self.file_lock.borrow_mut().release();
         self.db.borrow_mut().close();
-    }
-
-    /// Get the project root directory.
-    pub fn get_project_root(&self) -> &Path {
-        &self.project_root
     }
 
     // =========================================================================
@@ -625,47 +468,6 @@ impl CodeGraph {
             .await
     }
 
-    /// Index exactly `files` (paths relative to the project root) as a full
-    /// build, in place of the directory scan [`Self::index_all`] runs: the
-    /// caller decides what belongs in the graph — e.g. a dependency's
-    /// library sources, without its tests or generated bindings. Extraction
-    /// stops between batches once `options.signal` is set; what was stored
-    /// is still resolved, and the index state reads `partial`.
-    pub async fn index_file_list(
-        &self,
-        files: &[String],
-        options: &IndexOptions<'_>,
-    ) -> Result<IndexResult> {
-        let _guard = self.lock_index_mutex().await;
-        if self.file_lock.borrow_mut().acquire().is_err() {
-            return Ok(lock_failure_index_result());
-        }
-        let _ = self
-            .queries
-            .set_metadata("index_state", IndexState::Indexing.as_str());
-        let mut result = async {
-            let before = self.queries.get_node_and_edge_count()?;
-            let result = self
-                .orchestrator()
-                .index_file_list(files, options.signal)
-                .await?;
-            let touched = result.success && result.files_indexed > 0;
-            self.finish_full_index(result, touched, before, options)
-                .await
-        }
-        .await;
-        match result.as_mut() {
-            Ok(index_result) => self.finalize_full_index_metadata(index_result),
-            Err(_) => {
-                let _ = self
-                    .queries
-                    .set_metadata("index_state", IndexState::Failed.as_str());
-            }
-        }
-        self.file_lock.borrow_mut().release();
-        result
-    }
-
     /// The whole-graph passes after a full extraction: framework
     /// re-detection, post-extract finalization, reference resolution,
     /// maintenance, and true node/edge totals.
@@ -717,77 +519,6 @@ impl CodeGraph {
         // synthesizer edges (often >50% of the graph on JVM repos) come later.
         // Recompute against the DB so the CLI summary reports the true totals.
         if touched {
-            let after = self.queries.get_node_and_edge_count()?;
-            result.nodes_created = after.nodes.saturating_sub(before.nodes) as usize;
-            result.edges_created = after.edges.saturating_sub(before.edges) as usize;
-        }
-
-        Ok(result)
-    }
-
-    /// Index specific files.
-    ///
-    /// Uses a mutex to prevent concurrent indexing operations.
-    pub async fn index_files(&self, file_paths: &[String]) -> Result<IndexResult> {
-        let _guard = self.lock_index_mutex().await;
-        if self.file_lock.borrow_mut().acquire().is_err() {
-            return Ok(lock_failure_index_result());
-        }
-        let result = self.index_files_locked(file_paths).await;
-        self.file_lock.borrow_mut().release();
-        result
-    }
-
-    async fn index_files_locked(&self, file_paths: &[String]) -> Result<IndexResult> {
-        let before = self.queries.get_node_and_edge_count()?;
-
-        // Symbol names present BEFORE re-indexing. A symbol that the edit
-        // removed or renamed only exists in this pre-state — collecting names
-        // after the re-index alone would skip it, leaving stale references to
-        // the old name unrepaired.
-        let mut changed_node_names = Vec::new();
-        for file_path in file_paths {
-            for node in self.queries.get_nodes_by_file(file_path)? {
-                if !changed_node_names.contains(&node.name) {
-                    changed_node_names.push(node.name);
-                }
-            }
-        }
-
-        let orchestrator = self.orchestrator();
-        let mut result = orchestrator.index_files(file_paths).await?;
-        let touched = result.success && result.files_indexed > 0;
-
-        if touched {
-            orchestrator.reset_detected_frameworks();
-            self.resolver.initialize();
-            self.resolver.run_post_extract();
-
-            // Union in the post-index names (newly added or renamed-to
-            // symbols) so both sides of a rename get their references
-            // re-resolved.
-            for file_path in file_paths {
-                for node in self.queries.get_nodes_by_file(file_path)? {
-                    if !changed_node_names.contains(&node.name) {
-                        changed_node_names.push(node.name);
-                    }
-                }
-            }
-
-            self.link_documents(DocLinkScope::for_changed(file_paths));
-            let by_file = self
-                .queries
-                .get_unresolved_references_by_files(file_paths)?;
-            let by_name = self
-                .queries
-                .get_unresolved_references_by_names(&changed_node_names)?;
-            let unresolved_refs = dedupe_unresolved_refs(by_file, by_name);
-            self.resolver
-                .resolve_and_persist(&unresolved_refs, None)
-                .await?;
-
-            self.db.borrow().run_maintenance();
-
             let after = self.queries.get_node_and_edge_count()?;
             result.nodes_created = after.nodes.saturating_sub(before.nodes) as usize;
             result.edges_created = after.edges.saturating_sub(before.edges) as usize;
@@ -889,33 +620,14 @@ impl CodeGraph {
             .collect())
     }
 
-    /// Check if an indexing operation is currently in progress.
-    pub fn is_indexing(&self) -> bool {
-        self.index_mutex.try_lock().is_err()
-    }
-
     // =========================================================================
-    // File Watching
+    // Index State
     // =========================================================================
-
-    /// Files that changed since the last index (what the next `sync` reads).
-    pub fn get_changed_files(&self) -> Result<ChangedFiles> {
-        self.orchestrator().get_changed_files()
-    }
 
     /// Most recent index timestamp (ms since epoch) across all tracked files,
     /// or `None` when nothing is indexed yet.
     pub fn get_last_indexed_at(&self) -> Result<Option<i64>> {
         self.queries.get_last_indexed_at()
-    }
-
-    /// Completeness marker left by the most recent full-index attempt.
-    pub fn get_index_state(&self) -> Result<Option<IndexState>> {
-        Ok(self
-            .queries
-            .get_metadata("index_state")?
-            .as_deref()
-            .and_then(IndexState::parse))
     }
 
     /// Engine and extraction versions stamped by the most recent non-empty
@@ -948,52 +660,9 @@ impl CodeGraph {
         Ok(self.get_last_indexed_at()?.is_some())
     }
 
-    /// Extract nodes and edges from source code (without storing).
-    pub fn extract_from_source(&self, file_path: &str, source: &str) -> ExtractionResult {
-        let config = crate::project_config::load_project_config(&self.project_root);
-        let language = crate::extraction::detect_language_with_overrides(
-            file_path,
-            Some(source),
-            config.extension_overrides(),
-        );
-        extract_from_source(file_path, source, Some(language), None)
-    }
-
     // =========================================================================
     // Reference Resolution
     // =========================================================================
-
-    /// Resolve unresolved references and create edges.
-    ///
-    /// This method takes unresolved references from extraction and attempts
-    /// to resolve them using multiple strategies:
-    /// - Framework-specific patterns (React, Express, Laravel)
-    /// - Import-based resolution
-    /// - Name-based symbol matching
-    pub async fn resolve_references(
-        &self,
-        on_progress: Option<&mut dyn FnMut(usize, usize)>,
-    ) -> Result<ResolutionResult> {
-        self.link_documents(DocLinkScope::All);
-        // Get all unresolved references from the database
-        let unresolved_refs = self.queries.get_unresolved_references()?;
-        self.resolver
-            .resolve_and_persist(&unresolved_refs, on_progress)
-            .await
-    }
-
-    /// Resolve references in batches to keep memory bounded on large
-    /// codebases. Processes chunks of unresolved refs, persisting results
-    /// after each batch.
-    pub async fn resolve_references_batched(
-        &self,
-        on_progress: Option<&mut dyn FnMut(usize, usize)>,
-    ) -> Result<ResolutionResult> {
-        self.link_documents(DocLinkScope::All);
-        self.resolver
-            .resolve_and_persist_batched(on_progress, None)
-            .await
-    }
 
     /// Link documents' references (RFC numbers, Markdown links, feature
     /// gates) before general resolution runs. Best effort: a failure is
@@ -1007,16 +676,6 @@ impl CodeGraph {
         }
     }
 
-    /// Get detected frameworks in the project.
-    pub fn get_detected_frameworks(&self) -> Vec<String> {
-        self.resolver.get_detected_frameworks()
-    }
-
-    /// Re-initialize the resolver (useful after adding new files).
-    pub fn reinitialize_resolver(&self) {
-        self.resolver.initialize();
-    }
-
     // =========================================================================
     // Graph Statistics
     // =========================================================================
@@ -1027,23 +686,6 @@ impl CodeGraph {
         stats.db_size_bytes = self.db.borrow().get_size()?;
         Ok(stats)
     }
-
-    /// Active SQLite backend for this project's connection (`"native"`).
-    pub fn get_backend(&self) -> SqliteBackend {
-        self.db.borrow().get_backend()
-    }
-
-    /// The journal mode actually in effect ('wal', 'delete', …). 'wal' means
-    /// readers never block on a concurrent writer; anything else means they
-    /// can, which is the precondition for the "database is locked" failures in
-    /// issue #238.
-    pub fn get_journal_mode(&self) -> Result<String> {
-        self.db.borrow().get_journal_mode()
-    }
-
-    // =========================================================================
-    // Resolution benchmarking
-    // =========================================================================
 
     // =========================================================================
     // Node Operations
@@ -1084,73 +726,12 @@ impl CodeGraph {
     }
 
     // =========================================================================
-    // File Operations
-    // =========================================================================
-
-    /// Get a file record by path.
-    pub fn get_file(&self, file_path: &str) -> Result<Option<FileRecord>> {
-        self.queries.get_file_by_path(file_path)
-    }
-
-    /// Get all tracked files.
-    pub fn get_files(&self) -> Result<Vec<FileRecord>> {
-        self.queries.get_all_files()
-    }
-
-    /// Path and language of the tracked files at or under `prefix` (all of
-    /// them for an empty prefix), in path order.
-    pub fn get_file_languages_under(&self, prefix: &str) -> Result<Vec<(String, Language)>> {
-        self.queries.get_file_languages_under(prefix)
-    }
-
-    /// Build a generated-file predicate over a bounded candidate path set.
-    pub fn generated_file_predicate(
-        &self,
-        file_paths: &[String],
-    ) -> Result<crate::extraction::GeneratedFilePredicate> {
-        self.queries.generated_file_predicate(file_paths)
-    }
-
-    /// Count indexed files whose persisted source metadata marks them generated.
-    pub fn get_generated_file_count(&self) -> Result<i64> {
-        self.queries.count_generated_files()
-    }
-
-    // =========================================================================
-    // Graph Query Methods
-    // =========================================================================
-
-    // =========================================================================
-    // Context Building
-    // =========================================================================
-
-    // =========================================================================
     // Database Management
     // =========================================================================
-
-    /// Optimize the database (vacuum and analyze).
-    pub fn optimize(&self) -> Result<()> {
-        self.db.borrow().optimize()
-    }
 
     /// Clear all data from the graph.
     pub fn clear(&self) -> Result<()> {
         self.queries.clear()
-    }
-
-    /// Alias for close() for backwards compatibility.
-    #[deprecated(note = "Use close() instead")]
-    pub fn destroy(&self) {
-        self.close();
-    }
-
-    /// Completely remove CodeGraph from the project.
-    /// This closes the database and deletes the .codegraph directory.
-    ///
-    /// WARNING: This permanently deletes all CodeGraph data for the project.
-    pub fn uninitialize(&self) -> Result<()> {
-        self.close();
-        remove_directory(&self.project_root)
     }
 }
 

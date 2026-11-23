@@ -90,7 +90,7 @@ async fn connects_include_to_real_header_file_via_include_dir_scan() {
 // =============================================================================
 
 #[tokio::test(flavor = "current_thread")]
-async fn resolve_one_skips_c_stdlib_calls_unless_declared_locally() {
+async fn resolution_skips_c_stdlib_calls_unless_declared_locally() {
     let fx = Fx::new();
     let q = fx.q();
     let caller = node(
@@ -106,7 +106,6 @@ async fn resolve_one_skips_c_stdlib_calls_unless_declared_locally() {
     q.insert_nodes(&[caller]).unwrap();
 
     let resolver = fx.resolver();
-    resolver.warm_caches();
     let stdlib_call = UnresolvedRef {
         from_node_id: "func:src/main.c:main:1".to_string(),
         reference_name: "printf".to_string(),
@@ -118,7 +117,7 @@ async fn resolve_one_skips_c_stdlib_calls_unless_declared_locally() {
         candidates: None,
         metadata: None,
     };
-    assert!(resolver.resolve_one(&stdlib_call).is_none());
+    assert!(resolve(&resolver, &stdlib_call).await.is_none());
 
     let fx = Fx::new();
     let q = fx.q();
@@ -145,9 +144,8 @@ async fn resolve_one_skips_c_stdlib_calls_unless_declared_locally() {
     q.insert_nodes(&[caller, local_printf]).unwrap();
 
     let resolver = fx.resolver();
-    resolver.warm_caches();
-    let resolved = resolver
-        .resolve_one(&stdlib_call)
+    let resolved = resolve(&resolver, &stdlib_call)
+        .await
         .expect("declared local printf resolves");
     assert_eq!(resolved.target_node_id, "func:src/main.c:printf:7");
 }

@@ -90,15 +90,6 @@ pub struct SyncResult {
     pub changed_node_names: Option<Vec<String>>,
 }
 
-/// Return shape of [`ExtractionOrchestrator::get_changed_files`].
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChangedFiles {
-    pub added: Vec<String>,
-    pub modified: Vec<String>,
-    pub removed: Vec<String>,
-}
-
 /// Return shape of [`ExtractionOrchestrator::reconcile_removed_files`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

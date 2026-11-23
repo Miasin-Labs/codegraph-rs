@@ -94,8 +94,13 @@ fn project() -> (tempfile::TempDir, PathBuf, PathBuf) {
     (dir, c, cpp)
 }
 
+/// The graph of `target` in `file`: a function's name, or `LINE` / `LINE:COL`.
 fn graph(file: &Path, target: &str) -> FlowGraph {
-    llvm_cfg(file, &Selector::parse(target))
+    let selector = match target.split(':').next().unwrap_or(target).parse() {
+        Ok(line) => Selector::Line(line),
+        Err(_) => Selector::Name(target.to_string()),
+    };
+    llvm_cfg(file, &selector)
         .unwrap_or_else(|error| panic!("{target}: {error}"))
         .unwrap_or_else(|| panic!("{target}: no compile command"))
 }
@@ -245,15 +250,19 @@ fn files_without_a_command_and_failures_say_why() {
     let (dir, c, _) = project();
     let stray = dir.path().join("stray.c");
     std::fs::write(&stray, "int f(void) { return 0; }\n").unwrap();
-    assert!(llvm_cfg(&stray, &Selector::parse("f")).unwrap().is_none());
-    match llvm_cfg(&c, &Selector::parse("nowhere")) {
+    assert!(
+        llvm_cfg(&stray, &Selector::Name("f".into()))
+            .unwrap()
+            .is_none()
+    );
+    match llvm_cfg(&c, &Selector::Name("nowhere".into())) {
         Err(LlvmError::NoFunction(why)) => {
             assert!(why.contains("no function \"nowhere\""), "{why}")
         }
         other => panic!("{other:?}"),
     }
     std::fs::write(&c, "int broken( {\n").unwrap();
-    match llvm_cfg(&c, &Selector::parse("broken")) {
+    match llvm_cfg(&c, &Selector::Name("broken".into())) {
         Err(LlvmError::Compile(why)) => {
             assert!(
                 why.starts_with("clang could not compile the file to LLVM IR: "),

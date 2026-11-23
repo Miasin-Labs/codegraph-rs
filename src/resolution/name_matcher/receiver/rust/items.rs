@@ -5,7 +5,7 @@
 use super::bindings::{Binding, binding_in_line};
 use super::lookup::resolve_type;
 use super::types::starts_uppercase;
-use super::{Inference, MAX_LINE_BYTES, Origin, Value};
+use super::{Inference, MAX_LINE_BYTES, Value};
 use crate::resolution::line_index::Lines;
 use crate::types::{Language, NodeKind};
 
@@ -64,7 +64,7 @@ impl Inference<'_> {
         Some(Value::Written {
             text,
             self_ty: None,
-            file: Origin::Project(file),
+            file,
         })
     }
 }

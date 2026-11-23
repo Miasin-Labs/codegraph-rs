@@ -123,23 +123,6 @@ pub struct Store {
     root: PathBuf,
 }
 
-/// One call of a project function, by a body of the project.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CallRow {
-    /// The caller's file (project-relative).
-    pub path: String,
-    /// The calling function as rustc names it; a closure's call is its
-    /// enclosing function's.
-    pub caller: String,
-    /// The caller's definition line.
-    pub caller_line: u32,
-    /// The line of the call.
-    pub line: u32,
-    /// `None`: rustc's own target. `dyn`/`generic`: the target is one of
-    /// the implementations a dispatched call may run.
-    pub dispatch: Option<String>,
-}
-
 fn db_error(error: rusqlite::Error) -> CodeGraphError {
     CodeGraphError::other(format!("mir store: {error}"))
 }
@@ -339,29 +322,6 @@ impl Store {
             .prepare(&format!("{ROW_COLUMNS} {filter}"))
             .map_err(db_error)?;
         let rows = statement.query_map([path], row_of).map_err(db_error)?;
-        rows.collect::<rusqlite::Result<_>>().map_err(db_error)
-    }
-
-    /// The calls of the function defined at `path:line`, in source order.
-    pub fn callers_of(&self, path: &str, line: u32) -> Result<Vec<CallRow>> {
-        let mut statement = self
-            .conn
-            .prepare(
-                "SELECT DISTINCT path, caller, caller_line, line, dispatch FROM calls
-                 WHERE target_path = ?1 AND target_line = ?2 ORDER BY path, line, caller",
-            )
-            .map_err(db_error)?;
-        let rows = statement
-            .query_map(params![path, line], |row| {
-                Ok(CallRow {
-                    path: row.get(0)?,
-                    caller: row.get(1)?,
-                    caller_line: row.get(2)?,
-                    line: row.get(3)?,
-                    dispatch: row.get(4)?,
-                })
-            })
-            .map_err(db_error)?;
         rows.collect::<rusqlite::Result<_>>().map_err(db_error)
     }
 

@@ -24,17 +24,14 @@ async fn full_indexing_counts_file_level_tracked_yaml_files_as_indexed() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn full_indexing_counts_file_level_tracked_yaml_twig_files_as_indexed_in_index_files() {
+async fn full_indexing_counts_file_level_tracked_yaml_twig_files_as_indexed() {
     let temp_dir = tempfile::tempdir().unwrap();
     fs::write(temp_dir.path().join("app.yaml"), "name: test\n").unwrap();
     fs::write(temp_dir.path().join("view.twig"), "{{ title }}\n").unwrap();
 
     let (_conn, queries) = open_graph(temp_dir.path());
     let orch = ExtractionOrchestrator::new(temp_dir.path(), &queries);
-    let result = orch
-        .index_files(&["app.yaml".to_string(), "view.twig".to_string()])
-        .await
-        .expect("index_files");
+    let result = orch.index_all(None, None).await.expect("index_all");
 
     assert!(result.success);
     assert_eq!(result.files_indexed, 2);
@@ -70,7 +67,7 @@ async fn full_indexing_counts_file_level_tracked_properties_files_as_indexed() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn full_indexing_counts_the_full_file_level_tracked_class_in_index_files() {
+async fn full_indexing_counts_the_full_file_level_tracked_class() {
     let temp_dir = tempfile::tempdir().unwrap();
     fs::write(temp_dir.path().join("app.yaml"), "name: test\n").unwrap();
     fs::write(temp_dir.path().join("view.twig"), "{{ title }}\n").unwrap();
@@ -82,14 +79,7 @@ async fn full_indexing_counts_the_full_file_level_tracked_class_in_index_files()
 
     let (_conn, queries) = open_graph(temp_dir.path());
     let orch = ExtractionOrchestrator::new(temp_dir.path(), &queries);
-    let result = orch
-        .index_files(&[
-            "app.yaml".to_string(),
-            "view.twig".to_string(),
-            "application.properties".to_string(),
-        ])
-        .await
-        .expect("index_files");
+    let result = orch.index_all(None, None).await.expect("index_all");
 
     assert!(result.success);
     assert_eq!(result.files_indexed, 3);

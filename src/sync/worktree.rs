@@ -21,46 +21,9 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
-
 use crate::directory::{checkout_below_index_root, find_nearest_codegraph_root, real_path_lenient};
 
-/// Run `git <args>` in `cwd` and return trimmed stdout, or `None` on any
-/// failure (git missing, non-zero exit, unreadable cwd).
-fn git_output(args: &[&str], cwd: &Path) -> Option<String> {
-    let out = crate::git_env::git()
-        .args(args)
-        .current_dir(cwd)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-/// Absolute, symlink-resolved toplevel of the git working tree that `dir`
-/// belongs to, or `None` when `dir` isn't inside a git repo (or git is
-/// missing).
-///
-/// `git rev-parse --show-toplevel` returns the per-worktree root: the main
-/// checkout and each linked worktree report their own distinct directory.
-/// This spawns `git`; index-ownership checks use the filesystem-only
-/// [`detect_worktree_index_mismatch`] instead.
-pub fn git_worktree_root(dir: &Path) -> Option<PathBuf> {
-    let out = git_output(&["rev-parse", "--show-toplevel"], dir)?;
-    if out.is_empty() {
-        None
-    } else {
-        Some(realpath(Path::new(&out)))
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeIndexMismatch {
     /// The git checkout the command was run from.
     pub worktree_root: PathBuf,
@@ -114,23 +77,8 @@ pub fn find_writable_codegraph_root(
     }
 }
 
-/// One-line-per-fact warning describing a detected mismatch.
-pub fn worktree_mismatch_warning(m: &WorktreeIndexMismatch) -> String {
-    format!(
-        "This CodeGraph index belongs to a different git checkout.\n\
-        \x20 Running in: {}\n\
-        \x20 Index from: {}\n\
-        Results reflect that checkout's code (often a different branch), not this one — \
-        symbols changed only here are missing. Run \"codegraph init\" in this checkout \
-        for a checkout-local index.",
-        m.worktree_root.display(),
-        m.index_root.display()
-    )
-}
-
-/// Compact, single-line variant for prefixing a tool's result. Read tools
-/// return their answer inline, so the heads-up has to ride on the same payload
-/// the agent is already reading — a multi-line block would bury the result.
+/// The one-line notice a read prints (on stderr) when the index it reads
+/// belongs to a different checkout.
 pub fn worktree_mismatch_notice(m: &WorktreeIndexMismatch) -> String {
     format!(
         "CodeGraph results below come from a different git checkout's index ({}), \
@@ -157,24 +105,6 @@ pub fn worktree_write_refusal(m: &WorktreeIndexMismatch) -> String {
     )
 }
 
-/// Why a borrowed index is read but never synced.
-pub fn worktree_auto_sync_reason(m: &WorktreeIndexMismatch) -> String {
-    format!(
-        "the index at {index} belongs to a different git checkout than this session \
-        ({here}), so this session reads it but never syncs it; run \"codegraph init {here}\" \
-        for a live, checkout-local index",
-        here = m.worktree_root.display(),
-        index = m.index_root.display()
-    )
-}
-
-/// Resolve symlinks where possible so tmp/realpath quirks don't break equality;
-/// falls back to the absolute path.
-fn realpath(p: &Path) -> PathBuf {
-    let absolute = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
-    std::fs::canonicalize(&absolute).unwrap_or(absolute)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,15 +114,6 @@ mod tests {
             worktree_root: PathBuf::from("/repo/wt"),
             index_root: PathBuf::from("/repo"),
         }
-    }
-
-    #[test]
-    fn warning_contains_both_paths_and_the_fix() {
-        let msg = worktree_mismatch_warning(&sample());
-        assert!(msg.contains("/repo/wt"));
-        assert!(msg.contains("Index from: /repo"));
-        assert!(msg.contains("codegraph init"));
-        assert!(msg.starts_with("This CodeGraph index belongs to a different git checkout.\n"));
     }
 
     #[test]
@@ -211,15 +132,5 @@ mod tests {
         assert!(msg.contains("Index from: /repo"));
         assert!(msg.contains("codegraph init /repo/wt"));
         assert!(msg.contains("run the command from /repo"));
-        let reason = worktree_auto_sync_reason(&sample());
-        assert!(!reason.contains('\n'));
-        assert!(reason.contains("never syncs it"));
-    }
-
-    #[test]
-    fn mismatch_serializes_camel_case() {
-        let v = serde_json::to_value(sample()).unwrap();
-        assert_eq!(v["worktreeRoot"], "/repo/wt");
-        assert_eq!(v["indexRoot"], "/repo");
     }
 }

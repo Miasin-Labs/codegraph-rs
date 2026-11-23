@@ -231,22 +231,10 @@ enum Value {
     Written {
         text: String,
         self_ty: Option<RustType>,
-        file: Origin,
+        file: String,
     },
     /// A type already resolved.
     Resolved(RustType),
-}
-
-/// Where a written type is written: a file of the project, or — reached
-/// through a dependency's return type — a file of a crate outside it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Origin {
-    Project(String),
-    /// `file` of `krate`'s graph (see [`crate::resolution::ForeignTypes`]).
-    Foreign {
-        krate: String,
-        file: String,
-    },
 }
 
 struct Inference<'a> {
@@ -266,7 +254,7 @@ impl Inference<'_> {
         Value::Written {
             text: text.into(),
             self_ty: self.owner.clone(),
-            file: Origin::Project(self.reference.file_path.clone()),
+            file: self.reference.file_path.clone(),
         }
     }
 
@@ -287,36 +275,15 @@ impl Inference<'_> {
         }
     }
 
-    /// What a written type means where it is written: in a project file, as
-    /// the file's `use` declarations say; in a file of a crate outside the
-    /// project, as that crate's graph says (a type it defines or imports),
-    /// else by name only (`Vec`, a generic `T`) — no method is looked up
-    /// on it there.
+    /// What a written type means in the project file it is written in, as
+    /// the file's `use` declarations say.
     fn resolve_written(
         &self,
         named: types::Named<'_>,
         self_ty: Option<&RustType>,
-        file: &Origin,
+        file: &str,
     ) -> Option<RustType> {
-        match file {
-            Origin::Project(file) => {
-                resolve_named(named, self_ty, file, self.reference, self.context)
-            }
-            Origin::Foreign { krate, file } => match named {
-                types::Named::SelfType => self_ty.cloned(),
-                types::Named::Structural(name) => Some(RustType::external(name)),
-                types::Named::Path(path) => {
-                    let placed = self
-                        .context
-                        .foreign_types()
-                        .and_then(|foreign| foreign.resolve_type(krate, file, path));
-                    match placed {
-                        Some((krate, path)) => RustType::in_crate(&krate, path),
-                        None => Some(RustType::external(path.rsplit("::").next()?)),
-                    }
-                }
-            },
-        }
+        resolve_named(named, self_ty, file, self.reference, self.context)
     }
 
     /// `Option<T>`/`Result<T, _>` to `T`. A resolved external type stays

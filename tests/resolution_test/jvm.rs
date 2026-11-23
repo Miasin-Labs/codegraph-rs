@@ -229,7 +229,7 @@ async fn kotlin_imports_without_semicolon_resolve_top_level_symbols_by_qualified
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn resolve_one_skips_jvm_namespace_segments_but_not_types() {
+async fn resolution_skips_jvm_namespace_segments_but_not_types() {
     let fx = Fx::new();
     let q = fx.q();
     let caller = node(
@@ -255,7 +255,6 @@ async fn resolve_one_skips_jvm_namespace_segments_but_not_types() {
     q.insert_nodes(&[caller, target]).unwrap();
 
     let resolver = fx.resolver();
-    resolver.warm_caches();
     let package_ref = UnresolvedRef {
         from_node_id: "method:src/Main.java:Main::run:1".to_string(),
         reference_name: "org".to_string(),
@@ -267,13 +266,13 @@ async fn resolve_one_skips_jvm_namespace_segments_but_not_types() {
         candidates: None,
         metadata: None,
     };
-    assert!(resolver.resolve_one(&package_ref).is_none());
+    assert!(resolve(&resolver, &package_ref).await.is_none());
 
     let type_ref = UnresolvedRef {
         reference_name: "Builder".to_string(),
         ..package_ref
     };
-    let resolved = resolver.resolve_one(&type_ref).expect("type resolves");
+    let resolved = resolve(&resolver, &type_ref).await.expect("type resolves");
     assert_eq!(
         resolved.target_node_id,
         "class:src/com/example/Builder.java:Builder:1"
@@ -290,7 +289,7 @@ async fn resolve_one_skips_jvm_namespace_segments_but_not_types() {
         candidates: None,
         metadata: None,
     };
-    assert!(resolver.resolve_one(&external_call).is_none());
+    assert!(resolve(&resolver, &external_call).await.is_none());
 
     let stdlib_import = UnresolvedRef {
         reference_name: "java.util.List".to_string(),
@@ -298,7 +297,7 @@ async fn resolve_one_skips_jvm_namespace_segments_but_not_types() {
         language: Language::Java,
         ..external_call.clone()
     };
-    assert!(resolver.resolve_one(&stdlib_import).is_none());
+    assert!(resolve(&resolver, &stdlib_import).await.is_none());
 
     let stdlib_type = UnresolvedRef {
         reference_name: "String".to_string(),
@@ -306,11 +305,11 @@ async fn resolve_one_skips_jvm_namespace_segments_but_not_types() {
         language: Language::Java,
         ..external_call
     };
-    assert!(resolver.resolve_one(&stdlib_type).is_none());
+    assert!(resolve(&resolver, &stdlib_type).await.is_none());
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn resolve_one_keeps_project_classes_that_match_jvm_stdlib_names() {
+async fn resolution_keeps_project_classes_that_match_jvm_stdlib_names() {
     let fx = Fx::new();
     let q = fx.q();
     let caller = node(
@@ -336,7 +335,6 @@ async fn resolve_one_keeps_project_classes_that_match_jvm_stdlib_names() {
     q.insert_nodes(&[caller, local_string]).unwrap();
 
     let resolver = fx.resolver();
-    resolver.warm_caches();
     let type_ref = UnresolvedRef {
         from_node_id: "method:src/Main.java:Main::run:1".to_string(),
         reference_name: "String".to_string(),
@@ -348,8 +346,8 @@ async fn resolve_one_keeps_project_classes_that_match_jvm_stdlib_names() {
         candidates: None,
         metadata: None,
     };
-    let resolved = resolver
-        .resolve_one(&type_ref)
+    let resolved = resolve(&resolver, &type_ref)
+        .await
         .expect("local String resolves");
     assert_eq!(resolved.target_node_id, "class:src/String.java:String:1");
 }

@@ -108,22 +108,6 @@ pub enum ImportOutcome {
     Info(ImportInfo),
 }
 
-/// Information about a single variable within a declaration.
-/// Returned by a language's `extract_variables` hook.
-#[derive(Debug, Clone)]
-pub struct VariableInfo<'tree> {
-    /// Variable name
-    pub name: String,
-    /// Node kind: `variable` or `constant`
-    pub kind: NodeKind,
-    /// Optional signature string
-    pub signature: Option<String>,
-    /// If set, this declarator is actually a function and should be extracted as such
-    pub delegate_to_function: Option<SyntaxNode<'tree>>,
-    /// The AST node to use for positioning (may differ from the declaration node)
-    pub position_node: Option<SyntaxNode<'tree>>,
-}
-
 /// A call site recovered from tokens the grammar leaves unparsed, such as the
 /// arguments of a Rust macro invocation (`assert_eq!(helper(), 1)`).
 /// Returned by [`LanguageExtractor::extract_token_calls`].
@@ -484,12 +468,6 @@ pub trait LanguageExtractor: Send + Sync {
     /// for the tri-state semantics.
     fn extract_import(&self, _node: SyntaxNode<'_>, _source: &str) -> ImportOutcome {
         ImportOutcome::NotHandled
-    }
-
-    /// Extract variable declarations from a variable declaration node.
-    /// Returns info about each declared variable, allowing the core to create nodes.
-    fn extract_variables<'t>(&self, _node: SyntaxNode<'t>, _source: &str) -> Vec<VariableInfo<'t>> {
-        Vec::new()
     }
 
     /// Extract receiver/owner type name from a method declaration.

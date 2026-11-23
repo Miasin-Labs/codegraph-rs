@@ -1,24 +1,13 @@
-use std::path::Path;
-
+use codegraph::find_nearest_codegraph_root;
 use codegraph::sync::worktree::{
     WorktreeIndexMismatch,
     detect_worktree_index_mismatch,
+    find_writable_codegraph_root,
     worktree_mismatch_notice,
     worktree_write_refusal,
 };
 
-use super::{PathBuf, error_msg, is_initialized, lexical_resolve, process};
-
-/// Nearest directory at or above `absolute` holding an index, or `absolute`
-/// itself when there is none (the command then fails with a helpful error).
-fn nearest_index_root(absolute: &Path) -> PathBuf {
-    // Every ancestor up to and including the filesystem root is checked.
-    absolute
-        .ancestors()
-        .find(|ancestor| is_initialized(ancestor))
-        .unwrap_or(absolute)
-        .to_path_buf()
-}
+use super::{PathBuf, error_msg, lexical_resolve, process};
 
 /// Resolution for commands that READ the index: the nearest index at or above
 /// the path. One that belongs to a different git checkout (a worktree nested
@@ -26,25 +15,21 @@ fn nearest_index_root(absolute: &Path) -> PathBuf {
 /// worktree notice on stderr so stdout stays machine-readable.
 pub(crate) fn resolve_project_path(path_arg: Option<&str>) -> PathBuf {
     let start = resolve_absolute(path_arg);
-    let root = nearest_index_root(&start);
+    let root = find_nearest_codegraph_root(&start).unwrap_or_else(|| start.clone());
     if let Some(mismatch) = detect_worktree_index_mismatch(&start, &root) {
         eprintln!("{}", worktree_mismatch_notice(&mismatch));
     }
     root
 }
 
-/// Resolution for commands that WRITE the index (`sync`, `uninit`, `unlock`,
-/// a bare `index`): the nearest index, unless it belongs to a different git
+/// Resolution for commands that WRITE the index (`sync`, a bare `index`):
+/// the nearest index, unless it belongs to a different git
 /// checkout than the path — then `Err`, and the caller must leave it alone.
 pub(crate) fn resolve_writable_project_path(
     path_arg: Option<&str>,
 ) -> Result<PathBuf, WorktreeIndexMismatch> {
     let start = resolve_absolute(path_arg);
-    let root = nearest_index_root(&start);
-    match detect_worktree_index_mismatch(&start, &root) {
-        Some(mismatch) => Err(mismatch),
-        None => Ok(root),
-    }
+    Ok(find_writable_codegraph_root(&start)?.unwrap_or(start))
 }
 
 /// Exit after a write command found only another checkout's index. `quiet`

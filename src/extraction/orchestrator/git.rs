@@ -409,7 +409,7 @@ mod tests {
         let root = temp.path();
         build_include_ignored_fixture(root);
 
-        let config = ProjectConfig::load(root);
+        let config = crate::project_config::load_project_config(root);
 
         // Baseline (real git): includeIgnored pulls in dir_b/b.c. Asserting this
         // first means the test fails loudly if the shim ever stops shimming,
@@ -457,8 +457,9 @@ mod tests {
     #[ignore = "run by include_ignored_survives_recurse_submodules_failure_on_old_git"]
     fn scan_under_shim() {
         let root = std::path::PathBuf::from(std::env::var_os(SHIM_ROOT_VAR).expect(SHIM_ROOT_VAR));
-        let files = get_git_visible_files(&root, &ProjectConfig::load(&root))
-            .expect("git-aware scan must survive old-git ls-files failure");
+        let files =
+            get_git_visible_files(&root, &crate::project_config::load_project_config(&root))
+                .expect("git-aware scan must survive old-git ls-files failure");
         assert!(
             files.iter().any(|f| f == "dir_b/embedded/b.c"),
             "includeIgnored must still work when --recurse-submodules is unsupported: {files:?}"

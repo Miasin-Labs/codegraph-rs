@@ -7,7 +7,6 @@ use codegraph::directory::{
     create_directory,
     get_codegraph_dir,
     is_initialized,
-    remove_directory,
     validate_directory,
 };
 
@@ -99,18 +98,4 @@ fn should_detect_invalid_directory() {
     let validation = validate_directory(tmp.path());
     assert!(!validation.valid);
     assert!(!validation.errors.is_empty());
-}
-
-// describe('Uninitialize')
-
-// "should remove .CodeGraph directory"
-#[test]
-fn uninitialize_removes_codegraph_directory() {
-    let tmp = tempfile::tempdir().unwrap();
-    init_project(tmp.path());
-
-    remove_directory(tmp.path()).unwrap();
-
-    assert!(!get_codegraph_dir(tmp.path()).exists());
-    assert!(!is_initialized(tmp.path()));
 }

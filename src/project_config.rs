@@ -38,10 +38,6 @@ pub struct ProjectConfig {
 }
 
 impl ProjectConfig {
-    pub fn load(project_root: &Path) -> Self {
-        load_project_config(project_root)
-    }
-
     pub fn extension_overrides(&self) -> &HashMap<String, Language> {
         &self.extensions
     }
@@ -129,16 +125,6 @@ pub fn load_project_config(project_root: &Path) -> ProjectConfig {
             },
         );
     config
-}
-
-/// Forget cached project configs. Primarily useful after programmatic rewrites.
-pub fn clear_project_config_cache() {
-    if let Some(cache) = CONFIG_CACHE.get() {
-        cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
-    }
 }
 
 fn extract_extensions(value: Option<&Value>, file: &Path) -> HashMap<String, Language> {

@@ -2,8 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use codegraph::db::{DatabaseConnection, QueryBuilder};
-use codegraph::resolution::{ReferenceResolver, UnresolvedRef, create_resolver};
-use codegraph::types::{EdgeKind, FileRecord, Language, Node, NodeKind};
+use codegraph::resolution::{ReferenceResolver, ResolvedRef, UnresolvedRef, create_resolver};
+use codegraph::types::{EdgeKind, FileRecord, Language, Node, NodeKind, UnresolvedReference};
 use tempfile::{TempDir, tempdir};
 
 pub(crate) struct Fx {
@@ -106,4 +106,29 @@ pub(crate) fn ref_from(
         candidates: None,
         metadata: None,
     }
+}
+
+/// Resolve one reference the way an index does
+/// (`ReferenceResolver::resolve_all`, the snapshot resolver).
+pub(crate) async fn resolve(
+    resolver: &ReferenceResolver,
+    reference: &UnresolvedRef,
+) -> Option<ResolvedRef> {
+    let stored = UnresolvedReference {
+        from_node_id: reference.from_node_id.clone(),
+        reference_name: reference.reference_name.clone(),
+        reference_kind: reference.reference_kind,
+        line: reference.line,
+        column: reference.column,
+        file_path: Some(reference.file_path.clone()),
+        language: Some(reference.language),
+        candidates: reference.candidates.clone(),
+        metadata: reference.metadata.clone(),
+    };
+    resolver
+        .resolve_all(&[stored], None)
+        .await
+        .expect("resolve")
+        .resolved
+        .pop()
 }

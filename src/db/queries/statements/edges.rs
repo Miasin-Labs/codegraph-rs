@@ -69,16 +69,6 @@ impl QueryBuilder {
         })
     }
 
-    /// Delete all edges from a source node.
-    pub fn delete_edges_by_source(&self, source_id: &str) -> Result<()> {
-        let mut stmt = self
-            .db
-            .conn()
-            .prepare_cached("DELETE FROM edges WHERE source = ?")?;
-        stmt.execute([source_id])?;
-        Ok(())
-    }
-
     /// Get outgoing edges from a node.
     pub fn get_outgoing_edges(
         &self,
@@ -108,26 +98,6 @@ impl QueryBuilder {
             .conn()
             .prepare_cached("SELECT * FROM edges WHERE source = ?")?;
         let rows = stmt.query_map([source_id], edge_from_row)?;
-        rows.map(|r| r.map_err(Into::into)).collect()
-    }
-
-    /// Get outgoing edges from multiple source nodes in one query.
-    pub fn get_outgoing_edges_for_sources(
-        &self,
-        source_ids: &[String],
-        kinds: Option<&[EdgeKind]>,
-    ) -> Result<Vec<Edge>> {
-        if source_ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let ids_json = serde_json::to_string(source_ids)?;
-        let mut sql =
-            String::from("SELECT * FROM edges WHERE source IN (SELECT value FROM json_each(?))");
-        let mut params: Vec<Value> = vec![Value::Text(ids_json)];
-        push_edge_kind_filter(&mut sql, &mut params, kinds);
-
-        let mut stmt = self.db.conn().prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(params), edge_from_row)?;
         rows.map(|r| r.map_err(Into::into)).collect()
     }
 
@@ -168,29 +138,6 @@ impl QueryBuilder {
         let mut sql =
             String::from("SELECT * FROM edges WHERE target IN (SELECT value FROM json_each(?))");
         let mut params: Vec<Value> = vec![Value::Text(ids_json)];
-        push_edge_kind_filter(&mut sql, &mut params, kinds);
-
-        let mut stmt = self.db.conn().prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(params), edge_from_row)?;
-        rows.map(|r| r.map_err(Into::into)).collect()
-    }
-
-    /// Find all edges where both source and target are in the given node set.
-    /// Useful for recovering inter-node connectivity after BFS.
-    pub fn find_edges_between_nodes(
-        &self,
-        node_ids: &[String],
-        kinds: Option<&[EdgeKind]>,
-    ) -> Result<Vec<Edge>> {
-        if node_ids.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let ids_json = serde_json::to_string(node_ids)?;
-        let mut sql = String::from(
-            "SELECT * FROM edges WHERE source IN (SELECT value FROM json_each(?)) AND target IN (SELECT value FROM json_each(?))",
-        );
-        let mut params: Vec<Value> = vec![Value::Text(ids_json.clone()), Value::Text(ids_json)];
         push_edge_kind_filter(&mut sql, &mut params, kinds);
 
         let mut stmt = self.db.conn().prepare(&sql)?;

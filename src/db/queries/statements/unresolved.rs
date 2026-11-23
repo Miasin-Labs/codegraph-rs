@@ -54,26 +54,6 @@ impl QueryBuilder {
         })
     }
 
-    /// Delete unresolved references from a node.
-    pub fn delete_unresolved_by_node(&self, node_id: &str) -> Result<()> {
-        let mut stmt = self
-            .db
-            .conn()
-            .prepare_cached("DELETE FROM unresolved_refs WHERE from_node_id = ?")?;
-        stmt.execute([node_id])?;
-        Ok(())
-    }
-
-    /// Get unresolved references by name (for resolution).
-    pub fn get_unresolved_by_name(&self, name: &str) -> Result<Vec<UnresolvedReference>> {
-        let mut stmt = self
-            .db
-            .conn()
-            .prepare_cached("SELECT * FROM unresolved_refs WHERE reference_name = ?")?;
-        let rows = stmt.query_map([name], unresolved_from_row)?;
-        rows.map(|r| r.map_err(Into::into)).collect()
-    }
-
     /// Unresolved references whose name starts with `prefix` (a range scan
     /// on `idx_unresolved_name`), at most `limit`.
     pub fn get_unresolved_references_with_prefix(
@@ -93,57 +73,6 @@ impl QueryBuilder {
         rows.map(|r| r.map_err(Into::into)).collect()
     }
 
-    /// The calls and instantiations inside `from_node_ids` that resolved to
-    /// nothing, in source order.
-    pub fn get_unresolved_calls_from(
-        &self,
-        from_node_ids: &[String],
-    ) -> Result<Vec<UnresolvedReference>> {
-        let mut out = Vec::new();
-        for chunk in from_node_ids.chunks(SQLITE_PARAM_CHUNK_SIZE) {
-            let sql = format!(
-                "SELECT * FROM unresolved_refs WHERE from_node_id IN ({})
-                 AND reference_kind IN ('calls', 'instantiates') ORDER BY line, col",
-                placeholders(chunk.len())
-            );
-            let mut stmt = self.db.conn().prepare(&sql)?;
-            let rows = stmt.query_map(
-                params_from_iter(chunk.iter().map(|s| s.as_str())),
-                unresolved_from_row,
-            )?;
-            for row in rows {
-                out.push(row?);
-            }
-        }
-        Ok(out)
-    }
-
-    /// The unresolved calls and instantiations whose called name is `name`:
-    /// written bare, or last after a receiver or qualifier (`.`, `::`, `->`,
-    /// `\`). A suffix no index serves, so this scans the table once.
-    pub fn get_unresolved_calls_named(&self, name: &str) -> Result<Vec<UnresolvedReference>> {
-        let mut stmt = self.db.conn().prepare_cached(
-            "SELECT * FROM unresolved_refs
-             WHERE reference_kind IN ('calls', 'instantiates')
-               AND (reference_name = ?1
-                 OR (substr(reference_name, -length(?1)) = ?1
-                   AND substr(reference_name, -length(?1) - 1, 1) IN ('.', ':', '>', '\\')))
-             ORDER BY file_path, line",
-        )?;
-        let rows = stmt.query_map([name], unresolved_from_row)?;
-        rows.map(|r| r.map_err(Into::into)).collect()
-    }
-
-    /// Get all unresolved references.
-    pub fn get_unresolved_references(&self) -> Result<Vec<UnresolvedReference>> {
-        let mut stmt = self
-            .db
-            .conn()
-            .prepare_cached("SELECT * FROM unresolved_refs")?;
-        let rows = stmt.query_map([], unresolved_from_row)?;
-        rows.map(|r| r.map_err(Into::into)).collect()
-    }
-
     /// Get the count of unresolved references without loading them into memory.
     pub fn get_unresolved_references_count(&self) -> Result<u64> {
         let count: i64 = self.db.conn().query_row(
@@ -152,21 +81,6 @@ impl QueryBuilder {
             |row| row.get(0),
         )?;
         Ok(count.max(0) as u64)
-    }
-
-    /// Get a batch of unresolved references using LIMIT/OFFSET pagination.
-    /// Used to process references in bounded memory chunks.
-    pub fn get_unresolved_references_batch(
-        &self,
-        offset: usize,
-        limit: usize,
-    ) -> Result<Vec<UnresolvedReference>> {
-        let mut stmt = self
-            .db
-            .conn()
-            .prepare_cached("SELECT * FROM unresolved_refs LIMIT ? OFFSET ?")?;
-        let rows = stmt.query_map([limit as i64, offset as i64], unresolved_from_row)?;
-        rows.map(|r| r.map_err(Into::into)).collect()
     }
 
     /// Get unresolved references after a stable row id. This lets full-index
@@ -196,52 +110,12 @@ impl QueryBuilder {
         Ok(UnresolvedBatch { refs, last_id })
     }
 
-    /// [`Self::get_unresolved_references_batch_after_id`] for some languages.
-    pub fn get_unresolved_references_for_languages_after_id(
-        &self,
-        languages: &[Language],
-        after_id: i64,
-        limit: usize,
-    ) -> Result<UnresolvedBatch> {
-        let names = languages
-            .iter()
-            .map(|language| format!("'{}'", language.as_str()))
-            .collect::<Vec<_>>()
-            .join(",");
-        let mut stmt = self.db.conn().prepare_cached(&format!(
-            "SELECT * FROM unresolved_refs WHERE id > ? AND language IN ({names}) ORDER BY id LIMIT ?"
-        ))?;
-        let rows = stmt.query_map(rusqlite::params![after_id, limit as i64], |row| {
-            let id: i64 = row.get("id")?;
-            let reference = unresolved_from_row(row)?;
-            Ok((id, reference))
-        })?;
-        let mut refs = Vec::new();
-        let mut last_id = after_id;
-        for row in rows {
-            let (id, reference) = row?;
-            last_id = id;
-            refs.push(reference);
-        }
-        Ok(UnresolvedBatch { refs, last_id })
-    }
-
     /// Get all tracked file paths (lightweight — no full FileRecord objects).
     pub fn get_all_file_paths(&self) -> Result<Vec<String>> {
         let mut stmt = self
             .db
             .conn()
             .prepare_cached("SELECT path FROM files ORDER BY path")?;
-        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        rows.map(|r| r.map_err(Into::into)).collect()
-    }
-
-    /// Get all distinct node names (lightweight — just name strings for pre-filtering).
-    pub fn get_all_node_names(&self) -> Result<Vec<String>> {
-        let mut stmt = self
-            .db
-            .conn()
-            .prepare_cached("SELECT DISTINCT name FROM nodes")?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
         rows.map(|r| r.map_err(Into::into)).collect()
     }
@@ -314,28 +188,7 @@ impl QueryBuilder {
         Ok(out)
     }
 
-    /// Delete all unresolved references (after resolution).
-    pub fn clear_unresolved_references(&self) -> Result<()> {
-        self.db.exec("DELETE FROM unresolved_refs")
-    }
-
-    /// Delete resolved references by their IDs.
-    pub fn delete_resolved_references(&self, from_node_ids: &[String]) -> Result<()> {
-        if from_node_ids.is_empty() {
-            return Ok(());
-        }
-        let sql = format!(
-            "DELETE FROM unresolved_refs WHERE from_node_id IN ({})",
-            placeholders(from_node_ids.len())
-        );
-        let mut stmt = self.db.conn().prepare(&sql)?;
-        stmt.execute(params_from_iter(from_node_ids.iter().map(|s| s.as_str())))?;
-        Ok(())
-    }
-
-    /// Delete specific resolved references by source location. More precise than
-    /// [`Self::delete_resolved_references`] — only removes refs that were
-    /// actually resolved.
+    /// Delete resolved references by their source location.
     pub fn delete_specific_resolved_references(&self, refs: &[ResolvedRefKey]) -> Result<()> {
         if refs.is_empty() {
             return Ok(());

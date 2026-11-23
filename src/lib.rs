@@ -44,11 +44,6 @@ pub fn ensure_sufficient_stack<R>(f: impl FnOnce() -> R) -> R {
     const STACK_GROW: usize = 8 * 1024 * 1024;
     stacker::maybe_grow(RED_ZONE, STACK_GROW, f)
 }
-pub use error::{CodeGraphError, Logger, Result, SilentLogger};
-pub use project_config::{
-    PROJECT_CONFIG_FILENAME,
-    ProjectConfig,
-    clear_project_config_cache,
-    load_project_config,
-};
+pub use error::{CodeGraphError, Result};
+pub use project_config::{PROJECT_CONFIG_FILENAME, ProjectConfig, load_project_config};
 pub use types::*;

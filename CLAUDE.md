@@ -186,9 +186,9 @@ Detail: docs/architecture/extraction.md.
 Detail: docs/architecture/resolution.md.
 
 - **Call edges say how sure they are**: `confidence` + `resolvedBy` in
-  `edges.metadata` only on a guess (`Edge::guess`, below `SURE_CONFIDENCE`
-  0.9; the `calls` view surfaces both); a reference that resolved nowhere
-  stays in `unresolved_refs` as written. Evidence: docs/evidence.md#call-confidence.
+  `edges.metadata` (below 0.9 the edge is a guess; the `calls` view surfaces
+  both); a reference that resolved nowhere stays in `unresolved_refs` as
+  written. Evidence: docs/evidence.md#call-confidence.
 - **A call lands only on what it can run** (`resolution/call_target.rs`):
   never an `import`/`export` binding, a field/constant/variable only from the
   caller's file or the import resolver (never PHP/Java), never another
@@ -255,8 +255,8 @@ Detail: docs/architecture/resolution.md#rust-bare-names and following.
   decides; then default features for `use` alternatives only.
   Evidence: docs/evidence.md#rust-cfg.
 - **Module paths walk the module tree** (`name_matcher/rust_path/`): exactly
-  one target or nothing; the sequential and snapshot resolvers share one
-  prefilter (`has_any_possible_match_by`). A file's module is where the `mod`
+  one target or nothing; the resolver's prefilter is
+  `has_any_possible_match_by`. A file's module is where the `mod`
   declarations reaching it put it (`rust_path/mounts.rs`): `#[path]` (relative
   to the declaring file, read like a `mod.rs`), `mod m;` of a crate root
   outside `src/` (every `tests/*.rs`, `examples/*.rs`, `benches/*.rs`,

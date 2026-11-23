@@ -1,6 +1,6 @@
-use super::{ReferenceResolver, engine};
+use super::ReferenceResolver;
 use crate::error::Result;
-use crate::resolution::types::{ResolutionResult, ResolvedRef, UnresolvedRef};
+use crate::resolution::types::ResolutionResult;
 use crate::types::UnresolvedReference;
 
 impl ReferenceResolver {
@@ -11,10 +11,5 @@ impl ReferenceResolver {
     ) -> Result<ResolutionResult> {
         self.resolve_all_parallel(unresolved_refs, on_progress)
             .await
-    }
-
-    pub fn resolve_one(&self, r: &UnresolvedRef) -> Option<ResolvedRef> {
-        let frameworks = self.frameworks.borrow();
-        engine::resolve_one(r, &self.context, frameworks.as_slice(), self)
     }
 }

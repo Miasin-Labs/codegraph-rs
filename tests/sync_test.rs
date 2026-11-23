@@ -7,8 +7,7 @@ use std::path::Path;
 use codegraph::sync::{
     detect_worktree_index_mismatch,
     find_writable_codegraph_root,
-    git_worktree_root,
-    worktree_mismatch_warning,
+    worktree_mismatch_notice,
     worktree_write_refusal,
 };
 use tempfile::TempDir;
@@ -120,18 +119,6 @@ mod worktree {
         let (_main_repo, worktree) = setup();
         let non_git = TempDir::new().unwrap();
         assert!(detect_worktree_index_mismatch(&worktree, non_git.path()).is_none());
-    }
-
-    #[test]
-    fn git_worktree_root_reports_each_tree_distinctly() {
-        let (main_repo, worktree) = setup();
-        let non_git = TempDir::new().unwrap();
-        assert_eq!(git_worktree_root(&worktree), Some(real(&worktree)));
-        assert_eq!(
-            git_worktree_root(main_repo.path()),
-            Some(real(main_repo.path()))
-        );
-        assert_eq!(git_worktree_root(non_git.path()), None);
     }
 
     /// A throwaway repository with one commit.
@@ -279,10 +266,10 @@ mod worktree {
     }
 
     #[test]
-    fn warning_names_both_trees_and_the_fix() {
+    fn notice_names_both_trees_and_the_fix() {
         let (main_repo, worktree) = setup();
         let m = detect_worktree_index_mismatch(&worktree, main_repo.path()).unwrap();
-        let msg = worktree_mismatch_warning(&m);
+        let msg = worktree_mismatch_notice(&m);
         assert!(msg.contains(&real(&worktree).display().to_string()));
         assert!(msg.contains(&real(main_repo.path()).display().to_string()));
         assert!(msg.contains("codegraph init"));

@@ -8,20 +8,12 @@
 //! - Atomic writes
 
 use std::fs;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
-use codegraph::directory::{
-    create_directory,
-    get_codegraph_dir,
-    is_initialized,
-    list_directory_contents,
-    remove_directory,
-};
+use codegraph::directory::{get_codegraph_dir, is_initialized};
 use codegraph::utils::{
     FileLock,
     is_path_within_root,
-    is_path_within_root_real,
     validate_path_within_root,
     validate_project_path,
 };
@@ -83,42 +75,6 @@ fn file_lock_detects_and_removes_stale_locks_from_dead_processes() {
     lock.acquire().unwrap();
 
     lock.release();
-}
-
-// "should execute function with withLock"
-#[test]
-fn file_lock_executes_function_with_with_lock() {
-    let tmp = tempfile::tempdir().unwrap();
-    let lock_path = tmp.path().join("test.lock");
-
-    let mut lock = FileLock::new(&lock_path);
-    let result = lock
-        .with_lock(|| {
-            assert!(lock_path.exists());
-            42
-        })
-        .unwrap();
-
-    assert_eq!(result, 42);
-    assert!(!lock_path.exists());
-}
-
-// "should release lock even if function throws" — in Rust the panic
-// unwinds through with_lock and FileLock's Drop releases the lock.
-#[test]
-fn file_lock_releases_lock_even_if_function_panics() {
-    let tmp = tempfile::tempdir().unwrap();
-    let lock_path = tmp.path().join("test.lock");
-
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        let mut lock = FileLock::new(&lock_path);
-        let _ = lock.with_lock(|| -> i32 {
-            panic!("test error");
-        });
-    }));
-
-    assert!(result.is_err());
-    assert!(!lock_path.exists());
 }
 
 // "release should be idempotent"
@@ -205,45 +161,6 @@ fn validate_project_path_blocks_windows_system_directories_regardless_of_case() 
 // Windows, mirroring the TS suite's try/skip around fs.symlinkSync)
 // ============================================================
 
-// A path that *looks* inside the root but symlinks out of it must be
-// rejected by the realpath-aware check.
-#[cfg(unix)]
-#[test]
-fn is_path_within_root_real_catches_symlink_escape() {
-    let root = tempfile::tempdir().unwrap();
-    let outside = tempfile::tempdir().unwrap();
-    fs::write(outside.path().join("secret.txt"), "secret").unwrap();
-    std::os::unix::fs::symlink(outside.path(), root.path().join("link")).unwrap();
-
-    // The logical check passes (the path looks like it's inside root)…
-    assert!(is_path_within_root("link/secret.txt", root.path()));
-    // …but the realpath-aware check rejects the escape.
-    assert!(!is_path_within_root_real("link/secret.txt", root.path()));
-
-    // A real file inside root passes both.
-    fs::write(root.path().join("ok.txt"), "ok").unwrap();
-    assert!(is_path_within_root_real("ok.txt", root.path()));
-}
-
-// `remove_directory` must never follow a symlinked `.codegraph` for a
-// recursive delete — it removes only the link itself.
-#[cfg(unix)]
-#[test]
-fn remove_directory_does_not_follow_symlinked_codegraph_dir() {
-    let project = tempfile::tempdir().unwrap();
-    let victim = tempfile::tempdir().unwrap();
-    fs::write(victim.path().join("important.txt"), "do not delete").unwrap();
-
-    std::os::unix::fs::symlink(victim.path(), get_codegraph_dir(project.path())).unwrap();
-
-    remove_directory(project.path()).unwrap();
-
-    // The symlink itself is gone…
-    assert!(fs::symlink_metadata(get_codegraph_dir(project.path())).is_err());
-    // …but the target directory and its contents survive.
-    assert!(victim.path().join("important.txt").exists());
-}
-
 #[cfg(unix)]
 #[test]
 fn is_initialized_rejects_symlinked_codegraph_dir() {
@@ -254,31 +171,6 @@ fn is_initialized_rejects_symlinked_codegraph_dir() {
     std::os::unix::fs::symlink(external.path(), get_codegraph_dir(project.path())).unwrap();
 
     assert!(!is_initialized(project.path()));
-}
-
-// `list_directory_contents` skips symlinks so listings never leak (or
-// follow) paths outside `.codegraph/`.
-#[cfg(unix)]
-#[test]
-fn list_directory_contents_skips_symlinks() {
-    let project = tempfile::tempdir().unwrap();
-    create_directory(project.path()).unwrap();
-    let dir = get_codegraph_dir(project.path());
-    fs::write(dir.join("real.txt"), "x").unwrap();
-
-    let outside = tempfile::tempdir().unwrap();
-    fs::write(outside.path().join("outside.txt"), "y").unwrap();
-    std::os::unix::fs::symlink(
-        outside.path().join("outside.txt"),
-        dir.join("sneaky-file.txt"),
-    )
-    .unwrap();
-    std::os::unix::fs::symlink(outside.path(), dir.join("sneaky-dir")).unwrap();
-
-    let files = list_directory_contents(project.path());
-    assert!(files.iter().any(|i| i == "real.txt"));
-    assert!(!files.iter().any(|f| f.contains("sneaky")));
-    assert!(!files.iter().any(|f| f.contains("outside.txt")));
 }
 
 // ============================================================

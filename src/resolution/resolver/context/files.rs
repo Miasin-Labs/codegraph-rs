@@ -7,12 +7,6 @@ use crate::error::{log_debug, log_warn};
 
 impl ResolverContext {
     pub(super) fn indexed_or_disk_file_exists(&self, file_path: &str) -> bool {
-        if let Some(known) = self.known_files.borrow().as_ref() {
-            let normalized = file_path.replace('\\', "/");
-            if known.contains(file_path) || known.contains(&normalized) {
-                return true;
-            }
-        }
         // Bound the filesystem fallback to the project root. Relative-import
         // resolution can hand us paths carrying `../` segments, and `Path::join`
         // does not clamp, so an unguarded probe would `stat` arbitrary absolute

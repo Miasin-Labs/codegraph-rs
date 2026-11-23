@@ -505,12 +505,6 @@ pub fn is_language_supported(language: Language) -> bool {
     extraction_strategy(language) != ExtractionStrategy::Unsupported
 }
 
-/// Check if a language's extraction strategy is ready. Native grammars are
-/// compiled in, while custom and file-level strategies need no runtime load.
-pub fn is_grammar_loaded(language: Language) -> bool {
-    extraction_strategy(language) != ExtractionStrategy::Unsupported
-}
-
 /// Languages tracked at the file-record level only: parsing emits zero symbol
 /// nodes, but the file is still stored (and framework resolvers may add per-file
 /// references later, e.g. Drupal routing yml, Spring `@Value` against
@@ -522,16 +516,6 @@ pub fn is_file_level_only_language(language: Language) -> bool {
     extraction_strategy(language) == ExtractionStrategy::FileLevelOnly
 }
 
-/// Configuration formats whose values may contain credentials or deployment
-/// secrets: a tool that shows source should not emit their raw values
-/// implicitly.
-pub fn is_value_sensitive_language(language: Language) -> bool {
-    matches!(
-        language,
-        Language::Yaml | Language::Properties | Language::Toml
-    )
-}
-
 /// Get every language with a usable extraction strategy, including custom and
 /// file-level-only formats. The list is derived from the canonical strategy so
 /// it cannot disagree with [`is_language_supported`].
@@ -540,69 +524,6 @@ pub fn get_supported_languages() -> Vec<Language> {
         .into_iter()
         .filter(|language| is_language_supported(*language))
         .collect()
-}
-
-/// Get language display name
-pub fn get_language_display_name(language: Language) -> &'static str {
-    match language {
-        Language::Typescript => "TypeScript",
-        Language::Javascript => "JavaScript",
-        Language::Tsx => "TypeScript (TSX)",
-        Language::Jsx => "JavaScript (JSX)",
-        Language::Arkts => "ArkTS",
-        Language::Python => "Python",
-        Language::Go => "Go",
-        Language::Rust => "Rust",
-        Language::Java => "Java",
-        Language::C => "C",
-        Language::Cpp => "C++",
-        Language::Csharp => "C#",
-        Language::Razor => "Razor / Blazor",
-        Language::Php => "PHP",
-        Language::Ruby => "Ruby",
-        Language::Swift => "Swift",
-        Language::Kotlin => "Kotlin",
-        Language::Dart => "Dart",
-        Language::Svelte => "Svelte",
-        Language::Vue => "Vue",
-        Language::Astro => "Astro",
-        Language::Liquid => "Liquid",
-        Language::Pascal => "Pascal / Delphi",
-        Language::Scala => "Scala",
-        Language::Lua => "Lua",
-        Language::Luau => "Luau",
-        Language::Objc => "Objective-C",
-        Language::R => "R",
-        Language::Solidity => "Solidity",
-        Language::Vyper => "Vyper",
-        Language::Move => "Move",
-        Language::Cairo => "Cairo",
-        Language::Sway => "Sway",
-        Language::Fe => "Fe",
-        Language::Nix => "Nix",
-        Language::Apex => "Apex",
-        Language::Bash => "Shell (Bash)",
-        Language::Zsh => "Shell (Zsh)",
-        Language::Fish => "Fish shell",
-        Language::Html => "HTML",
-        Language::Visualforce => "Visualforce",
-        Language::Aura => "Aura",
-        Language::Yaml => "YAML",
-        Language::Twig => "Twig",
-        Language::Xml => "XML",
-        Language::Properties => "Java properties",
-        Language::Toml => "TOML",
-        Language::Markdown => "Markdown",
-        Language::Gitignore => "Gitignore syntax",
-        Language::Cfml => "CFML",
-        Language::Cfscript => "CFScript",
-        Language::Cfquery => "CFQuery (SQL)",
-        Language::Cobol => "COBOL",
-        Language::Vbnet => "Visual Basic .NET",
-        Language::Erlang => "Erlang",
-        Language::Terraform => "Terraform / OpenTofu",
-        Language::Unknown => "Unknown",
-    }
 }
 
 #[cfg(test)]
@@ -694,11 +615,6 @@ mod tests {
         assert!(is_language_supported(Language::Aura));
         assert_eq!(get_supported_languages().len(), LANGUAGES.len() - 1);
         for language in crate::types::LANGUAGES {
-            assert_eq!(
-                is_grammar_loaded(language),
-                is_language_supported(language),
-                "runtime readiness drifted from extraction support for {language}"
-            );
             if is_file_level_only_language(language) {
                 assert!(
                     !has_grammar(language),

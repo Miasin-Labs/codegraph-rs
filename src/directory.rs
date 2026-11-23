@@ -28,22 +28,6 @@ fn codegraph_home_for(configured: Option<std::ffi::OsString>) -> PathBuf {
     }
 }
 
-/// [`codegraph_home`], created if missing and kept private to the user
-/// (mode 0700 on unix): it holds data derived from every indexed project.
-pub fn ensure_codegraph_home() -> Result<PathBuf> {
-    ensure_private_dir(codegraph_home())
-}
-
-fn ensure_private_dir(home: PathBuf) -> Result<PathBuf> {
-    fs::create_dir_all(&home)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&home, fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(home)
-}
-
 static WARNED_INVALID_CODEGRAPH_DIR: AtomicBool = AtomicBool::new(false);
 
 /// Active project data-directory name. `CODEGRAPH_DIR` may select a sibling
@@ -271,119 +255,6 @@ pub fn ensure_data_dir(project_root: &Path) -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// Remove the `.codegraph` directory.
-pub fn remove_directory(project_root: &Path) -> Result<()> {
-    let dir = get_codegraph_dir(project_root);
-
-    let meta = match fs::symlink_metadata(&dir) {
-        Ok(m) => m,
-        Err(_) => return Ok(()), // doesn't exist
-    };
-
-    // Verify .codegraph is a real directory, not a symlink pointing elsewhere
-    if meta.file_type().is_symlink() {
-        // Only remove the symlink itself, never follow it for recursive delete
-        fs::remove_file(&dir)?;
-        return Ok(());
-    }
-    if !meta.is_dir() {
-        fs::remove_file(&dir)?;
-        return Ok(());
-    }
-    fs::remove_dir_all(&dir)?;
-    Ok(())
-}
-
-/// Get all files in the `.codegraph` directory (relative paths, forward slashes).
-pub fn list_directory_contents(project_root: &Path) -> Vec<String> {
-    let dir = get_codegraph_dir(project_root);
-    let mut files = Vec::new();
-    if !dir.exists() {
-        return files;
-    }
-
-    fn walk(dir: &Path, prefix: &str, files: &mut Vec<String>) {
-        let entries = match fs::read_dir(dir) {
-            Ok(e) => e,
-            Err(_) => return,
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            let relative = if prefix.is_empty() {
-                name.clone()
-            } else {
-                format!("{prefix}/{name}")
-            };
-            let ftype = match entry.file_type() {
-                Ok(t) => t,
-                Err(_) => continue,
-            };
-            // Skip symlinks to prevent following links outside .codegraph
-            if ftype.is_symlink() {
-                continue;
-            }
-            if ftype.is_dir() {
-                walk(&entry.path(), &relative, files);
-            } else {
-                files.push(relative);
-            }
-        }
-    }
-
-    walk(&dir, "", &mut files);
-    files
-}
-
-/// Get the total size of the `.codegraph` directory in bytes.
-pub fn get_directory_size(project_root: &Path) -> u64 {
-    let dir = get_codegraph_dir(project_root);
-    if !dir.exists() {
-        return 0;
-    }
-
-    fn walk(dir: &Path) -> u64 {
-        let mut total = 0;
-        let entries = match fs::read_dir(dir) {
-            Ok(e) => e,
-            Err(_) => return 0,
-        };
-        for entry in entries.flatten() {
-            let ftype = match entry.file_type() {
-                Ok(t) => t,
-                Err(_) => continue,
-            };
-            if ftype.is_symlink() {
-                continue;
-            }
-            if ftype.is_dir() {
-                total += walk(&entry.path());
-            } else if let Ok(meta) = entry.metadata() {
-                total += meta.len();
-            }
-        }
-        total
-    }
-
-    walk(&dir)
-}
-
-/// Ensure a subdirectory exists within `.codegraph`.
-pub fn ensure_subdirectory(project_root: &Path, subdir_name: &str) -> Result<PathBuf> {
-    if subdir_name.contains("..")
-        || subdir_name.contains('/')
-        || subdir_name.contains(std::path::MAIN_SEPARATOR)
-    {
-        return Err(CodeGraphError::other(format!(
-            "Invalid subdirectory name: {subdir_name}"
-        )));
-    }
-    let subdir = get_codegraph_dir(project_root).join(subdir_name);
-    if !subdir.exists() {
-        fs::create_dir_all(&subdir)?;
-    }
-    Ok(subdir)
-}
-
 /// Result of validating the `.codegraph` directory structure.
 #[derive(Debug, Clone)]
 pub struct DirectoryValidation {
@@ -438,16 +309,6 @@ mod tests {
             super::codegraph_home_for(Some(chosen.clone().into())),
             chosen
         );
-        let made = super::ensure_private_dir(chosen).unwrap();
-        assert!(made.is_dir());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                fs::metadata(&made).unwrap().permissions().mode() & 0o777,
-                0o700
-            );
-        }
         assert!(super::codegraph_home_for(Some("".into())).ends_with(super::CODEGRAPH_DIR));
         assert!(super::codegraph_home_for(None).ends_with(super::CODEGRAPH_DIR));
     }
@@ -664,35 +525,5 @@ mod tests {
             checkout_below_index_root(&repo.join("src"), &workspace),
             None
         );
-    }
-
-    #[test]
-    fn remove_directory_handles_missing() {
-        let tmp = tempfile::tempdir().unwrap();
-        remove_directory(tmp.path()).unwrap(); // no-op
-        create_directory(tmp.path()).unwrap();
-        remove_directory(tmp.path()).unwrap();
-        assert!(!get_codegraph_dir(tmp.path()).exists());
-    }
-
-    #[test]
-    fn ensure_subdirectory_rejects_traversal() {
-        let tmp = tempfile::tempdir().unwrap();
-        create_directory(tmp.path()).unwrap();
-        assert!(ensure_subdirectory(tmp.path(), "..").is_err());
-        assert!(ensure_subdirectory(tmp.path(), "a/b").is_err());
-        let sub = ensure_subdirectory(tmp.path(), "cache").unwrap();
-        assert!(sub.is_dir());
-    }
-
-    #[test]
-    fn directory_size_and_listing() {
-        let tmp = tempfile::tempdir().unwrap();
-        create_directory(tmp.path()).unwrap();
-        let dir = get_codegraph_dir(tmp.path());
-        fs::write(dir.join("data.bin"), vec![0u8; 100]).unwrap();
-        let files = list_directory_contents(tmp.path());
-        assert!(files.iter().any(|i| i == "data.bin"));
-        assert!(get_directory_size(tmp.path()) >= 100);
     }
 }

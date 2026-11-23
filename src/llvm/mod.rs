@@ -30,24 +30,6 @@ pub enum Selector {
     Line(u32),
 }
 
-impl Selector {
-    /// `LINE` or `LINE:COL` is a line (the column is not needed: C and C++
-    /// functions do not nest); anything else is a name.
-    pub fn parse(text: &str) -> Selector {
-        let line = text.split_once(':').map_or(text, |(line, col)| {
-            if col.bytes().all(|b| b.is_ascii_digit()) && !col.is_empty() {
-                line
-            } else {
-                text
-            }
-        });
-        match line.parse::<u32>() {
-            Ok(line) if line > 0 => Selector::Line(line),
-            _ => Selector::Name(text.to_string()),
-        }
-    }
-}
-
 impl fmt::Display for Selector {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -171,21 +153,4 @@ fn demangle(names: &[&str]) -> Result<HashMap<String, String>, LlvmError> {
 
 fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or("").trim()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Selector;
-
-    #[test]
-    fn selector_reads_lines_and_names() {
-        assert_eq!(Selector::parse("2511"), Selector::Line(2511));
-        assert_eq!(Selector::parse("12:5"), Selector::Line(12));
-        assert_eq!(Selector::parse("main"), Selector::Name("main".into()));
-        assert_eq!(
-            Selector::parse("Foo::bar"),
-            Selector::Name("Foo::bar".into())
-        );
-        assert_eq!(Selector::parse("0"), Selector::Name("0".into()));
-    }
 }

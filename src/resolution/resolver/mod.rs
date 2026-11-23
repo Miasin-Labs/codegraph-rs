@@ -24,7 +24,7 @@ use std::sync::Arc;
 pub use context::ResolverContext;
 
 use super::frameworks::detect_frameworks;
-use super::types::{FrameworkResolver, ResolutionContext};
+use super::types::FrameworkResolver;
 use crate::db::QueryBuilder;
 
 /// Reference Resolver
@@ -47,12 +47,6 @@ impl ReferenceResolver {
     pub fn initialize(&self) {
         *self.frameworks.borrow_mut() = Arc::new(detect_frameworks(&self.context));
         self.clear_caches();
-    }
-
-    /// The production resolution context (exposed for wiring — the callback
-    /// synthesizer and tests use it).
-    pub fn context(&self) -> &dyn ResolutionContext {
-        &self.context
     }
 }
 

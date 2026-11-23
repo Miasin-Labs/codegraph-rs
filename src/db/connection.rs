@@ -1,7 +1,7 @@
 //! Database Layer
 //!
-//! Handles SQLite database initialization and connection management. The
-//! backend is always rusqlite with bundled SQLite (reported as `"native"`).
+//! Handles SQLite database initialization and connection management
+//! (rusqlite with bundled SQLite).
 
 use std::cell::Cell;
 use std::fs;
@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use rusqlite::Connection;
-use serde::{Deserialize, Serialize};
 
 use crate::db::migrations::{
     CURRENT_SCHEMA_VERSION,
@@ -23,25 +22,6 @@ use crate::utils::now_ms;
 
 /// The embedded schema.
 pub const SCHEMA_SQL: &str = include_str!("schema.sql");
-
-/// The active SQLite backend (rusqlite, bundled SQLite compiled in).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SqliteBackend {
-    #[serde(rename = "native")]
-    Native,
-}
-
-impl SqliteBackend {
-    pub fn as_str(&self) -> &'static str {
-        "native"
-    }
-}
-
-impl std::fmt::Display for SqliteBackend {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
 
 /// Shared database handle that `DatabaseConnection` and `QueryBuilder` both
 /// hold. Cloning is cheap (Rc).
@@ -204,7 +184,6 @@ pub struct WalHealResult {
 pub struct DatabaseConnection {
     db: Option<Db>,
     db_path: PathBuf,
-    backend: SqliteBackend,
 }
 
 impl DatabaseConnection {
@@ -246,7 +225,6 @@ impl DatabaseConnection {
         Ok(DatabaseConnection {
             db: Some(db),
             db_path: db_path.to_path_buf(),
-            backend: SqliteBackend::Native,
         })
     }
 
@@ -275,7 +253,6 @@ impl DatabaseConnection {
         let conn = DatabaseConnection {
             db: Some(db),
             db_path: db_path.to_path_buf(),
-            backend: SqliteBackend::Native,
         };
 
         // Self-heal a killed session's leftover oversized WAL (#1431, #1539) —
@@ -297,16 +274,6 @@ impl DatabaseConnection {
     /// Errors if the connection has been closed.
     pub fn get_db(&self) -> Result<Db> {
         Ok(self.db_ref()?.clone())
-    }
-
-    /// Get the SQLite backend serving this connection.
-    pub fn get_backend(&self) -> SqliteBackend {
-        self.backend
-    }
-
-    /// Get database file path.
-    pub fn get_path(&self) -> &Path {
-        &self.db_path
     }
 
     /// The journal mode actually in effect (e.g. 'wal', 'delete').
@@ -342,11 +309,6 @@ impl DatabaseConnection {
         }
     }
 
-    /// Execute a function within a transaction.
-    pub fn transaction<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
-        self.db_ref()?.transaction(f)
-    }
-
     /// Get database file size in bytes.
     pub fn get_size(&self) -> Result<u64> {
         Ok(fs::metadata(&self.db_path)?.len())
@@ -357,11 +319,6 @@ impl DatabaseConnection {
     /// checkpoint+reset).
     pub fn get_wal_size_bytes(&self) -> u64 {
         wal_size_bytes(&self.db_path)
-    }
-
-    /// Size of the main DB file in bytes (0 for unknown).
-    pub fn get_db_file_size_bytes(&self) -> u64 {
-        fs::metadata(&self.db_path).map(|m| m.len()).unwrap_or(0)
     }
 
     /// `PRAGMA wal_checkpoint(<mode>)`. Returns SQLite's checkpoint result row
@@ -439,14 +396,6 @@ impl DatabaseConnection {
         }
     }
 
-    /// Optimize database (vacuum and analyze).
-    pub fn optimize(&self) -> Result<()> {
-        let db = self.db_ref()?;
-        db.exec("VACUUM")?;
-        db.exec("ANALYZE")?;
-        Ok(())
-    }
-
     /// Lightweight, non-blocking maintenance to run after bulk writes
     /// (indexAll, sync). Two operations:
     ///
@@ -472,11 +421,6 @@ impl DatabaseConnection {
     /// Close the database connection.
     pub fn close(&mut self) {
         self.db = None;
-    }
-
-    /// Check if the database connection is open.
-    pub fn is_open(&self) -> bool {
-        self.db.is_some()
     }
 }
 

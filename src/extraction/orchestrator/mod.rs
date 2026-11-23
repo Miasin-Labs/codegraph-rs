@@ -2,7 +2,6 @@ mod framework_detection;
 mod git;
 mod ignore;
 mod index;
-mod index_files;
 mod parse;
 mod pipeline;
 mod progress;
@@ -17,7 +16,6 @@ pub use ignore::build_default_ignore;
 pub use parse::extract_from_source;
 pub use pipeline::ExtractionOrchestrator;
 pub use progress::{
-    ChangedFiles,
     FileStats,
     IndexPhase,
     IndexProgress,

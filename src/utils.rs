@@ -291,40 +291,10 @@ pub fn is_path_within_root(file_path: &str, root_dir: &Path) -> bool {
     resolved_path == resolved_root || resolved_path.starts_with(&resolved_root)
 }
 
-/// Like `is_path_within_root` but also resolves symlinks via `fs::canonicalize`.
-///
-/// This catches symlink escapes where the logical path appears to be within
-/// root but the real path on disk points elsewhere. Falls back to logical
-/// path checking if realpath resolution fails (e.g. broken symlink).
-pub fn is_path_within_root_real(file_path: &str, root_dir: &Path) -> bool {
-    if !is_path_within_root(file_path, root_dir) {
-        return false;
-    }
-    let joined = lexical_resolve(root_dir, file_path);
-    match (fs::canonicalize(&joined), fs::canonicalize(root_dir)) {
-        (Ok(real_path), Ok(real_root)) => {
-            real_path == real_root || real_path.starts_with(&real_root)
-        }
-        // If realpath fails (broken symlink, permissions), fall back to logical check
-        _ => true,
-    }
-}
-
 /// Safely parse JSON with a fallback value.
 /// Prevents crashes from corrupted database metadata.
 pub fn safe_json_parse<T: serde::de::DeserializeOwned>(value: &str, fallback: T) -> T {
     serde_json::from_str(value).unwrap_or(fallback)
-}
-
-/// Clamp a numeric value to a range.
-pub fn clamp<T: PartialOrd>(value: T, min: T, max: T) -> T {
-    if value < min {
-        min
-    } else if value > max {
-        max
-    } else {
-        value
-    }
 }
 
 /// Normalize a file path to use forward slashes.
@@ -449,14 +419,6 @@ impl FileLock {
         }
         self.held = false;
     }
-
-    /// Execute a function while holding the lock.
-    pub fn with_lock<T>(&mut self, f: impl FnOnce() -> T) -> crate::error::Result<T> {
-        self.acquire()?;
-        let result = f();
-        self.release();
-        Ok(result)
-    }
 }
 
 impl Drop for FileLock {
@@ -492,13 +454,6 @@ mod tests {
     fn validate_project_path_blocks_sensitive_dirs() {
         assert!(validate_project_path(Path::new("/etc")).is_some());
         assert!(validate_project_path(Path::new("/")).is_some());
-    }
-
-    #[test]
-    fn clamp_works() {
-        assert_eq!(clamp(5, 1, 10), 5);
-        assert_eq!(clamp(-5, 1, 10), 1);
-        assert_eq!(clamp(50, 1, 10), 10);
     }
 
     #[test]

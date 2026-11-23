@@ -1,10 +1,24 @@
 mod foundation_facade {
     use super::*;
 
+    /// The `index_state` a full index leaves in `project_metadata`, read
+    /// through the SQL surface.
+    fn index_state(root: &Path) -> Option<String> {
+        let rows = codegraph::sql::query(
+            root,
+            "SELECT value FROM project_metadata WHERE key = 'index_state'",
+            &codegraph::sql::SqlOptions::default(),
+        )
+        .unwrap();
+        rows.rows
+            .first()
+            .and_then(|row| row[0].as_str().map(str::to_string))
+    }
+
     #[tokio::test(flavor = "current_thread")]
-    async fn open_sync_errors_on_uninitialized_project() {
+    async fn open_errors_on_uninitialized_project() {
         let dir = TempDir::new().unwrap();
-        let err = CodeGraph::open_sync(dir.path()).unwrap_err().to_string();
+        let err = CodeGraph::open(dir.path()).unwrap_err().to_string();
         assert!(
             err.to_lowercase().contains("not initialized"),
             "error should match /not initialized/i, got: {err}"
@@ -24,20 +38,18 @@ mod foundation_facade {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn open_sync_returns_a_working_instance_with_project_root() {
+    async fn open_returns_a_working_instance() {
         let dir = TempDir::new().unwrap();
         let cg = setup_indexed(dir.path()).await;
         cg.close();
 
-        assert!(CodeGraph::is_initialized(dir.path()));
-        let reopened = CodeGraph::open_sync(dir.path()).unwrap();
-        // path.resolve parity: the resolved root locates the same directory
-        assert!(reopened.get_project_root().join(".codegraph").is_dir());
+        assert!(codegraph::is_initialized(dir.path()));
+        let reopened = CodeGraph::open(dir.path()).unwrap();
         assert!(search_count(&reopened, "hello") > 0);
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn get_stats_optimize_and_clear() {
+    async fn get_stats_and_clear() {
         let dir = TempDir::new().unwrap();
         let cg = setup_indexed(dir.path()).await;
 
@@ -47,8 +59,6 @@ mod foundation_facade {
         assert_eq!(stats.file_count, 1);
         assert!(stats.db_size_bytes > 0);
 
-        cg.optimize().unwrap();
-
         cg.clear().unwrap();
         let cleared = cg.get_stats().unwrap();
         assert_eq!(cleared.node_count, 0);
@@ -57,11 +67,9 @@ mod foundation_facade {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn backend_and_journal_mode_surface_through_the_facade() {
+    async fn an_index_records_when_it_ran() {
         let dir = TempDir::new().unwrap();
         let cg = setup_indexed(dir.path()).await;
-        assert_eq!(cg.get_backend().as_str(), "native");
-        assert_eq!(cg.get_journal_mode().unwrap(), "wal");
         assert!(cg.get_last_indexed_at().unwrap().is_some());
     }
 
@@ -69,7 +77,7 @@ mod foundation_facade {
     async fn full_index_records_completeness_and_extraction_versions() {
         let dir = TempDir::new().unwrap();
         let cg = CodeGraph::init_sync(dir.path()).unwrap();
-        assert_eq!(cg.get_index_state().unwrap(), None);
+        assert_eq!(index_state(dir.path()), None);
         assert_eq!(cg.get_index_build_info().unwrap().version, None);
         assert!(!cg.is_index_stale().unwrap());
 
@@ -79,10 +87,7 @@ mod foundation_facade {
         );
         let result = cg.index_all(&IndexOptions::default()).await.unwrap();
         assert!(result.success);
-        assert_eq!(
-            cg.get_index_state().unwrap(),
-            Some(codegraph::IndexState::Complete)
-        );
+        assert_eq!(index_state(dir.path()).as_deref(), Some("complete"));
         let build = cg.get_index_build_info().unwrap();
         assert_eq!(build.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
         assert_eq!(
@@ -110,57 +115,6 @@ mod foundation_facade {
             }).await
             .unwrap();
         assert!(!result.success);
-        assert_eq!(
-            cg.get_index_state().unwrap(),
-            Some(codegraph::IndexState::Failed)
-        );
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    #[allow(deprecated)]
-    async fn destroy_alias_closes_but_keeps_codegraph_dir() {
-        let dir = TempDir::new().unwrap();
-        let cg = setup_indexed(dir.path()).await;
-        cg.destroy();
-        assert!(dir.path().join(".codegraph").is_dir());
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn uninitialize_removes_the_codegraph_dir() {
-        let dir = TempDir::new().unwrap();
-        let cg = setup_indexed(dir.path()).await;
-        cg.uninitialize().unwrap();
-        assert!(!dir.path().join(".codegraph").exists());
-        assert!(!CodeGraph::is_initialized(dir.path()));
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn is_indexing_is_false_outside_and_true_inside_a_progress_callback() {
-        let dir = TempDir::new().unwrap();
-        write(
-            &dir.path().join("src/index.ts"),
-            "export function hello() { return 'world'; }",
-        );
-        let cg = CodeGraph::init_sync(dir.path()).unwrap();
-        assert!(!cg.is_indexing());
-
-        let observed = std::cell::Cell::new(false);
-        let cg_ref = &cg;
-        let on_progress = |_p: &codegraph::IndexProgress| {
-            if cg_ref.is_indexing() {
-                observed.set(true);
-            }
-        };
-        cg.index_all(&IndexOptions {
-            on_progress: Some(&on_progress),
-            ..Default::default()
-        }).await
-        .unwrap();
-
-        assert!(
-            observed.get(),
-            "is_indexing() should be true during indexAll"
-        );
-        assert!(!cg.is_indexing());
+        assert_eq!(index_state(dir.path()).as_deref(), Some("failed"));
     }
 }

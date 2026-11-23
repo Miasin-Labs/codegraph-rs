@@ -364,10 +364,7 @@ async fn ida_c_indexes_oversized_ida_dumps_with_the_lightweight_extractor() {
 
     let (_conn, queries) = open_graph(temp_dir.path());
     let orch = ExtractionOrchestrator::new(temp_dir.path(), &queries);
-    let result = orch
-        .index_files(&["sub_A743A0.c".to_string()])
-        .await
-        .expect("index_files");
+    let result = orch.index_all(None, None).await.expect("index_all");
     assert!(
         !result
             .errors

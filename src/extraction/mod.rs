@@ -13,7 +13,6 @@ pub(crate) mod file_selection;
 pub mod generated_detection;
 pub mod grammars;
 pub mod ida_c_extractor;
-pub mod ida_manifest;
 pub mod languages;
 pub mod liquid_extractor;
 pub mod lwc_template;
@@ -34,7 +33,6 @@ pub use cfml_extractor::CfmlExtractor;
 pub use dfm_extractor::DfmExtractor;
 pub use extraction_version::EXTRACTION_VERSION;
 pub use generated_detection::{
-    GeneratedFilePredicate,
     GenerationStatus,
     detect_generated_file,
     has_generated_header,
@@ -42,14 +40,12 @@ pub use generated_detection::{
 };
 pub use grammars::*;
 pub use ida_c_extractor::{IdaCExtractor, is_ida_generated_c};
-pub use ida_manifest::{FuncManifest, parse_failed_addrs, synthesize_stub_nodes};
 pub use languages::extractor_for;
 pub use liquid_extractor::LiquidExtractor;
 pub use lwc_template::LwcTemplateExtractor;
 pub use markdown::MarkdownExtractor;
 pub use mybatis_extractor::MyBatisExtractor;
 pub use orchestrator::{
-    ChangedFiles,
     ExtractionOrchestrator,
     FileStats,
     IndexPhase,

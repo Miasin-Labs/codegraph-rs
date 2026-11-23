@@ -67,8 +67,7 @@ elaboration and method resolution. `flow()` builds Rust graphs from it.
   through `dyn` or a generic bound is a row for the trait method and one for
   each project implementation, marked `dyn`/`generic`. A closure's calls are
   its enclosing function's. `mir_calls` marks rows from a file that changed
-  since it was compiled `current = 0`; `src/mir/callers.rs` walks callers
-  breadth first in Rust and leaves such files out (`staleFiles`).
+  since it was compiled `current = 0`.
 
 - **Files in no cargo target** (a fixture the tests compile by hand, a
   loose script). When no package's directory holds the file, or a complete

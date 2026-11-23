@@ -203,18 +203,6 @@ impl QueryBuilder {
         Ok(())
     }
 
-    /// Delete a node by ID.
-    pub fn delete_node(&self, id: &str) -> Result<()> {
-        // Invalidate cache
-        self.node_cache.borrow_mut().remove(id);
-        let mut stmt = self
-            .db
-            .conn()
-            .prepare_cached("DELETE FROM nodes WHERE id = ?")?;
-        stmt.execute([id])?;
-        Ok(())
-    }
-
     /// Delete all nodes for a file.
     pub fn delete_nodes_by_file(&self, file_path: &str) -> Result<()> {
         // Invalidate cache for nodes in this file

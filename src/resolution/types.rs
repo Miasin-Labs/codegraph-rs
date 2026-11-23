@@ -457,13 +457,6 @@ pub trait ResolutionContext {
     fn is_rust_dependency_method(&self, _name: &str) -> bool {
         false
     }
-    /// Declarations of crates outside the project, for typing chains
-    /// through a dependency's return types ([`crate::resolution::foreign`]).
-    /// Every context keeps the default, so a chain ends at the first
-    /// external type.
-    fn foreign_types(&self) -> Option<&dyn crate::resolution::ForeignTypes> {
-        None
-    }
 }
 
 // =============================================================================
@@ -598,16 +591,6 @@ pub enum ReExport {
     },
 }
 
-impl ReExport {
-    /// Module specifier of the upstream module (common to both variants).
-    pub fn source(&self) -> &str {
-        match self {
-            ReExport::Named { source, .. } => source,
-            ReExport::Wildcard { source } => source,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -674,7 +657,6 @@ mod tests {
         let v = serde_json::to_value(&wild).unwrap();
         assert_eq!(v["kind"], "wildcard");
         assert_eq!(v["source"], "./barrel");
-        assert_eq!(wild.source(), "./barrel");
     }
 
     #[test]
