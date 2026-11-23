@@ -204,7 +204,9 @@ fn print_outcome(outcome: &MirOutcome, project_path: &Path) {
 
 fn background_message(started: BackgroundSync) -> String {
     match started {
-        BackgroundSync::Started => "MIR layer: sync started in the background".into(),
+        BackgroundSync::Started => {
+            "MIR graphs: updating in the background (`codegraph mir status`)".into()
+        }
         BackgroundSync::AlreadyRunning => "MIR layer: a sync is already in progress".into(),
         BackgroundSync::Disabled => {
             "MIR layer: background runs are off (CODEGRAPH_NO_BACKGROUND_SYNC)".into()
@@ -221,7 +223,7 @@ pub(crate) fn after_write(project_path: &Path, changed: bool, quiet: bool, verbo
         return;
     }
     let started = spawn_background_mir_sync(project_path);
-    if !quiet && verbose {
+    if !quiet && (verbose || started == BackgroundSync::Started) {
         clack_log_info(&background_message(started));
     }
 }
