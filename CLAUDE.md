@@ -20,8 +20,9 @@ rule); its evidence in `docs/evidence.md` under the same heading, linked as
 
 - **`codegraph-rs`** (root, lib name `codegraph`, edition 2024): extraction
   (tree-sitter, 30+ languages), SQLite persistence (`src/db/`), resolution,
-  the MIR layer (`src/mir/`), flow graphs (`src/flow/`, `src/llvm/`), the
-  SQL surface (`src/sql.rs`) and the CLI (`src/bin/codegraph.rs`).
+  the compiler layers (`src/layer/` shared, `src/mir/` for Rust, `src/llvm/`
+  for C/C++), flow graphs (`src/flow/`), the SQL surface (`src/sql.rs`) and
+  the CLI (`src/bin/codegraph.rs`).
 - **`codegraph-py`** (`python/`): `codegraph_rs.query(path, sql)`, the same
   SQL in process (pyo3).
 - `mir-driver/main.rs`: the rustc driver the MIR layer builds per toolchain.
@@ -56,9 +57,10 @@ cargo test --workspace
   index (`init`/`index_all`/`sync`); `crate::sql::query` reads it on its own
   read-only connection. Nothing reads through a `CodeGraph` instance.
 - **The SQL surface is the API** (`src/sql.rs`): table and column names,
-  the views (`calls`, `mir_bodies`, `mir_calls`) and the functions
-  (`file_text`, `flow`, `mir_graph`) are what agents write queries against;
-  renaming one breaks them. `--json` output (`SqlRows`) is camelCase.
+  the views (`calls`, `mir_bodies`, `mir_calls`, `llvm_bodies`, `llvm_calls`,
+  `llvm_units`) and the functions (`file_text`, `flow`, `mir_graph`) are what
+  agents write queries against; renaming one breaks them. `--json` output
+  (`SqlRows`) is camelCase.
 
 ## General invariants (all code)
 
@@ -140,10 +142,10 @@ cargo test --workspace
   (`timedOut`, with the rows read so far); a watchdog interrupts the statement.
 - **The CLI syncs before it reads** (`index/query.rs::sync_first`) when the
   checkout owns the index; `--no-sync` reads it as it is.
-- **MIR rows say whether they are current**: the views compare the MIR store's
-  file hash with the index's (`current`); `flow()` answers a changed Rust
-  file by recompiling it (CLI) or from the syntax graph (`compile: false`, the
-  Python binding).
+- **Compiler rows say whether they are current**: the MIR and LLVM views
+  compare the store's file hash with the file on disk (`current`); `flow()`
+  answers a changed Rust or C/C++ file by recompiling it (CLI) or from the
+  syntax graph (`compile: false`, the Python binding).
 
 ## Indexing and sync
 
@@ -369,5 +371,44 @@ Detail: docs/architecture/llvm.md; evidence: docs/evidence.md#llvm-ir-cc-graphs.
 - **A C/C++ graph is the file compiled as its build compiles it**
   (`llvm/compile.rs`): its `compile_commands.json` argv minus launchers
   (`sccache c++` → `c++`), outputs, `-O`/`-g`/`-W`, then clang `-O0 -g`, the
-  raw graph from the IR (`llvm/ir.rs`); only when `flow()` may compile (the
-  CLI), every subprocess bounded.
+  raw graph from the IR (`llvm/ir.rs`); compiled per call only when `flow()`
+  may compile (the CLI), every subprocess bounded.
+
+## LLVM layer (C/C++ bodies and calls)
+
+Detail: docs/architecture/llvm.md#the-llvm-layer; evidence: docs/evidence.md#llvm-layer.
+
+- **Every translation unit the database compiles, stored** (`llvm/sync.rs`,
+  `.codegraph/llvm/llvm.db`): the hidden `codegraph llvm sync` compiles each
+  indexed C/C++ file of the compile database with `emit_ir` (plus `-MD -MF`)
+  and stores every `define` whose `DISubprogram` file is in the project
+  (headers included) with its graph and its calls. `init`/`index`/`sync` start
+  it like `mir sync` (`layers.rs`, `llvm::layer_enabled`); `.codegraph/llvm.off`
+  or `CODEGRAPH_LLVM=0` turns it off.
+- **A unit is recompiled only when its fingerprint moves**: the clang version,
+  compiler, directory, shaped flags, its content, and the files its last
+  compile read (project files by content hash, others by size and mtime). A
+  unit that fails records its first error, keeps its earlier rows and is not
+  retried until an input changes; a sync never fails for one unit.
+- **A body is its linker identity**: the symbol (`linkonce_odr` copies in many
+  units are one body, built once per sync by the first unit to reach it); an
+  internal-linkage symbol is `symbol path:line`. A body goes when no unit
+  defines it (`unit_bodies`). A call's target is a join on that key, never a
+  name guess: none is external (`target_path` NULL); a call through a register
+  is `indirect`. Calls on cleanup (unwind) paths are not rows.
+- **Rows say whether they are current** (`files.hash` vs the disk, as the MIR
+  views); `flow()` answers a C/C++ function from the store while its file is
+  current, without compiling, else compiles as above. Bump `STORE_VERSION`
+  when a row's meaning changes.
+- **A project without a database gets one only inside `.codegraph/`**
+  (`llvm/configure.rs`): CMake (`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`, clang,
+  Ninja when installed) or Meson into `.codegraph/llvm/cmake|meson/`, bounded;
+  a failed configure is the sync's `failed` status with the tool's first error
+  and leaves no build directory; the same build file is not configured again
+  until it changes or `--force` (`configure.failed`). Otherwise
+  `nothingToCompile`, and no store.
+- **Bounded**: `CODEGRAPH_LLVM_JOBS` units at once (default: the available
+  parallelism), each clang within `CLANG_BUDGET` and the sync's
+  `CODEGRAPH_LLVM_BUDGET_MS` (default 30 min); one sync per project
+  (`layer::StoreLock`), the store written on one thread, a unit per
+  transaction.

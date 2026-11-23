@@ -681,6 +681,17 @@ impl CodeGraph {
             .collect())
     }
 
+    /// The project's C and C++ files as the index lists them (project-relative).
+    pub fn c_family_files(&self) -> Result<Vec<String>> {
+        Ok(self
+            .queries
+            .get_all_files()?
+            .into_iter()
+            .filter(|file| matches!(file.language, Language::C | Language::Cpp))
+            .map(|file| file.path)
+            .collect())
+    }
+
     // =========================================================================
     // Index State
     // =========================================================================

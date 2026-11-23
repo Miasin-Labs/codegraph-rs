@@ -1,5 +1,6 @@
-//! C and C++ graphs: LLVM IR from clang with the file's compile command (`crate::llvm`), in
-//! source terms; the syntax graph when the file has no compile command or does not compile.
+//! C and C++ graphs in source terms: the LLVM layer's stored graph while the file is unchanged,
+//! else LLVM IR from clang with the file's compile command (`crate::llvm`, only when the caller
+//! may compile); the syntax graph when the file has no compile command or does not compile.
 
 use std::path::Path;
 
@@ -17,6 +18,20 @@ pub(super) fn flow(
         Selector::Name(name) => llvm::Selector::Name(name.clone()),
         Selector::Line(line, _) => llvm::Selector::Line(*line),
     };
+    match llvm::stored_cfg(project_root, relative, &target) {
+        Ok(Some(raw)) => {
+            let mut graph = tidy(raw, options.cleanup, options.level);
+            graph.source = "LLVM IR -O0 (codegraph)".to_string();
+            return Ok(graph);
+        }
+        Err(candidates) => return Err(FlowError::Ambiguous(candidates)),
+        Ok(None) => {}
+    }
+    if !options.refresh {
+        let why = "no current graph of it in the LLVM layer (`codegraph llvm sync`), and this \
+                   caller does not compile";
+        return syntax::flow(project_root, relative, selector, why);
+    }
     let reason = match llvm::llvm_cfg_by(&project_root.join(relative), &target, options.mir.deadline) {
         Ok(Some(raw)) => return Ok(tidy(raw, options.cleanup, options.level)),
         Ok(None) => "no compile_commands.json (CMake: -DCMAKE_EXPORT_COMPILE_COMMANDS=ON; Meson writes one; \

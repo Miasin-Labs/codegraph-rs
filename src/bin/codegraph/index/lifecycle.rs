@@ -62,7 +62,7 @@ pub(crate) async fn cmd_init(path_arg: Option<&str>, force: bool, verbose: bool)
         let totals = cg.get_stats().ok().map(|s| (s.node_count, s.edge_count));
         print_index_result(&result, Some(&project_path), totals);
 
-        super::super::mir::after_write(&project_path, true, false, true);
+        super::super::layers::after_write(&project_path, true, false, true);
         cg.close();
         clack_outro("Done");
         Ok::<(), String>(())
@@ -117,7 +117,7 @@ pub(crate) async fn cmd_index(path_arg: Option<&str>, force: bool, quiet: bool, 
             if !result.success {
                 process::exit(1);
             }
-            super::super::mir::after_write(&project_path, true, true, false);
+            super::super::layers::after_write(&project_path, true, true, false);
             cg.close();
             return Ok(());
         }
@@ -144,7 +144,7 @@ pub(crate) async fn cmd_index(path_arg: Option<&str>, force: bool, quiet: bool, 
             process::exit(1);
         }
 
-        super::super::mir::after_write(&project_path, true, false, verbose);
+        super::super::layers::after_write(&project_path, true, false, verbose);
         cg.close();
         clack_outro("Done");
         Ok::<(), String>(())
@@ -219,7 +219,7 @@ pub(crate) async fn cmd_sync(path_arg: Option<&str>, quiet: bool) {
         let result = result.map_err(|e| e.to_string())?;
         report_sync(&result);
 
-        super::super::mir::after_write(&project_path, changed(&result), false, false);
+        super::super::layers::after_write(&project_path, changed(&result), false, false);
         cg.close();
         clack_outro("Done");
         Ok::<(), String>(())
@@ -268,5 +268,5 @@ fn changed(result: &SyncResult) -> bool {
 
 /// What follows a quiet sync: the MIR layer catches up in the background.
 pub(super) fn after_sync(project_path: &std::path::Path, result: &SyncResult) {
-    super::super::mir::after_write(project_path, changed(result), true, false);
+    super::super::layers::after_write(project_path, changed(result), true, false);
 }

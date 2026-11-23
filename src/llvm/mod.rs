@@ -1,14 +1,22 @@
-//! LLVM IR as a source of control-flow graphs and call graphs.
+//! LLVM IR as a source of control-flow graphs and call graphs: the C/C++
+//! counterpart of the MIR layer.
 //!
-//! C and C++: the file is compiled with its own flags (its
-//! `compile_commands.json` entry) by clang at `-O0 -g`, and one function's
-//! IR becomes a raw [`FlowGraph`]: macros expanded, a call to a `noreturn`
+//! A C or C++ file is compiled with its own flags (its
+//! `compile_commands.json` entry) by clang at `-O0 -g`, and a function's IR
+//! becomes a raw [`FlowGraph`]: macros expanded, a call to a `noreturn`
 //! function ends its path, landing pads that only run destructors are
-//! marked cleanup. CLI-only (`codegraph query`'s `flow()`); every
-//! subprocess is bounded. Detail: docs/architecture/llvm.md.
+//! marked cleanup. The LLVM layer ([`sync`], the hidden `codegraph llvm
+//! sync` that `init`/`index`/`sync` start) compiles every translation unit
+//! of the project's database and stores each function's graph and the calls
+//! it makes in `.codegraph/llvm/llvm.db` ([`store`]); `flow()` answers from
+//! there while the file is unchanged, else compiles the one file (CLI only).
+//! Every subprocess is bounded. Detail: docs/architecture/llvm.md.
 
 mod compile;
+mod configure;
 mod ir;
+pub mod store;
+pub mod sync;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -18,9 +26,63 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 pub use compile::{CompileCommand, compile_command};
-pub use ir::graph_from_ir;
+pub use ir::{Callee, callee, graph_from_ir};
+pub use sync::{LlvmOutcome, SyncStatus};
 
 use crate::flow::FlowGraph;
+use crate::sync::background::BackgroundSync;
+
+/// `.codegraph/llvm/` of a project.
+pub fn llvm_dir(project_root: &Path) -> std::path::PathBuf {
+    crate::directory::get_codegraph_dir(project_root).join("llvm")
+}
+
+/// `CODEGRAPH_LLVM=0` (or `false`/`off`) turns the layer off.
+pub fn llvm_layer_allowed() -> bool {
+    !crate::layer::switched_off("CODEGRAPH_LLVM")
+}
+
+/// `.codegraph/llvm.off`: the layer is off for the project while it exists
+/// (an explicit `codegraph llvm sync` removes it).
+pub fn off_marker(project_root: &Path) -> std::path::PathBuf {
+    crate::directory::get_codegraph_dir(project_root).join("llvm.off")
+}
+
+/// Whether the layer is on for the project: it is allowed (`CODEGRAPH_LLVM`,
+/// [`off_marker`]) and either an earlier sync filled a store, or the index
+/// has C or C++ files and the project has a compile database or a CMake or
+/// Meson build at its root.
+pub fn layer_enabled(project_root: &Path) -> bool {
+    if !llvm_layer_allowed() || off_marker(project_root).exists() {
+        return false;
+    }
+    if store::db_path(project_root).is_file() {
+        return true;
+    }
+    let buildable = !compile::project_databases(project_root).is_empty()
+        || configure::configurable(project_root);
+    buildable && indexes_c_family(project_root)
+}
+
+/// Whether the project's index lists a C or C++ file.
+fn indexes_c_family(project_root: &Path) -> bool {
+    let index = crate::directory::get_codegraph_dir(project_root).join("codegraph.db");
+    let Ok(conn) = crate::db::ro::open_read_only(&index, Duration::from_secs(2)) else {
+        return false;
+    };
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM files WHERE language IN ('c', 'cpp'))",
+        [],
+        |row| row.get::<_, bool>(0),
+    )
+    .unwrap_or(false)
+}
+
+/// Start `codegraph llvm sync --quiet <root>` detached (the CLI's `init`,
+/// `index` and `sync` do when the layer is on and files changed).
+pub fn spawn_background_llvm_sync(project_root: &Path) -> BackgroundSync {
+    crate::layer::spawn_sync("llvm", &sync::lock_path(project_root), project_root)
+}
 
 /// Which function of a file: its name (bare, `Class::method` or the whole
 /// demangled name) or a source line inside it.
@@ -80,8 +142,74 @@ pub fn llvm_cfg_by(
     let Some(command) = compile::compile_command_by(&file, deadline) else {
         return Ok(None);
     };
-    let ir = compile::emit_ir(&file, &command, deadline)?;
+    let ir = compile::emit_ir(&file, &command, deadline, None)?;
     graph_from_ir(&ir, &file, target).map(Some)
+}
+
+/// The stored graph of the function `target` selects in `relative` (a
+/// project path), when the file reads as it was compiled; `Ok(None)` when the
+/// store has no current answer (compile instead), and the candidates, each
+/// with its line, when a name or a line fits several functions. Never
+/// compiles and never writes.
+pub fn stored_cfg(
+    project_root: &Path,
+    relative: &str,
+    target: &Selector,
+) -> Result<Option<FlowGraph>, Vec<String>> {
+    if !llvm_layer_allowed() || off_marker(project_root).exists() {
+        return Ok(None);
+    }
+    let Some(store) = store::Store::open_read_only(project_root) else {
+        return Ok(None);
+    };
+    let stored = store.file_hash(relative).ok().flatten();
+    if stored.is_none() || stored != crate::layer::hash_file(&project_root.join(relative)) {
+        return Ok(None);
+    }
+    let rows = store.bodies_in(relative).unwrap_or_default();
+    let found: Vec<&store::BodyRow> = match target {
+        Selector::Name(wanted) => rows
+            .iter()
+            .filter(|row| ir::name_matches(&row.symbol, Some(&row.name), wanted))
+            .collect(),
+        Selector::Line(line) => {
+            let holding = rows
+                .iter()
+                .filter(|row| row.line <= *line && *line <= row.end_line);
+            // The innermost: a lambda's line is the lambda, not the function around it.
+            let innermost = holding.clone().map(|row| row.line).max();
+            holding.filter(|row| Some(row.line) == innermost).collect()
+        }
+    };
+    let row = match found.as_slice() {
+        [] => return Ok(None),
+        [row] => *row,
+        // One source function emitted as several symbols (a constructor's or a
+        // destructor's variants): the base-object variant (`C2`/`D2`) holds its code.
+        [first, rest @ ..]
+            if rest
+                .iter()
+                .all(|row| row.name == first.name && row.line == first.line) =>
+        {
+            found
+                .iter()
+                .find(|row| row.symbol.contains("C2E") || row.symbol.contains("D2E"))
+                .copied()
+                .unwrap_or(first)
+        }
+        several => {
+            return Err(several
+                .iter()
+                .map(|row| format!("{} (line {})", row.name, row.line))
+                .collect());
+        }
+    };
+    let Ok(mut graph) = store.graph(&row.key) else {
+        return Ok(None);
+    };
+    graph.file = project_root.join(&row.path).display().to_string();
+    graph.calls = store.callees(&row.key, project_root).unwrap_or_default();
+    Ok(Some(graph))
 }
 
 /// `budget`, cut to the time left before `deadline`.

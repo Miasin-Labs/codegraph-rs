@@ -19,9 +19,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use super::lock::StoreLock;
 use super::store::{Body, FileBodies, Store};
-use super::{MirOptions, cargo, driver, hash_file, mir_dir};
+use super::{MirOptions, cargo, driver, mir_dir};
+pub use crate::layer::SyncStatus;
+use crate::layer::{StoreLock, hash_file};
 use crate::utils::sha256_hex;
 
 /// Store meta key: when the last workspace sync finished (epoch ms).
@@ -79,27 +80,6 @@ fn units_dir(project_root: &Path) -> PathBuf {
 /// The cargo log of the last sync.
 pub fn log_path(project_root: &Path) -> PathBuf {
     mir_dir(project_root).join("cargo.log")
-}
-
-/// How a sync ended.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase", tag = "status", content = "detail")]
-pub enum SyncStatus {
-    /// cargo ran (some crates may have failed: see `failedCrates`).
-    Ran,
-    /// No Rust file, manifest or toolchain changed since the last sync.
-    Cached,
-    /// Another sync holds the project's MIR lock.
-    Busy,
-    /// The budget ran out; the crates that finished were stored.
-    TimedOut,
-    /// No toolchain with `rustc-dev` (why).
-    NoToolchain(String),
-    /// cargo or the driver could not run (why).
-    Failed(String),
-    /// No Rust file of the project is in a cargo package (why): there is
-    /// nothing to compile, which is not a failure.
-    NothingToCompile(String),
 }
 
 /// What a sync did.

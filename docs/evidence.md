@@ -274,6 +274,78 @@ warm, 20 s cold. `#[cfg(test)]` functions, syntax-only before, are MIR.
   `Network::getNetworkState` is `getNetworkState[abi:cxx11]`: unselectable
   by name before, selectable now.
 
+## LLVM layer
+
+Measured 2026-11-23 (clang 22.1.8, release build, 24 jobs) on scratch copies
+with the databases' paths rewritten to the copy and `CODEGRAPH_HOME` in a
+scratch directory.
+
+| | Waybar (Meson `build/`) | llama.cpp (`build-cuda/`) |
+|---|---|---|
+| units (indexed C/C++ files a database compiles) | 103 | 447 |
+| compiled / failed | 103 / 0 | 302 / 145 (every `.cu`: nvcc's flags, `'ggml.h' file not found`) |
+| cold `llvm sync` | 68.1 s, 519 MB max RSS | 48.2 s, 1.07 GB max RSS |
+| second sync, nothing changed | 0.46 s (`cached`) | 0.47 s (`cached`) |
+| a header edited | `include/ALabel.hpp`: 47 units, 35.9 s | `ggml/include/ggml.h`: 274 units, 33.7 s |
+| one `.cpp` edited | `src/modules/clock.cpp`: that unit, 15.4 s | `src/llama-grammar.cpp`: that unit, 3.1 s |
+| bodies (files) / calls | 2,089 (193) / 26,912 | 18,004 (388) / 228,009 |
+| store | 18 MB | 148 MB |
+| `flow()` of a function | `Battery::update`: 0.15 s from the store, 19.2 s compiling | `llama_grammar_accept`: 0.03 s, 11.6 s compiling |
+
+**Tree-sitter `calls` against `llvm_calls`** (the compiler as the oracle, as
+in #rust-module-paths): a call is (caller file, call line, callee name
+without scope, parameters or template arguments). The oracle is every direct
+call that lands on a project function; the index side is every `calls` edge
+to a function or method from a line inside a stored body. Synthesized
+callback edges (`synthesized_by`) claim what a callback may run, not the call
+at that line, and are left out (llama.cpp: 6,398, Waybar: 1). An index edge on
+a line whose only unconfirmed call is `indirect` (a virtual call or a function
+pointer) cannot be judged from the IR and is left out of precision.
+
+| | Waybar | llama.cpp |
+|---|---|---|
+| LLVM direct calls into the project | 3,244 (1,894 named, 476 constructors, 453 destructors, 421 operators) | 72,189 |
+| index edges | 2,815 | 39,489 |
+| in both | 1,397 | 32,021 |
+| precision of the index | 0.511 | 0.824 |
+| recall of the index (named calls only) | 0.431 (0.717) | 0.444 (0.553) |
+| precision, `confidence >= 0.9` / `< 0.9` | 0.832 (848 edges) / 0.369 (1,967) | 0.932 (19,211) / 0.720 (20,278) |
+
+What the index has and the compiler does not confirm:
+
+- A library call bound to a project function of the same name (the compiler
+  calls a function outside the project at that line, by that name): Waybar
+  1,049, llama.cpp 4,024. Waybar: 617 `operator[]` (`config_["format"]` on a
+  `Json::Value` landed on clara's `Opt::operator[]`), 110 `empty`, 77
+  `connect` (sigc), 48 `hide`, 40 `show`; llama.cpp: 749 `size`, 632 `empty`,
+  373 `get`, 238 `substr`, 228 `push_back` (`std::vector`/`std::string`
+  methods landed on `server_tokens::size`, `common_chat_msg::empty`, …).
+- On a line with a virtual call: Waybar 82, llama.cpp 650 (unjudged).
+- No call on that line in the IR (a builtin `operator!=`, a call folded at
+  compile time): Waybar 110, llama.cpp 487.
+- Other calls on the line: llama.cpp 1,029 are the same call that the
+  compiler places on another line of the same function (a chained call over
+  several lines: clang's line is the method name's); the rest (Waybar 177,
+  llama.cpp 1,278) are another namesake: `fmt::format` taken for
+  `fmt::formatter<waybar::Appearance>::format`, `clip.cpp`'s `get_tensor`
+  lambda for `export-lora.cpp`'s `file_input::get_tensor`, `load` for
+  `Config::load`.
+
+What only the compiler has: implicit constructor, destructor and operator
+calls (Waybar 1,350 of 3,244), calls inside macro expansions (Catch2's
+`SourceLineInfo`), and member calls the index left unresolved.
+
+ClickHouse (`~/CLionProjects/forks/clickhouse`: no database, no `contrib/`
+submodules; index 581 s, 600 MB): the layer configures the root
+`CMakeLists.txt` into `.codegraph/llvm/cmake/` and CMake stops at once
+(0.9 s): `failed`, "cmake could not configure the project: CMake Error at
+/usr/share/cmake/Modules/CMakeDetermineSystem.cmake:159 (message): Could not
+find toolchain file: "cmake/linux/toolchain-x86_64.cmake"". No build
+directory and no store are left. Before, the first error line alone (`CMake
+Error at …:159 (message):`) said nothing, and every background sync after an
+index sync ran the same configure again; now `configure.failed` holds it until
+`CMakeLists.txt` changes.
+
 ## Indexing and sync
 
 ### Symlinks

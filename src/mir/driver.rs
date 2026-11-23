@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use super::lock::StoreLock;
+use crate::layer::StoreLock;
 use crate::utils::sha256_hex;
 
 /// The driver's source.

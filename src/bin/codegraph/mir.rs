@@ -1,103 +1,34 @@
-//! The MIR layer's part of `index`/`sync` and the hidden `mir sync`
-//! (`codegraph::mir`): rustc's control-flow graph of every Rust body. CLI
+//! The hidden `mir sync` (`codegraph::mir`): rustc's control-flow graph of every Rust body. CLI
 //! only.
 
 use std::path::Path;
 
-use codegraph::CodeGraph;
-use codegraph::mir::{
-    MirOptions,
-    MirOutcome,
-    SyncStatus,
-    layer_enabled,
-    mir_layer_allowed,
-    off_marker,
-    spawn_background_mir_sync,
-};
-use codegraph::sync::background::BackgroundSync;
+use codegraph::mir::{MirOptions, MirOutcome, SyncStatus};
 
+use super::layers::{MIR, begin_sync, print_pretty};
 use super::{
-    MirCommands,
+    LayerCommands,
     clack_intro,
     clack_log_info,
     clack_log_success,
     clack_log_warn,
     clack_outro,
-    error_msg,
     format_duration,
     format_number,
-    is_initialized,
     process,
-    refuse_foreign_index,
-    resolve_writable_project_path,
 };
 
-pub(crate) fn print_pretty<T: serde::Serialize>(value: &T) {
-    println!(
-        "{}",
-        serde_json::to_string_pretty(value).unwrap_or_default()
-    );
-}
-
-pub(crate) fn cmd_mir(command: MirCommands) {
-    let MirCommands::Sync {
+/// codegraph mir sync [path]
+pub(crate) fn cmd_mir(command: LayerCommands) {
+    let LayerCommands::Sync {
         path,
         quiet,
         json,
         force,
         background,
     } = command;
-    cmd_sync(path.as_deref(), quiet, json, force, background);
-}
-
-fn initialized_or_exit(project_path: &Path, quiet: bool) {
-    if !is_initialized(project_path) {
-        if !quiet {
-            error_msg(&format!(
-                "CodeGraph not initialized in {}",
-                project_path.display()
-            ));
-        }
-        process::exit(1);
-    }
-}
-
-/// The project's Rust files, from the index.
-fn rust_files(project_path: &Path) -> Result<Vec<String>, String> {
-    let cg = CodeGraph::open(project_path).map_err(|e| e.to_string())?;
-    let files = cg.rust_files().map_err(|e| e.to_string());
-    cg.close();
-    files
-}
-
-/// codegraph mir sync [path]
-fn cmd_sync(path: Option<&str>, quiet: bool, json: bool, force: bool, background: bool) {
-    let project_path =
-        resolve_writable_project_path(path).unwrap_or_else(|m| refuse_foreign_index(&m, quiet));
-    initialized_or_exit(&project_path, quiet);
-    if !mir_layer_allowed() {
-        if !quiet {
-            clack_log_info("The MIR layer is off (CODEGRAPH_MIR=0)");
-        }
+    let Some((project_path, files)) = begin_sync(&MIR, path.as_deref(), quiet, background) else {
         return;
-    }
-    // An explicit sync turns the layer back on: it removes `.codegraph/mir.off`.
-    let _ = std::fs::remove_file(off_marker(&project_path));
-    if background {
-        let started = spawn_background_mir_sync(&project_path);
-        if !quiet {
-            clack_log_info(&background_message(started));
-        }
-        return;
-    }
-    let files = match rust_files(&project_path) {
-        Ok(files) => files,
-        Err(error) => {
-            if !quiet {
-                error_msg(&format!("Failed to read the index: {error}"));
-            }
-            process::exit(1);
-        }
     };
     let mut options = MirOptions::from_env();
     options.force = force;
@@ -191,29 +122,5 @@ fn print_outcome(outcome: &MirOutcome, project_path: &Path) {
             "  {} files changed while cargo ran: they are recompiled when asked for",
             outcome.files_changed_meanwhile
         ));
-    }
-}
-
-fn background_message(started: BackgroundSync) -> String {
-    match started {
-        BackgroundSync::Started => "MIR graphs: updating in the background".into(),
-        BackgroundSync::AlreadyRunning => "MIR layer: a sync is already in progress".into(),
-        BackgroundSync::Disabled => {
-            "MIR layer: background runs are off (CODEGRAPH_NO_BACKGROUND_SYNC)".into()
-        }
-        BackgroundSync::Unavailable => "MIR layer: could not start a background sync".into(),
-    }
-}
-
-/// After `init`/`index`/`sync` of a cargo project: when files changed, a
-/// detached `codegraph mir sync` brings the layer up to date (it returns at
-/// once when no Rust file, manifest or toolchain changed).
-pub(crate) fn after_write(project_path: &Path, changed: bool, quiet: bool, verbose: bool) {
-    if !changed || !layer_enabled(project_path) {
-        return;
-    }
-    let started = spawn_background_mir_sync(project_path);
-    if !quiet && (verbose || started == BackgroundSync::Started) {
-        clack_log_info(&background_message(started));
     }
 }

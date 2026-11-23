@@ -1,8 +1,9 @@
-//! One function's raw control-flow graph from textual LLVM IR: a block per
-//! basic block, its calls as steps, its lines from the debug locations.
+//! LLVM IR read as source facts: one function's raw control-flow graph (a block per
+//! basic block, its calls as steps, its lines from the debug locations), and for the LLVM layer
+//! every function a module defines with the calls it makes.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -10,6 +11,8 @@ use regex::Regex;
 use super::compile::resolve;
 use super::{LlvmError, Selector, demangle};
 use crate::flow::{Block, BlockId, Edge, FlowGraph};
+#[cfg(test)]
+use crate::utils::lexical_resolve;
 
 fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("valid regex")
@@ -28,10 +31,12 @@ static DIFILE: LazyLock<Regex> = LazyLock::new(|| {
 static DEFINE_NAME: LazyLock<Regex> = LazyLock::new(|| regex(r#"@"?([\w.$]+)"?\("#));
 static LABEL: LazyLock<Regex> = LazyLock::new(|| regex(r"^([\w.\-$]+):(?:\s|$)"));
 static DBG: LazyLock<Regex> = LazyLock::new(|| regex(r"!dbg !(\d+)"));
-static CALL: LazyLock<Regex> =
-    LazyLock::new(|| regex(r#"\b(?:call|invoke)\b[^@%]*@"?([\w.$]+)"?\("#));
-static INDIRECT: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"\b(?:call|invoke)\b[^@]*?\s%[\w.\-$]+\("));
+/// A `call`/`invoke` instruction up to its return type.
+static CALL_HEAD: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"^(?:%\S+ = )?(?:(?:tail|musttail|notail) )?(?:call|invoke) "));
+/// The called value: the first `@symbol(` or `%register(` (a return type is never followed by
+/// `(`; a varargs call's function type `(ptr, ...)` has no name in front).
+static CALLEE: LazyLock<Regex> = LazyLock::new(|| regex(r#"([@%])(?:"([^"]*)"|([\w.$\-]+))\("#));
 static TARGET: LazyLock<Regex> = LazyLock::new(|| regex(r"label %([\w.\-$]+)"));
 static ABI_TAG: LazyLock<Regex> = LazyLock::new(|| regex(r"\[abi:[^\]]*\]"));
 static CASE: LazyLock<Regex> = LazyLock::new(|| regex(r"i\d+ (-?\d+), label %([\w.\-$]+)"));
@@ -47,98 +52,266 @@ const EH_PLUMBING: &[&str] = &[
     "__cxa_free_exception",
 ];
 
+/// What a `call` or `invoke` instruction runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Callee<'a> {
+    /// A function, by its symbol.
+    Direct(&'a str),
+    /// A pointer in a register: a function pointer or a virtual slot.
+    Indirect,
+}
+
+/// What the instruction `instr` (trimmed) calls; `None` when it is no call, calls inline
+/// assembly, or calls an `llvm.*` intrinsic or exception-handling plumbing.
+pub fn callee(instr: &str) -> Option<Callee<'_>> {
+    let head = CALL_HEAD.find(instr)?;
+    let rest = &instr[head.end()..];
+    let caps = CALLEE.captures(rest)?;
+    let before = &rest[..caps.get(0)?.start()];
+    if before.split_whitespace().any(|word| word == "asm") {
+        return None;
+    }
+    if &caps[1] == "%" {
+        return Some(Callee::Indirect);
+    }
+    let symbol = caps.get(2).or(caps.get(3))?.as_str();
+    let plumbing = symbol.starts_with("llvm.") || EH_PLUMBING.contains(&symbol);
+    (!plumbing).then_some(Callee::Direct(symbol))
+}
+
+/// One call a function makes: where (its outermost source position: code inlined into the
+/// function counts at its call site) and what.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IrCall {
+    pub line: u32,
+    pub col: u32,
+    /// The symbol called; `None` through a register (`indirect`).
+    pub callee: Option<String>,
+}
+
+/// A function a module defines.
+#[derive(Debug, Clone, Copy)]
+pub struct Define<'a> {
+    /// The `define` line's index in the IR.
+    begin: usize,
+    pub symbol: &'a str,
+    /// `internal` or `private` linkage: another module's function of the same symbol is another
+    /// function (a `static` helper, an anonymous namespace).
+    pub internal: bool,
+}
+
+/// A module's IR by line, its debug metadata and its functions.
+pub struct Module<'a> {
+    ir: Vec<&'a str>,
+    meta: Metadata<'a>,
+    pub defines: Vec<Define<'a>>,
+}
+
+impl<'a> Module<'a> {
+    pub fn read(ir: &'a str) -> Module<'a> {
+        let ir: Vec<&str> = ir.lines().collect();
+        let meta = Metadata::read(&ir);
+        let defines = ir
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.starts_with("define "))
+            .filter_map(|(begin, line)| {
+                let symbol = DEFINE_NAME.captures(line)?.get(1)?;
+                let internal = line[..symbol.start()]
+                    .split_whitespace()
+                    .any(|word| word == "internal" || word == "private");
+                Some(Define {
+                    begin,
+                    symbol: symbol.as_str(),
+                    internal,
+                })
+            })
+            .collect();
+        Module { ir, meta, defines }
+    }
+
+    fn body(&self, define: &Define<'_>) -> &[&'a str] {
+        body_of(&self.ir, define.begin)
+    }
+
+    /// A define's `DISubprogram`: its first line and its `DIFile` id.
+    fn subprogram(&self, define: &Define<'_>) -> Option<(u32, &'a str)> {
+        let id = DBG.captures(self.ir[define.begin])?.get(1)?.as_str();
+        self.meta.subprograms.get(id).copied()
+    }
+
+    /// A define's source file (its `DIFile` against its directory, symlinks resolved) and
+    /// first line; `files` caches the resolved files by id.
+    pub fn origin(
+        &self,
+        define: &Define<'_>,
+        files: &mut HashMap<&'a str, PathBuf>,
+    ) -> Option<(PathBuf, u32)> {
+        let (line, file_id) = self.subprogram(define)?;
+        if let Some(path) = files.get(file_id) {
+            return Some((path.clone(), line));
+        }
+        let (name, dir) = self.meta.files.get(file_id)?;
+        let path = resolve(Path::new(dir), name);
+        files.insert(file_id, path.clone());
+        Some((path, line))
+    }
+
+    /// The last source line a define's instructions carry.
+    pub fn last_line(&self, define: &Define<'_>) -> Option<u32> {
+        self.body(define)
+            .iter()
+            .filter_map(|instr| self.meta.location_of(instr))
+            .map(|&(line, _)| line)
+            .max()
+    }
+
+    /// The symbols a define calls directly.
+    pub fn callees(&self, define: &Define<'_>) -> Vec<&'a str> {
+        self.body(define)
+            .iter()
+            .filter_map(|instr| match callee(instr.trim()) {
+                Some(Callee::Direct(symbol)) => Some(symbol),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Every call a define makes outside its cleanup blocks (`graph`, its raw graph, marks
+    /// them), in order; a call with no debug location of its own counts at `fallback_line`.
+    pub fn calls(&self, define: &Define<'_>, graph: &FlowGraph, fallback_line: u32) -> Vec<IrCall> {
+        let (order, text) = basic_blocks(self.body(define));
+        let mut calls = Vec::new();
+        for (index, label) in order.iter().enumerate() {
+            if graph.blocks.get(index).is_some_and(|block| block.cleanup) {
+                continue;
+            }
+            let instrs = &text[label];
+            for (k, instr) in instrs.iter().enumerate() {
+                let Some(callee) = callee(instr) else {
+                    continue;
+                };
+                // An invoke's location is on its `to label … unwind label …` line.
+                let location = self.meta.location_of(instr).or_else(|| {
+                    instrs
+                        .get(k + 1)
+                        .filter(|next| next.starts_with("to label"))
+                        .and_then(|next| self.meta.location_of(next))
+                });
+                let (line, col) = location.copied().unwrap_or((fallback_line, 0));
+                calls.push(IrCall {
+                    line,
+                    col,
+                    callee: match callee {
+                        Callee::Direct(symbol) => Some(symbol.to_string()),
+                        Callee::Indirect => None,
+                    },
+                });
+            }
+        }
+        calls
+    }
+
+    /// The raw graph of a define of `file` (absolute); `readable` holds the demangled names of
+    /// the define and its callees.
+    pub fn graph(
+        &self,
+        define: &Define<'_>,
+        readable: &HashMap<String, String>,
+        file: &Path,
+    ) -> FlowGraph {
+        let (order, text) = basic_blocks(self.body(define));
+        let builder = Builder {
+            meta: &self.meta,
+            readable,
+            ids: order
+                .iter()
+                .enumerate()
+                .map(|(n, label)| (*label, n as BlockId))
+                .collect(),
+            exit: order.len() as BlockId,
+        };
+        let mut blocks: Vec<Block> = order
+            .iter()
+            .map(|label| builder.block(builder.ids[label], &text[label]))
+            .collect();
+        blocks.push(Block {
+            id: builder.exit,
+            kind: "exit".to_string(),
+            label: "exit".to_string(),
+            ..Block::default()
+        });
+        mark_cleanup(&mut blocks, builder.exit);
+        let first_line = blocks
+            .iter()
+            .filter_map(|block| block.lines.map(|lines| lines[0]))
+            .min()
+            .unwrap_or(0);
+        FlowGraph {
+            function: builder.shown(define.symbol),
+            file: file.display().to_string(),
+            line: first_line,
+            entry: 0,
+            blocks,
+            source: "LLVM IR -O0".to_string(),
+            negation_folded: false,
+            dataflow: None,
+            merged_into: std::collections::BTreeMap::new(),
+            calls: Vec::new(),
+            facts: 0,
+        }
+    }
+}
+
 /// The raw graph of the function `target` selects in `ir`, the IR of
 /// `file` (absolute, symlinks resolved).
 pub fn graph_from_ir(ir: &str, file: &Path, target: &Selector) -> Result<FlowGraph, LlvmError> {
-    let ir: Vec<&str> = ir.lines().collect();
-    let meta = Metadata::read(&ir);
-    let (begin, name, mut readable) = select(&ir, &meta, file, target)?;
-    let body = body_of(&ir, begin);
-    let called: Vec<&str> = body
-        .iter()
-        .filter_map(|line| Some(CALL.captures(line)?.get(1)?.as_str()))
+    let module = Module::read(ir);
+    let (define, mut readable) = select(&module, file, target)?;
+    let called: Vec<&str> = module
+        .callees(&define)
+        .into_iter()
         .filter(|name| !readable.contains_key(*name))
         .collect();
     readable.extend(demangle_cpp(called.into_iter())?);
-
-    let (order, text) = basic_blocks(body);
-    let builder = Builder {
-        meta: &meta,
-        readable,
-        ids: order
-            .iter()
-            .enumerate()
-            .map(|(n, label)| (*label, n as BlockId))
-            .collect(),
-        exit: order.len() as BlockId,
-    };
-    let mut blocks: Vec<Block> = order
-        .iter()
-        .map(|label| builder.block(builder.ids[label], &text[label]))
-        .collect();
-    blocks.push(Block {
-        id: builder.exit,
-        kind: "exit".to_string(),
-        label: "exit".to_string(),
-        ..Block::default()
-    });
-    mark_cleanup(&mut blocks, builder.exit);
-    let first_line = blocks
-        .iter()
-        .filter_map(|block| block.lines.map(|lines| lines[0]))
-        .min()
-        .unwrap_or(0);
-    Ok(FlowGraph {
-        function: builder.shown(name),
-        file: file.display().to_string(),
-        line: first_line,
-        entry: 0,
-        blocks,
-        source: "LLVM IR -O0".to_string(),
-        negation_folded: false,
-        dataflow: None,
-        merged_into: std::collections::BTreeMap::new(),
-        calls: Vec::new(),
-        facts: 0,
-    })
+    Ok(module.graph(&define, &readable, file))
 }
 
-/// The `define` line and name of the function `target` selects, with the
-/// demangled names of the functions defined (all of them for a name, the
-/// chosen one for a line).
+/// Whether the function `symbol` (demangled `shown`, for C++) is the one `wanted` names: its
+/// demangled name without parameters and `[abi:…]` tags (`f[abi:cxx11]`, a function returning
+/// `std::string`, is `f`) is `wanted` or ends in `::wanted`, or its symbol is `wanted`.
+pub fn name_matches(symbol: &str, shown: Option<&str>, wanted: &str) -> bool {
+    let shown = without_params(shown.unwrap_or(symbol));
+    let shown = ABI_TAG.replace_all(shown, "");
+    shown == wanted || shown.ends_with(&format!("::{wanted}")) || symbol == wanted
+}
+
+/// The define `target` selects, with the demangled names of the functions defined (all of them
+/// for a name, the chosen one for a line).
 fn select<'a>(
-    ir: &[&'a str],
-    meta: &Metadata<'_>,
+    module: &Module<'a>,
     file: &Path,
     target: &Selector,
-) -> Result<(usize, &'a str, HashMap<String, String>), LlvmError> {
-    let starts: Vec<(usize, &str)> = ir
-        .iter()
-        .enumerate()
-        .filter(|(_, line)| line.starts_with("define "))
-        .filter_map(|(i, line)| Some((i, DEFINE_NAME.captures(line)?.get(1)?.as_str())))
-        .collect();
+) -> Result<(Define<'a>, HashMap<String, String>), LlvmError> {
     match target {
         Selector::Name(wanted) => {
-            let readable = demangle_cpp(starts.iter().map(|&(_, name)| name))?;
-            // `f[abi:cxx11]` (a function returning `std::string`) is `f`.
-            let matches = |name: &str| {
-                let shown = without_params(readable.get(name).map_or(name, String::as_str));
-                let shown = ABI_TAG.replace_all(shown, "");
-                shown == wanted.as_str()
-                    || shown.ends_with(&format!("::{wanted}"))
-                    || name == wanted
-            };
-            let Some(&(begin, name)) = starts.iter().find(|(_, name)| matches(name)) else {
+            let readable = demangle_cpp(module.defines.iter().map(|define| define.symbol))?;
+            let Some(define) = module.defines.iter().find(|define| {
+                name_matches(
+                    define.symbol,
+                    readable.get(define.symbol).map(String::as_str),
+                    wanted,
+                )
+            }) else {
                 return Err(no_function(target, file));
             };
-            Ok((begin, name, readable))
+            Ok((*define, readable))
         }
         Selector::Line(line) => {
-            let Some((begin, name)) = function_at(ir, &starts, meta, file, *line) else {
+            let Some(define) = function_at(module, file, *line) else {
                 return Err(no_function(target, file));
             };
-            Ok((begin, name, demangle_cpp([name].into_iter())?))
+            Ok((define, demangle_cpp([define.symbol].into_iter())?))
         }
     }
 }
@@ -173,7 +346,7 @@ type Ending = (&'static str, String, Vec<Edge>);
 /// What turns one function's blocks into graph blocks.
 struct Builder<'m, 'a> {
     meta: &'m Metadata<'a>,
-    readable: HashMap<String, String>,
+    readable: &'m HashMap<String, String>,
     ids: HashMap<&'a str, BlockId>,
     exit: BlockId,
 }
@@ -196,16 +369,14 @@ impl Builder<'_, '_> {
             if let Some(&(line, _)) = self.meta.location_of(instr) {
                 lines_seen.push(line);
             }
-            let Some(callee) = CALL.captures(instr).and_then(|caps| caps.get(1)) else {
-                if INDIRECT.is_match(instr) {
+            let callee = match callee(instr) {
+                Some(Callee::Direct(symbol)) => symbol,
+                Some(Callee::Indirect) => {
                     steps.push("call (indirect)(..)".to_string());
+                    continue;
                 }
-                continue;
+                None => continue,
             };
-            let callee = callee.as_str();
-            if callee.starts_with("llvm.") || EH_PLUMBING.contains(&callee) {
-                continue;
-            }
             let callee = self.shown(callee);
             steps.push(format!("call {callee}(..)"));
             if instrs
@@ -347,24 +518,47 @@ fn is_continuation(line: &str) -> bool {
     line.starts_with(']') || line.starts_with("to label") || CASE_LINE.is_match(line)
 }
 
-/// A demangled name without its parameter list (`ns::f(int) const` →
-/// `ns::f`); `(anonymous namespace)` is part of the name.
+/// A demangled name without its own parameter list and qualifiers
+/// (`ns::f(int) const` → `ns::f`). Only the last list goes: a lambda of `f`
+/// is `ns::f()::$_0::operator()`, not `ns::f`, and `(anonymous namespace)`
+/// stays part of the name.
 fn without_params(shown: &str) -> &str {
-    const ANONYMOUS: &str = "(anonymous namespace)";
-    let mut from = 0;
-    while let Some(offset) = shown[from..].find('(') {
-        let at = from + offset;
-        if shown[at..].starts_with(ANONYMOUS) {
-            from = at + ANONYMOUS.len();
-            continue;
+    let mut end = shown.trim_end();
+    loop {
+        let before = end;
+        for qualifier in ["const", "volatile", "noexcept"] {
+            if let Some(rest) = end.strip_suffix(qualifier)
+                && (rest.ends_with(' ') || rest.ends_with(')'))
+            {
+                end = rest.trim_end();
+            }
         }
-        return &shown[..at];
+        end = end.trim_end_matches('&').trim_end();
+        if end == before {
+            break;
+        }
+    }
+    if !end.ends_with(')') {
+        return shown;
+    }
+    let mut depth = 0;
+    for (at, c) in end.char_indices().rev() {
+        match c {
+            ')' => depth += 1,
+            '(' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &end[..at];
+                }
+            }
+            _ => {}
+        }
     }
     shown
 }
 
 /// The demangled form of the C++ (`_Z…`) names among `names`.
-fn demangle_cpp<'a>(
+pub(super) fn demangle_cpp<'a>(
     names: impl Iterator<Item = &'a str>,
 ) -> Result<HashMap<String, String>, LlvmError> {
     let mut mangled: Vec<&str> = names.filter(|name| name.starts_with("_Z")).collect();
@@ -377,45 +571,28 @@ fn demangle_cpp<'a>(
 /// `DISubprogram`'s line to the last line its instructions carry, in this
 /// file; the innermost (latest start) when several do (a lambda in a
 /// function), the first in the IR among equals.
-fn function_at<'a>(
-    ir: &[&'a str],
-    starts: &[(usize, &'a str)],
-    meta: &Metadata<'_>,
-    file: &Path,
-    line: u32,
-) -> Option<(usize, &'a str)> {
+fn function_at<'a>(module: &Module<'a>, file: &Path, line: u32) -> Option<Define<'a>> {
     let mut in_file: HashMap<&str, bool> = HashMap::new();
-    let mut best: Option<(u32, usize, &str)> = None;
-    for &(begin, name) in starts {
-        let Some(subprogram) = DBG
-            .captures(ir[begin])
-            .and_then(|caps| meta.subprograms.get(caps.get(1)?.as_str()))
-        else {
+    let mut best: Option<(u32, Define<'a>)> = None;
+    for define in &module.defines {
+        let Some((first, file_id)) = module.subprogram(define) else {
             continue;
         };
-        let (first, file_id) = *subprogram;
-        if first > line || best.is_some_and(|(start, _, _)| start >= first) {
+        if first > line || best.is_some_and(|(start, _)| start >= first) {
             continue;
         }
         let ours = *in_file.entry(file_id).or_insert_with(|| {
-            meta.files
+            module
+                .meta
+                .files
                 .get(file_id)
                 .is_some_and(|(name, dir)| resolve(Path::new(dir), name) == file)
         });
-        if !ours {
-            continue;
-        }
-        let last = body_of(ir, begin)
-            .iter()
-            .filter_map(|instr| meta.location_of(instr))
-            .map(|&(l, _)| l)
-            .max()
-            .unwrap_or(first);
-        if line <= last {
-            best = Some((first, begin, name));
+        if ours && line <= module.last_line(define).unwrap_or(first) {
+            best = Some((first, *define));
         }
     }
-    best.map(|(_, begin, name)| (begin, name))
+    best.map(|(_, define)| define)
 }
 
 /// The debug metadata the graph reads.
@@ -537,5 +714,169 @@ fn mark_cleanup(blocks: &mut [Block], exit: BlockId) {
                 todo.extend(blocks[i].succ.iter().map(|edge| edge.to));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_instruction_names_its_callee_or_a_register() {
+        let direct = [
+            (
+                "%call = call noundef i32 @_Z5twicei(i32 noundef 1), !dbg !7",
+                "_Z5twicei",
+            ),
+            (
+                "%call1 = call i32 (ptr, ...) @printf(ptr noundef @.str, i32 %4), !dbg !8",
+                "printf",
+            ),
+            (
+                "%r = call %struct.Pair @make_pair(i32 1), !dbg !9",
+                "make_pair",
+            ),
+            ("tail call void @exit(i32 1) #3", "exit"),
+            ("invoke void @_Z9may_throwv()", "_Z9may_throwv"),
+            (r#"call void @"\01_odd.name"()"#, r"\01_odd.name"),
+            ("call void @_Z1fPFviE(ptr noundef @_Z1gi)", "_Z1fPFviE"),
+        ];
+        for (instr, symbol) in direct {
+            assert_eq!(callee(instr), Some(Callee::Direct(symbol)), "{instr}");
+        }
+        let indirect = [
+            "%call2 = call noundef i32 %6(ptr noundef nonnull align 8 %5), !dbg !251",
+            "invoke void %vfn(ptr %this)",
+        ];
+        for instr in indirect {
+            assert_eq!(callee(instr), Some(Callee::Indirect), "{instr}");
+        }
+        let none = [
+            "call void @llvm.dbg.declare(metadata ptr %x, metadata !12, metadata !DIExpression())",
+            "%0 = call ptr @__cxa_begin_catch(ptr %exn)",
+            r#"call void asm sideeffect "nop", ""()"#,
+            "store i32 %call, ptr %x, align 4",
+            "%5 = load ptr, ptr %call.fn, align 8",
+        ];
+        for instr in none {
+            assert_eq!(callee(instr), None, "{instr}");
+        }
+    }
+
+    const MODULE: &str = r#"define dso_local noundef i32 @_Z4mainv() #0 personality ptr @__gxx_personality_v0 !dbg !10 {
+entry:
+  %call = call noundef i32 @_ZL5locali(i32 noundef 1), !dbg !20
+  %0 = load ptr, ptr %fp, align 8, !dbg !21
+  %call1 = call noundef i32 %0(i32 noundef 2), !dbg !21
+  %call2 = invoke noundef i32 @_Z5totalv()
+          to label %invoke.cont unwind label %lpad, !dbg !22
+invoke.cont:
+  call void @_Z6inlinev(), !dbg !23
+  ret i32 0, !dbg !24
+lpad:
+  %1 = landingpad { ptr, i32 }
+          cleanup
+  call void @_ZN5GuardD2Ev(ptr %g), !dbg !25
+  resume { ptr, i32 } %1, !dbg !25
+}
+
+define internal noundef i32 @_ZL5locali(i32 noundef %x) #1 !dbg !30 {
+entry:
+  ret i32 %x, !dbg !31
+}
+
+!1 = !DIFile(filename: "main.cpp", directory: "/proj")
+!2 = !DIFile(filename: "/usr/include/x.h", directory: "/proj")
+!10 = distinct !DISubprogram(name: "main", scope: !1, file: !1, line: 4, type: !11, scopeLine: 4, spFlags: DISPFlagDefinition, unit: !0)
+!20 = !DILocation(line: 5, column: 10, scope: !10)
+!21 = !DILocation(line: 6, column: 3, scope: !10)
+!22 = !DILocation(line: 7, column: 12, scope: !10)
+!23 = !DILocation(line: 40, column: 5, scope: !26, inlinedAt: !27)
+!27 = !DILocation(line: 8, column: 7, scope: !10)
+!24 = !DILocation(line: 9, column: 3, scope: !10)
+!25 = !DILocation(line: 9, column: 1, scope: !10)
+!30 = distinct !DISubprogram(name: "local", scope: !2, file: !2, line: 2, type: !11, scopeLine: 2, spFlags: DISPFlagLocalToUnit | DISPFlagDefinition, unit: !0)
+!31 = !DILocation(line: 2, column: 30, scope: !30)
+"#;
+
+    #[test]
+    fn a_module_lists_its_functions_their_origin_and_their_calls() {
+        let module = Module::read(MODULE);
+        let symbols: Vec<(&str, bool)> = module
+            .defines
+            .iter()
+            .map(|define| (define.symbol, define.internal))
+            .collect();
+        assert_eq!(symbols, [("_Z4mainv", false), ("_ZL5locali", true)]);
+        let main = module.defines[0];
+        let mut files = HashMap::new();
+        assert_eq!(
+            module.origin(&main, &mut files),
+            Some((lexical_resolve(Path::new("/proj"), "main.cpp"), 4))
+        );
+        assert_eq!(
+            module.origin(&module.defines[1], &mut files),
+            Some((PathBuf::from("/usr/include/x.h"), 2))
+        );
+        assert_eq!(module.last_line(&main), Some(9));
+        assert_eq!(
+            module.callees(&main),
+            ["_ZL5locali", "_Z5totalv", "_Z6inlinev", "_ZN5GuardD2Ev"]
+        );
+        let graph = module.graph(&main, &HashMap::new(), Path::new("main.cpp"));
+        let calls: Vec<(u32, u32, Option<String>)> = module
+            .calls(&main, &graph, 4)
+            .into_iter()
+            .map(|call| (call.line, call.col, call.callee))
+            .collect();
+        // The invoke's location is on its continuation line, inlined code counts at its call
+        // site, and the landing pad's destructor (cleanup) is no call of the function.
+        assert_eq!(
+            calls,
+            [
+                (5, 10, Some("_ZL5locali".to_string())),
+                (6, 3, None),
+                (7, 12, Some("_Z5totalv".to_string())),
+                (8, 7, Some("_Z6inlinev".to_string())),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_name_matches_the_demangled_name_without_parameters_or_the_symbol() {
+        let shown = Some("ns::Network::getNetworkState[abi:cxx11]() const");
+        assert!(name_matches(
+            "_ZNK2ns7Network15getNetworkStateB5cxx11Ev",
+            shown,
+            "getNetworkState"
+        ));
+        assert!(name_matches(
+            "_ZNK2ns7Network15getNetworkStateB5cxx11Ev",
+            shown,
+            "Network::getNetworkState"
+        ));
+        assert!(!name_matches(
+            "_ZNK2ns7Network15getNetworkStateB5cxx11Ev",
+            shown,
+            "State"
+        ));
+        assert!(name_matches("pick", None, "pick"));
+        // A lambda inside `update` is not `update`.
+        let lambda = "waybar::Battery::update()::$_0::operator()(char) const";
+        assert!(!name_matches(
+            "_ZZN6waybar7Battery6updateEvENK3$_0clEc",
+            Some(lambda),
+            "update"
+        ));
+        assert_eq!(
+            without_params(lambda),
+            "waybar::Battery::update()::$_0::operator()"
+        );
+        assert_eq!(
+            without_params("(anonymous namespace)::f(int) &&"),
+            "(anonymous namespace)::f"
+        );
+        assert_eq!(without_params("printf"), "printf");
+        assert!(name_matches("_Z1fv", Some("f()"), "_Z1fv"));
     }
 }

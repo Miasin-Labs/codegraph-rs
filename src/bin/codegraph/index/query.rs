@@ -82,7 +82,7 @@ async fn sync_first(path_arg: Option<&str>, lock_wait: Duration) {
         eprintln!("codegraph: the index was built by an older extractor; rebuilding it");
         match cg.rebuild_if_stale(&options).await {
             Ok(Rebuild::Rebuilt(result)) if result.success => {
-                super::super::mir::after_write(&project_path, true, true, false);
+                super::super::layers::after_write(&project_path, true, true, false);
             }
             Ok(Rebuild::Rebuilt(_)) => eprintln!("codegraph: the rebuild failed"),
             Ok(Rebuild::Current) => {}

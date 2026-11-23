@@ -9,7 +9,9 @@ codegraph query "SELECT * FROM json_each(flow('src/flow/mod.rs', 'flow'), '$.blo
 ```
 
 - Tables `nodes`, `edges`, `files`, `unresolved_refs`; views `calls`, `mir_calls` (rustc's call targets),
-  `mir_bodies`; functions `file_text()`, `flow()`, `mir_graph()`. `PRAGMA table_info(<table>)` lists columns.
+  `mir_bodies`, `llvm_calls` (clang's call targets for C/C++: `target_path` NULL = outside the project,
+  `dispatch = 'indirect'` = through a pointer or vtable), `llvm_bodies`, `llvm_units`; functions `file_text()`,
+  `flow()`, `mir_graph()`. `PRAGMA table_info(<table>)` lists columns.
 - `query` syncs the index before it reads, so answers match the files on disk.
 - Use it instead of grep for definitions, callers, callees, call chains (`WITH RECURSIVE`) and control flow;
   grep is for strings, log messages and config keys.

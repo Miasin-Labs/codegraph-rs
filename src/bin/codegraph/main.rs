@@ -14,11 +14,13 @@ use codegraph::{CodeGraph, ExtractionError, IndexOptions, IndexProgress, IndexRe
 
 mod cli;
 mod index;
+mod layers;
+mod llvm;
 mod mir;
 mod output;
 mod path;
 
-use cli::{Cli, Commands, MirCommands};
+use cli::{Cli, Commands, LayerCommands};
 use index::{cmd_index, cmd_init, cmd_query, cmd_sync};
 use output::{
     DIM,
@@ -105,5 +107,6 @@ async fn run(cli: Cli) {
             json,
         }) => cmd_query(&sql, path.as_deref(), limit, timeout, !no_sync, json).await,
         Commands::Mir { command } => mir::cmd_mir(command),
+        Commands::Llvm { command } => llvm::cmd_llvm(command),
     }
 }

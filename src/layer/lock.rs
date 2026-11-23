@@ -1,4 +1,4 @@
-//! An exclusive OS file lock for the MIR layer's sync and driver builds.
+//! An exclusive OS file lock: one sync per layer and project, one MIR driver build per stamp.
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
