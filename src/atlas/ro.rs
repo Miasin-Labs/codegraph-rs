@@ -16,20 +16,34 @@ use rusqlite::{Connection, OpenFlags};
 
 /// Open `db` for reading without creating any file next to it.
 pub(crate) fn open_read_only(db: &Path, busy: Duration) -> rusqlite::Result<Connection> {
-    let wal = side_file(db, "-wal");
-    let shm = side_file(db, "-shm");
-    let immutable = !(wal.exists() && shm.exists());
-    let uri = format!(
-        "file:{}?mode=ro{}",
-        encode_path(db),
-        if immutable { "&immutable=1" } else { "" }
-    );
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
         | OpenFlags::SQLITE_OPEN_URI
         | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn = Connection::open_with_flags(uri, flags)?;
+    let conn = Connection::open_with_flags(read_only_uri(db), flags)?;
     conn.busy_timeout(busy)?;
     Ok(conn)
+}
+
+/// Attach `db` to `conn` (opened by [`open_read_only`]) as `schema`, read
+/// the same way.
+pub(crate) fn attach_read_only(conn: &Connection, db: &Path, schema: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "ATTACH DATABASE ?1 AS ?2",
+        [read_only_uri(db), schema.to_string()],
+    )
+    .map(|_| ())
+}
+
+/// `db`'s read-only URI: `immutable` unless a WAL writer's side files exist.
+fn read_only_uri(db: &Path) -> String {
+    let wal = side_file(db, "-wal");
+    let shm = side_file(db, "-shm");
+    let immutable = !(wal.exists() && shm.exists());
+    format!(
+        "file:{}?mode=ro{}",
+        encode_path(db),
+        if immutable { "&immutable=1" } else { "" }
+    )
 }
 
 fn side_file(db: &Path, suffix: &str) -> PathBuf {

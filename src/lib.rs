@@ -31,6 +31,7 @@ pub mod project_config;
 pub mod prompt_hook;
 pub mod resolution;
 pub mod search;
+pub mod sql;
 pub mod sync;
 pub mod telemetry;
 pub mod types;

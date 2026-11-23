@@ -11,7 +11,7 @@
 //!   codegraph index [path]       Index all files in the project
 //!   codegraph sync [path]        Sync changes since last index
 //!   codegraph status [path]      Show index status
-//!   codegraph query <search>     Search for symbols
+//!   codegraph query <sql>        Read-only SQL over the index
 //!   codegraph explore <query...> Explore symbols and call paths
 //!   codegraph node [name]        Show a symbol or read an indexed file
 //!   codegraph files [options]    Show project file structure
@@ -85,7 +85,6 @@ use codegraph::{
     IndexProgress,
     IndexResult,
     MCPServer,
-    NodeKind,
     OpenOptions,
     SearchOptions,
     Severity,
@@ -343,12 +342,12 @@ async fn run(cli: Cli) {
         Commands::Sync(cli::SyncArgs { path, quiet }) => cmd_sync(path.as_deref(), quiet).await,
         Commands::Status(cli::StatusArgs { path, json }) => cmd_status(path.as_deref(), json),
         Commands::Query(cli::QueryArgs {
-            search,
+            sql,
             path,
             limit,
-            kind,
+            timeout,
             json,
-        }) => cmd_query(&search, path.as_deref(), limit, kind.as_deref(), json),
+        }) => cmd_query(&sql, path.as_deref(), limit, timeout, json),
         Commands::Explore(cli::ExploreArgs {
             query,
             path,

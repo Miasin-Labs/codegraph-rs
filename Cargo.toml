@@ -24,7 +24,7 @@ codegraph-analysis = { path = "analysis" }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
-rusqlite = { version = "0.40", features = ["bundled", "backup", "functions"] }
+rusqlite = { version = "0.40", features = ["bundled", "backup", "functions", "limits"] }
 clap = { version = "4", features = ["derive"] }
 notify = "8"
 ignore = "0.4"

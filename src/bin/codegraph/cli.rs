@@ -56,7 +56,7 @@ pub(crate) enum Commands {
     Sync(SyncArgs),
     /// Show index status and statistics
     Status(StatusArgs),
-    /// Search for symbols in the codebase
+    /// Read-only SQL over the index: symbols, calls, files, rustc's MIR facts, control flow
     Query(QueryArgs),
     /// Explore an area: relevant symbol source and call paths in one response
     Explore(ExploreArgs),
@@ -241,17 +241,20 @@ pub(crate) struct StatusArgs {
 
 #[derive(Args)]
 pub(crate) struct QueryArgs {
-    #[arg(value_name = "search")]
-    pub(crate) search: String,
+    /// One read-only SQL statement (SQLite): tables nodes, edges, files,
+    /// unresolved_refs, external_edges; views calls, mir_bodies, mir_calls;
+    /// functions file_text(), flow(), mir_graph()
+    #[arg(value_name = "sql", allow_hyphen_values = true)]
+    pub(crate) sql: String,
     /// Project path
     #[arg(short = 'p', long, value_name = "path")]
     pub(crate) path: Option<String>,
-    /// Maximum results
-    #[arg(short = 'l', long, value_name = "number", default_value = "10")]
+    /// At most this many rows
+    #[arg(short = 'l', long, value_name = "number", default_value = "1000")]
     pub(crate) limit: usize,
-    /// Filter by node kind (function, class, etc.)
-    #[arg(short = 'k', long, value_name = "kind")]
-    pub(crate) kind: Option<String>,
+    /// Stop the statement after this many seconds
+    #[arg(long, value_name = "seconds", default_value = "60")]
+    pub(crate) timeout: u64,
     /// Output as JSON
     #[arg(short = 'j', long)]
     pub(crate) json: bool,

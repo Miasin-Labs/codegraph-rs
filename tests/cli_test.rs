@@ -308,22 +308,32 @@ async fn end_to_end_smoke_init_query_affected_uninit() {
     assert!(stdout.contains("Indexed"), "init stdout: {stdout}");
     assert!(root.join(".codegraph").join("codegraph.db").exists());
 
-    // --- query --json ---
-    let out = run_cli(&root, &["query", "add", "--json"]);
+    // --- query --json: SQL over the index ---
+    let out = run_cli(
+        &root,
+        &[
+            "query",
+            "SELECT name, kind FROM nodes WHERE name = 'add'",
+            "--json",
+        ],
+    );
     assert!(out.status.success(), "query --json failed");
     let results: serde_json::Value =
         serde_json::from_str(stdout_str(&out).trim()).expect("query --json is valid JSON");
-    let results = results.as_array().expect("query --json is an array");
-    assert!(!results.is_empty(), "query found no results");
-    assert!(
-        results.iter().any(|r| r["node"]["name"] == "add"),
-        "query results missing the `add` symbol: {results:?}"
+    assert_eq!(results["columns"], serde_json::json!(["name", "kind"]));
+    assert_eq!(
+        results["rows"],
+        serde_json::json!([["add", "function"]]),
+        "query results: {results:?}"
     );
 
-    // --- query (human output) ---
-    let out = run_cli(&root, &["query", "add"]);
+    // --- query (human output: a header, then tab-separated rows) ---
+    let out = run_cli(
+        &root,
+        &["query", "SELECT name, kind FROM nodes WHERE name = 'add'"],
+    );
     assert!(out.status.success());
-    assert!(stdout_str(&out).contains("Search Results for \"add\""));
+    assert_eq!(stdout_str(&out).trim(), "name\tkind\nadd\tfunction");
 
     // --- callers --json (double() calls add() in the same file) ---
     let out = run_cli(&root, &["callers", "add", "--json"]);
@@ -938,11 +948,22 @@ fn a_nested_worktree_never_writes_the_main_checkouts_index() {
         status["worktreeMismatch"]["indexRoot"],
         serde_json::json!(main.to_string_lossy())
     );
-    let query = run_cli(&worktree, &["query", "add", "--json"]);
+    let query = run_cli(
+        &worktree,
+        &[
+            "query",
+            "SELECT name FROM nodes WHERE name = 'add'",
+            "--json",
+        ],
+    );
     assert!(query.status.success(), "{}", combined_output(&query));
     let results: serde_json::Value = serde_json::from_str(stdout_str(&query).trim())
         .expect("the notice stays off stdout, so --json still parses");
-    assert!(results.as_array().is_some_and(|rows| !rows.is_empty()));
+    assert!(
+        results["rows"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+    );
     assert!(
         String::from_utf8_lossy(&query.stderr).contains("different git checkout"),
         "{}",
