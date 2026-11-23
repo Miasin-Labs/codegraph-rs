@@ -105,11 +105,10 @@ fn calls(raw: &FlowGraph) -> Vec<Call> {
 /// Why the compiler gave no graph, for the syntax graph's header.
 fn build_error(error: &LookupError) -> String {
     let message = error.to_string();
+    if message.contains("building the MIR driver failed") {
+        return "the MIR driver does not build with this toolchain".to_string();
+    }
     for line in message.lines() {
-        if message.contains("building the MIR driver failed") {
-            return "the MIR driver does not build with this toolchain".to_string();
-        }
-
         let line = line.trim();
         let summary = line.contains("could not compile") || line.contains("aborting due to");
         if line.starts_with("error") && !summary {
