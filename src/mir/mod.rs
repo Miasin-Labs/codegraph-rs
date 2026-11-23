@@ -26,13 +26,11 @@
 
 pub(crate) mod cargo;
 pub mod driver;
-mod lock;
 pub mod probe;
 pub mod query;
 pub mod store;
 pub mod sync;
 
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -46,14 +44,6 @@ const DEFAULT_SYNC_BUDGET: Duration = Duration::from_secs(1800);
 /// Default budget of one file's refresh.
 const DEFAULT_PROBE_BUDGET: Duration = Duration::from_secs(600);
 
-/// A file's content hash as the index computes it (lossy UTF-8, SHA-256).
-pub(crate) fn hash_file(path: &Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
-    Some(crate::utils::sha256_hex(
-        String::from_utf8_lossy(&bytes).as_bytes(),
-    ))
-}
-
 /// `.codegraph/mir/` of a project.
 pub fn mir_dir(project_root: &Path) -> PathBuf {
     crate::directory::get_codegraph_dir(project_root).join("mir")
@@ -61,10 +51,7 @@ pub fn mir_dir(project_root: &Path) -> PathBuf {
 
 /// `CODEGRAPH_MIR=0` (or `false`/`off`) turns the layer off.
 pub fn mir_layer_allowed() -> bool {
-    !std::env::var("CODEGRAPH_MIR").is_ok_and(|value| {
-        let value = value.trim();
-        value == "0" || value.eq_ignore_ascii_case("false") || value.eq_ignore_ascii_case("off")
-    })
+    !crate::layer::switched_off("CODEGRAPH_MIR")
 }
 
 /// `.codegraph/mir.off`: the layer is off for the project while it exists
@@ -163,17 +150,5 @@ impl MirOptions {
 /// Start `codegraph mir sync --quiet <root>` detached (the CLI's `init`,
 /// `index` and `sync` do when the layer is on and files changed).
 pub fn spawn_background_mir_sync(project_root: &Path) -> BackgroundSync {
-    if crate::sync::background::background_disabled() {
-        return BackgroundSync::Disabled;
-    }
-    if lock::StoreLock::is_held(&sync::lock_path(project_root)) {
-        return BackgroundSync::AlreadyRunning;
-    }
-    let args = [
-        OsStr::new("mir"),
-        OsStr::new("sync"),
-        OsStr::new("--quiet"),
-        project_root.as_os_str(),
-    ];
-    crate::sync::background::spawn_detached_cli(args)
+    crate::layer::spawn_sync("mir", &sync::lock_path(project_root), project_root)
 }

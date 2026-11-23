@@ -22,7 +22,6 @@ use crate::error::{CodeGraphError, Result};
 pub const STORE_VERSION: u32 = 2;
 
 const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS files (
     path TEXT PRIMARY KEY,
     hash TEXT NOT NULL,
@@ -137,45 +136,20 @@ impl Store {
         }
         crate::directory::ensure_data_dir(project_root)?;
         std::fs::create_dir_all(super::mir_dir(project_root))?;
-        let conn = Connection::open(&path).map_err(db_error)?;
-        conn.busy_timeout(std::time::Duration::from_secs(10))
-            .map_err(db_error)?;
-        conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))
-            .map_err(db_error)?;
-        conn.execute_batch(SCHEMA).map_err(db_error)?;
+        let conn =
+            crate::layer::open_store(&path, SCHEMA, STORE_VERSION, &["bodies", "calls", "files"])
+                .map_err(db_error)?;
         let root =
             std::fs::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
-        let store = Store { conn, root };
-        if store.meta("version")?.as_deref() != Some(&STORE_VERSION.to_string()) {
-            store
-                .conn
-                .execute_batch(
-                    "DELETE FROM bodies; DELETE FROM calls; DELETE FROM files; DELETE FROM meta;",
-                )
-                .map_err(db_error)?;
-            store.set_meta("version", &STORE_VERSION.to_string())?;
-        }
-        Ok(Some(store))
+        Ok(Some(Store { conn, root }))
     }
 
     pub fn meta(&self, key: &str) -> Result<Option<String>> {
-        self.conn
-            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
-                row.get(0)
-            })
-            .optional()
-            .map_err(db_error)
+        crate::layer::meta(&self.conn, key).map_err(db_error)
     }
 
     pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
-        self.conn
-            .execute(
-                "INSERT INTO meta (key, value) VALUES (?1, ?2)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                params![key, value],
-            )
-            .map_err(db_error)?;
-        Ok(())
+        crate::layer::set_meta(&self.conn, key, value).map_err(db_error)
     }
 
     /// Replace the bodies of every file in `files`, in one transaction.
@@ -335,16 +309,15 @@ impl Store {
                 |row| row.get(0),
             )
             .map_err(db_error)?;
-        let bytes = miniz_oxide::inflate::decompress_to_vec(&blob).map_err(|error| {
-            CodeGraphError::other(format!("mir store: corrupt graph: {error:?}"))
-        })?;
+        let bytes = crate::layer::inflate(&blob)
+            .map_err(|error| CodeGraphError::other(format!("mir store: corrupt graph: {error}")))?;
         Ok(serde_json::from_slice(&bytes)?)
     }
 }
 
 fn insert_body(insert: &mut rusqlite::Statement<'_>, path: &str, body: &Body) -> Result<()> {
     let header = &body.header;
-    let graph = miniz_oxide::deflate::compress_to_vec(body.record.get().as_bytes(), 6);
+    let graph = crate::layer::deflate(body.record.get().as_bytes());
     insert
         .execute(params![
             path,

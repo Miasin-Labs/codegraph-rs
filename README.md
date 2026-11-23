@@ -3,8 +3,8 @@
 A project's code graph, read with SQL. `codegraph` parses a codebase with
 tree-sitter, resolves calls, references, imports and inheritance into a graph
 of symbols, edges and files stored in SQLite (`.codegraph/`), adds rustc's own
-facts for Rust (MIR control-flow graphs and call targets) and LLVM IR graphs
-for C/C++, and answers read-only SQL over all of it. Extraction is
+facts for Rust (MIR control-flow graphs and call targets) and clang's LLVM IR
+facts for C/C++ (the same), and answers read-only SQL over all of it. Extraction is
 deterministic: derived from the syntax tree and the compilers, never
 summarized by a model.
 
@@ -33,11 +33,16 @@ FROM json_each(flow('src/flow/mod.rs', 'flow'), '$.blocks') b;
 ```
 
 Tables: `nodes`, `edges`, `files`, `unresolved_refs`, `nodes_fts` (FTS5 over
-names, signatures and docstrings). Views: `calls` (both ends of every call
+names, signatures and doctext segments). Views: `calls` (both ends of every call
 edge), `mir_calls` (calls rustc resolved, `dispatch` = `dyn`/`generic` when one
-call may run several implementations) and `mir_bodies` (rustc's graph of every
-function, closure and async block); `current = 0` marks a file changed since
-it was compiled. Functions: `file_text(path[, first, last])`,
+call may run several implementations), `mir_bodies` (rustc's graph of every
+function, closure and async block), `llvm_bodies` (clang's LLVM IR graph of
+every C/C++ function the project defines, headers included), `llvm_calls`
+(every call those functions make: `target_path`/`target_line` the project
+function it lands on, NULL for libc or a dependency, `dispatch = 'indirect'`
+for a call through a pointer or a virtual slot) and `llvm_units` (each
+translation unit, `ok` and its first error); `current = 0` marks a file
+changed since it was compiled. Functions: `file_text(path[, first, last])`,
 `flow(path, function_or_line[, level])` (a control-flow graph as JSON: rustc
 MIR for Rust, LLVM IR for C/C++, else the syntax graph) and `mir_graph(blob)`.
 A statement stops at its row budget (`truncated`) or deadline (`timedOut`);
@@ -70,7 +75,10 @@ cargo fmt --all --check
 
 The MIR layer needs a nightly toolchain with the `rustc-dev` component
 (`CODEGRAPH_MIR_TOOLCHAIN`, else `rustc-master` or `nightly`); `CODEGRAPH_MIR=0`
-turns it off. C/C++ graphs need `clang` and a `compile_commands.json`.
+turns it off. The LLVM layer needs `clang`, `llvm-cxxfilt` and a
+`compile_commands.json` (at the root or in `build*/`; a CMake or Meson project
+without one is configured into `.codegraph/llvm/`); `CODEGRAPH_LLVM=0` turns it
+off, `CODEGRAPH_LLVM_JOBS` and `CODEGRAPH_LLVM_BUDGET_MS` bound it.
 
 ## Supported languages
 

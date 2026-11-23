@@ -1,13 +1,15 @@
-# LLVM IR: C/C++ control-flow graphs
+# LLVM IR: C/C++ control-flow graphs and calls
 
-`src/llvm/`, the C/C++ graphs of `flow()`. CLI-only (the Python binding never
-compiles); every subprocess is bounded.
+`src/llvm/`: the C/C++ graphs of `flow()`, and the LLVM layer that stores
+every function's graph and calls (below). Compiling is CLI-only (the Python
+binding reads the store but never compiles); every subprocess is bounded.
 
 ## A C/C++ function's graph (`llvm_cfg`)
 
 1. **The compile command** (`compile.rs::compile_command`). The nearest
    `compile_commands.json` in the file's directory or an ancestor, or in a
-   `build*/` directory there (sorted). Entries are keyed by their resolved
+   `build*/` directory there (sorted), or the one the LLVM layer configured
+   there (`.codegraph/llvm/cmake|meson/`). Entries are keyed by their resolved
    path (`directory` + `file`); a database is re-read when its mtime moves.
    `arguments` wins over `command` (split with `shlex`).
    - **Compiler launchers.** Meson writes `"command": "sccache c++ …"`
@@ -73,3 +75,95 @@ multi-line `switch` (was a `goto` labelled `],` with no successors); an
 `invoke` whose normal label is not `invoke.cont*` (was a successor-less
 `goto` labelled `to`); `(anonymous namespace)` names (were cut at the
 first `(`); `[abi:cxx11]` names were unselectable; colored clang errors.
+
+## The LLVM layer
+
+`src/llvm/sync.rs`, `store.rs`, `configure.rs`; the hidden CLI `codegraph llvm
+sync [path] [--quiet] [--json] [--force] [--background]`, which `init`,
+`index` and `sync` (and the sync before a `query`) start detached when the
+layer is on (`llvm::layer_enabled`: the index has C or C++ files and the
+project has a compile database or a root `CMakeLists.txt`/`meson.build`, or
+an earlier sync made a store; not `CODEGRAPH_LLVM=0`, no `.codegraph/llvm.off`).
+The C/C++ counterpart of the MIR layer, read with the views `llvm_bodies`,
+`llvm_calls`, `llvm_units` and through `flow()`.
+
+1. **Units** (`sync::units_of`). The databases are the root's
+   `compile_commands.json`, then `build*/compile_commands.json` (sorted), then
+   the one the layer configured; a file in several takes the first's command.
+   A unit is an indexed C/C++ file (`CodeGraph::c_family_files`) the databases
+   compile. No database and a root `CMakeLists.txt`: `cmake -S <root> -B
+   .codegraph/llvm/cmake -DCMAKE_EXPORT_COMPILE_COMMANDS=ON` with clang (and
+   `-G Ninja` when `ninja` runs); a `meson.build`: `meson setup
+   .codegraph/llvm/meson <root>` with `CC=clang CXX=clang++`. Bounded (10 min
+   within the sync's budget); a marker file says the configure finished, a
+   failed or timed-out one is deleted and the sync is `failed` with the tool's
+   first error (CMake's `CMake Error at …` line with the message indented
+   below it). `.codegraph/llvm/configure.failed` keeps the build file's hash
+   and that error: the same build file is not configured again (every
+   background sync would rerun it) until it changes or `--force`. Without either the sync is
+   `nothingToCompile` ("no compile_commands.json; generate one with your
+   build …"), as it is with no C/C++ files: no `.codegraph/llvm/` is created.
+2. **Fingerprints.** Per unit: sha256 of the clang version, the compiler
+   word, the directory, the shaped flags (`compile::shaped_args`), the unit's
+   path and content hash, and every file its last compile read (the `-MD -MF`
+   dependency file, stored deflated with the unit) with its signature: a
+   project file's content hash (the index's), another's size and mtime. Each
+   file is read once per sync. An unchanged fingerprint is not compiled; a
+   unit that failed keeps the failing fingerprint, so it is retried only when
+   an input moves (or `--force`).
+3. **Compile.** `CODEGRAPH_LLVM_JOBS` workers (default
+   `available_parallelism`) take units in path order; each runs `emit_ir` with
+   `-MD -MF <temp file>`, bounded by `CLANG_BUDGET` and the sync's deadline
+   (`CODEGRAPH_LLVM_BUDGET_MS`, default 30 min). Past the deadline no unit
+   starts; a unit cut off by it records nothing, and the sync is `timedOut`
+   with what finished stored. The store is written on the calling thread, one
+   transaction per unit.
+4. **Bodies** (`ir::Module`). Every `define` whose `DISubprogram` file
+   resolves inside the project (not `.codegraph/`) is a candidate: its key is
+   the symbol, or `symbol path:line` for `internal`/`private` linkage (two
+   `static` helpers of one name in two files are two functions; a `static
+   inline` of a header is one). A sync builds each key once: the first unit
+   to claim it builds the graph (`Module::graph`, the same builder as
+   `flow()`) and the calls, later units only list it (`unit_bodies`). A body
+   no unit lists any more is deleted with its calls.
+5. **Calls** (`Module::calls`). Every `call`/`invoke` outside cleanup blocks
+   (the graph's `cleanup`): `@symbol` is direct (minus `llvm.*` and the EH
+   plumbing), a register is `indirect` (function pointers, virtual calls). The
+   line and column are the instruction's `DILocation` at the end of its
+   `inlinedAt` chain; an invoke's sits on its `to label` line. `callee_key` is
+   the unit's own internal body for an internal symbol, nothing for an
+   internal symbol outside the project, else the symbol: `llvm_calls` joins it
+   to `bodies.key`, so a call into another unit lands on that unit's body as
+   soon as it is stored, and a call to libc or a dependency has no target.
+   Names come from one `llvm-cxxfilt` run per unit.
+6. **Currency.** `files` holds each file's content hash as the compile read
+   it (a file written after its compile started gets a hash that matches
+   nothing). The views' `current` compares it with the file on disk
+   (`disk_hash`). `flow()` on a C/C++ file reads the store first
+   (`llvm::stored_cfg`, read-only): a current file's body by name (as
+   `ir::name_matches`) or by line (the innermost span); a constructor's or
+   destructor's variants (`C1`/`C2`, `D0`/`D2`) are one function, answered by
+   the `C2`/`D2` body; other ties are `Ambiguous`. Its `source` is `LLVM IR -O0
+   (codegraph)` and its `calls` the project functions it calls. Otherwise the
+   CLI compiles the file as above, and the Python binding returns the syntax
+   graph.
+
+Store (`.codegraph/llvm/llvm.db`, `STORE_VERSION` drops and recreates the
+tables): `units(path, fingerprint, ok, error, deps, compiled_at)`, `files(path,
+hash)`, `bodies(key, symbol, name, path, line, end_line, unit, graph)` (graph:
+the raw `FlowGraph` JSON, deflated), `unit_bodies(unit, key)`, `calls(caller,
+line, col, callee, callee_key, callee_name)`.
+
+Views (`src/sql.rs`): `llvm_bodies(id, path, name, mangled, def_line, end_line,
+unit, current, graph)`; `llvm_calls(path, caller, caller_mangled, caller_line,
+line, col, target, target_mangled, target_path, target_line, dispatch,
+current)`, whose `path, caller, caller_line, line, target, target_path,
+target_line, dispatch, current` are `mir_calls`' columns; `llvm_units(path,
+ok, error, compiled_at, current)`.
+
+Known limits: a virtual call is one `indirect` row, not a row per override
+(MIR's `dyn` rows have no IR counterpart without devirtualization); a unit
+whose generated headers the build has not produced yet fails until the build
+runs; a header no database entry includes is never compiled; a function whose
+every use was inlined away or that is never instantiated (an unused template)
+has no body.

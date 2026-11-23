@@ -4,19 +4,19 @@
 `codegraph query` (`src/sql.rs`): `level` is `source` (the default), `async` or `mir`, and the
 answer is the graph's JSON (`FlowGraph`, `flow/graph.rs`), e.g.
 `SELECT * FROM json_each(flow('src/a.rs', 'f'), '$.blocks')`. The CLI may compile (recompile a
-changed Rust file, run clang for C/C++); the Python binding never does, and answers a C/C++
-file from the syntax graph.
+changed Rust file, run clang for C/C++); the Python binding never does: it answers a C/C++
+function from the LLVM layer's store while the file is unchanged, else from the syntax graph.
 
 ## Sources, best first
 
 | file | graph | from |
 |---|---|---|
 | `.rs` | rustc MIR | the MIR layer (`mir::query::lookup`; a changed or never-compiled file is compiled then and there, a file in no cargo target on its own) |
-| `.c .h .cc .cpp .cxx .hpp .hh` | LLVM IR `-O0` | `crate::llvm::llvm_cfg`: clang with the file's `compile_commands.json` entry |
+| `.c .h .cc .cpp .cxx .hpp .hh` | LLVM IR `-O0` | the LLVM layer's store while the file is unchanged (`llvm::stored_cfg`, `source` `LLVM IR -O0 (codegraph)`, `calls` from the store), else `crate::llvm::llvm_cfg`: clang with the file's `compile_commands.json` entry |
 | any of these, when the compiler gives none | syntax | `flow/syntax/` (tree-sitter), with the compiler's reason in `source` |
 | `.py .pyi`, `.js .mjs .cjs .jsx`, `.ts .mts .cts .tsx` | syntax | `flow/syntax/python.rs`, `flow/syntax/js.rs` (TypeScript and TSX share the JavaScript walker); no compiler graph, `source` says so |
 
-`FlowGraph.source` always says which (`rustc MIR (codegraph)`, `LLVM IR -O0`, `tree-sitter,
+`FlowGraph.source` always says which (`rustc MIR (codegraph)`, `LLVM IR -O0`, `LLVM IR -O0 (codegraph)`, `tree-sitter,
 syntax only: <why>`). A Rust name the compiler's paths do not match (`Type::method` in a
 generic impl) is retried by its definition line from the index; several definitions are
 `FlowError::Ambiguous` with each candidate, never a pick.

@@ -62,6 +62,7 @@ pub(super) fn compile_command_by(
     for directory in file.ancestors().skip(1) {
         let mut databases = vec![directory.join("compile_commands.json")];
         databases.extend(build_databases(directory));
+        databases.extend(super::configure::generated_database(directory));
         for path in databases {
             if !path.is_file() {
                 continue;
@@ -87,6 +88,84 @@ fn build_databases(directory: &Path) -> Vec<PathBuf> {
         .collect();
     found.sort();
     found
+}
+
+/// The compile databases of a project, in the order they count: its
+/// `compile_commands.json`, those in `build*/`, then the one the LLVM layer
+/// configured (`.codegraph/llvm/cmake/` or `meson/`).
+pub(super) fn project_databases(root: &Path) -> Vec<PathBuf> {
+    let mut databases = vec![root.join("compile_commands.json")];
+    databases.extend(build_databases(root));
+    databases.extend(super::configure::generated_database(root));
+    databases.retain(|path| path.is_file());
+    databases
+}
+
+/// The compile command of every file the `databases` hold (absolute,
+/// symlinks resolved); a file in several takes the first database's.
+pub(super) fn commands_of(databases: &[PathBuf]) -> HashMap<PathBuf, CompileCommand> {
+    let mut commands = HashMap::new();
+    for path in databases {
+        for (file, command) in database(path).iter() {
+            commands
+                .entry(file.clone())
+                .or_insert_with(|| command.clone());
+        }
+    }
+    commands
+}
+
+/// The files a make-syntax dependency file (`-MD -MF`) lists after its
+/// target, resolved against `directory` (the compile's own).
+pub(super) fn read_depfile(text: &str, directory: &Path) -> Vec<PathBuf> {
+    let text = text.replace("\\\n", " ").replace("\\\r\n", " ");
+    let Some((_, inputs)) = text.split_once(": ") else {
+        return Vec::new();
+    };
+    let mut files = Vec::new();
+    let mut word = String::new();
+    let mut chars = inputs.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars
+                .peek()
+                .is_some_and(|next| *next == ' ' || *next == '#') =>
+            {
+                word.extend(chars.next());
+            }
+            '$' if chars.peek() == Some(&'$') => {
+                word.push('$');
+                chars.next();
+            }
+            c if c.is_whitespace() => {
+                if !word.is_empty() {
+                    files.push(resolve(directory, &std::mem::take(&mut word)));
+                }
+            }
+            c => word.push(c),
+        }
+    }
+    if !word.is_empty() {
+        files.push(resolve(directory, &word));
+    }
+    files
+}
+
+/// `clang --version`'s first line: which compiler the IR comes from.
+pub(super) fn clang_version() -> Result<String, LlvmError> {
+    let run = run_captured(
+        Command::new("clang").arg("--version"),
+        None,
+        Duration::from_secs(60),
+    )
+    .map_err(|error| LlvmError::Tool(format!("cannot run clang: {error}")))?;
+    match run.success {
+        Some(true) => Ok(run.stdout.lines().next().unwrap_or_default().to_string()),
+        _ => Err(LlvmError::Tool(format!(
+            "clang --version failed: {}",
+            run.stderr.trim()
+        ))),
+    }
 }
 
 /// A built Linux tree has no `compile_commands.json` until `make
@@ -202,7 +281,7 @@ pub(super) fn resolve(base: &Path, rel: &str) -> PathBuf {
 
 /// The compile flags clang gets: the command's own, without the compiler,
 /// the source file, outputs, warnings, optimization and instrumentation.
-fn shaped_args(file: &Path, command: &CompileCommand) -> Vec<String> {
+pub(super) fn shaped_args(file: &Path, command: &CompileCommand) -> Vec<String> {
     let name = file.file_name();
     let mut args = Vec::new();
     let mut words = command.argv.iter().skip(1);
@@ -228,11 +307,13 @@ const ATTEMPTS: usize = 3;
 /// The textual LLVM IR of `file` at `-O0` with debug locations and value
 /// names. A GCC-built project (the kernel) passes code-generation flags
 /// clang does not know; none changes the control flow, so the flags clang
-/// names are dropped and the file compiled again.
+/// names are dropped and the file compiled again. With `deps`, clang also
+/// writes there the files the compile read (`-MD -MF`, make syntax).
 pub(super) fn emit_ir(
     file: &Path,
     command: &CompileCommand,
     deadline: Option<std::time::Instant>,
+    deps: Option<&Path>,
 ) -> Result<String, LlvmError> {
     let compiler = Path::new(&command.argv[0])
         .file_name()
@@ -260,6 +341,9 @@ pub(super) fn emit_ir(
             ])
             .arg(file)
             .current_dir(&command.directory);
+        if let Some(deps) = deps {
+            clang.arg("-MD").arg("-MF").arg(deps);
+        }
         let budget = within(CLANG_BUDGET, deadline);
         let run = run_captured(&mut clang, None, budget)
             .map_err(|error| LlvmError::Tool(format!("cannot run clang: {error}")))?;
@@ -327,5 +411,22 @@ mod tests {
             argv: words("cc -DX=1 -Iinc -O2 -g3 -Wall -MD -MF a.d -o a.o -c a.c -std=c11"),
         };
         assert_eq!(shaped_args(&file, &command), words("-DX=1 -Iinc -std=c11"));
+    }
+
+    #[test]
+    fn a_dependency_file_lists_every_input_with_escapes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let text = "-: a.cpp /usr/include/stdio.h \\\n  inc/my\\ file.h \\\n  /opt/x$$y.h\n";
+        let files = read_depfile(text, &root);
+        assert_eq!(
+            files,
+            [
+                root.join("a.cpp"),
+                PathBuf::from("/usr/include/stdio.h"),
+                root.join("inc/my file.h"),
+                PathBuf::from("/opt/x$y.h"),
+            ]
+        );
     }
 }

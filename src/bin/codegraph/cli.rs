@@ -2,9 +2,9 @@
 
 use super::{Args, Parser, Subcommand};
 
-mod mir;
+mod layer;
 
-pub(crate) use mir::MirCommands;
+pub(crate) use layer::LayerCommands;
 
 #[derive(Parser)]
 #[command(
@@ -25,15 +25,22 @@ pub(crate) enum Commands {
     Index(IndexArgs),
     /// Sync changes since last index
     Sync(SyncArgs),
-    /// Read-only SQL over the index: symbols, calls, files, rustc's MIR
-    /// facts, control flow (syncs the index first)
+    /// Read-only SQL over the index: symbols, calls, files, rustc's MIR and
+    /// clang's LLVM IR facts, control flow (syncs the index first)
     Query(QueryArgs),
     /// rustc's MIR graphs of the project's Rust code (`index`/`sync` start
     /// `mir sync` in the background)
     #[command(hide = true)]
     Mir {
         #[command(subcommand)]
-        command: MirCommands,
+        command: LayerCommands,
+    },
+    /// clang's LLVM IR graphs and calls of the project's C and C++ code
+    /// (`index`/`sync` start `llvm sync` in the background)
+    #[command(hide = true)]
+    Llvm {
+        #[command(subcommand)]
+        command: LayerCommands,
     },
 }
 
@@ -76,7 +83,8 @@ pub(crate) struct SyncArgs {
 #[derive(Args)]
 pub(crate) struct QueryArgs {
     /// One read-only SQL statement (SQLite): tables nodes, edges, files,
-    /// unresolved_refs; views calls, mir_bodies, mir_calls; functions
+    /// unresolved_refs; views calls, mir_bodies, mir_calls (Rust, rustc),
+    /// llvm_bodies, llvm_calls, llvm_units (C/C++, clang); functions
     /// file_text(), flow(), mir_graph()
     #[arg(value_name = "sql", allow_hyphen_values = true)]
     pub(crate) sql: String,

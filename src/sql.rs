@@ -2,7 +2,7 @@
 //!
 //! A statement runs on its own read-only connection to `.codegraph/codegraph.db`
 //! ([`crate::db::ro`]: it creates no file), with the MIR store attached as
-//! `mir` when the project has one. Temporary views name what agents ask for
+//! `mir` and the LLVM store as `llvm` when the project has them. Temporary views name what agents ask for
 //! most ([`VIEWS`]); SQL functions read what the tables only point at
 //! (`file_text`, `flow`, `mir_graph`). A statement must be one read-only
 //! statement; it stops at a row budget (`truncated`) or at its deadline
@@ -22,7 +22,7 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Error as SqlError, InterruptHandle};
 use serde_json::Value;
 
-use crate::flow::{FlowOptions, Level, Selector, flow, syntax_flow};
+use crate::flow::{FlowOptions, Level, Selector, flow};
 use crate::mir::MirOptions;
 
 /// The views every connection gets, over the tables of the index and the MIR
@@ -57,6 +57,35 @@ SELECT c.path, c.caller, c.caller_line, c.line, c.target, c.target_path, c.targe
        c.dispatch, (f.hash IS disk_hash(c.path)) AS current
 FROM mir.calls c
 JOIN mir.files f ON f.path = c.path;
+";
+
+/// The views over the LLVM store (C/C++): every function a translation unit
+/// defines in the project, the calls it makes (`target_*` is the project
+/// function a call lands on, NULL for one outside the project; `dispatch` is
+/// `indirect` for a call through a pointer or a virtual slot), and every unit
+/// with its first error. `current` as in the MIR views.
+const LLVM_VIEWS: &str = "
+CREATE TEMP VIEW llvm_bodies AS
+SELECT b.rowid AS id, b.path, b.name, b.symbol AS mangled, b.line AS def_line, b.end_line,
+       b.unit, (f.hash IS disk_hash(b.path)) AS current,
+       mir_graph(b.graph) AS graph
+FROM llvm.bodies b
+JOIN llvm.files f ON f.path = b.path;
+CREATE TEMP VIEW llvm_calls AS
+SELECT b.path, b.name AS caller, b.symbol AS caller_mangled, b.line AS caller_line,
+       c.line, c.col, c.callee_name AS target, c.callee AS target_mangled,
+       t.path AS target_path, t.line AS target_line,
+       CASE WHEN c.callee IS NULL THEN 'indirect' END AS dispatch,
+       (f.hash IS disk_hash(b.path)) AS current
+FROM llvm.calls c
+JOIN llvm.bodies b ON b.key = c.caller
+JOIN llvm.files f ON f.path = b.path
+LEFT JOIN llvm.bodies t ON t.key = c.callee_key;
+CREATE TEMP VIEW llvm_units AS
+SELECT u.path, u.ok, u.error, u.compiled_at,
+       (f.hash IS disk_hash(u.path)) AS current
+FROM llvm.units u
+LEFT JOIN llvm.files f ON f.path = u.path;
 ";
 
 /// Limits of one statement.
@@ -347,12 +376,21 @@ fn open(
     let conn = crate::db::ro::open_read_only(&index, busy).map_err(setup)?;
     register_functions(&conn, project_root, compile, deadline, in_function).map_err(setup)?;
     conn.execute_batch(VIEWS).map_err(setup)?;
-    let mir = crate::mir::store::db_path(project_root);
     let mut attached = 0;
-    if mir.is_file() {
-        crate::db::ro::attach_read_only(&conn, &mir, "mir").map_err(setup)?;
-        conn.execute_batch(MIR_VIEWS).map_err(setup)?;
-        attached = 1;
+    let stores = [
+        (crate::mir::store::db_path(project_root), "mir", MIR_VIEWS),
+        (
+            crate::llvm::store::db_path(project_root),
+            "llvm",
+            LLVM_VIEWS,
+        ),
+    ];
+    for (store, schema, views) in stores {
+        if store.is_file() {
+            crate::db::ro::attach_read_only(&conn, &store, schema).map_err(setup)?;
+            conn.execute_batch(views).map_err(setup)?;
+            attached += 1;
+        }
     }
     conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, attached)
         .map_err(setup)?;
@@ -403,7 +441,7 @@ fn register_functions(
         Ok(seen
             .entry(relative)
             .or_insert_with_key(|relative| {
-                project_file(&root, relative).and_then(|path| crate::mir::hash_file(&path))
+                project_file(&root, relative).and_then(|path| crate::layer::hash_file(&path))
             })
             .clone())
     })?;
@@ -483,8 +521,10 @@ fn project_file(root: &Path, relative: &str) -> Option<PathBuf> {
 
 /// `flow(path, function_or_line[, level])`: the function's control-flow graph
 /// as JSON ([`crate::flow::graph`]), its `file` the project-relative path;
-/// NULL for a NULL path or function. A compile (a changed Rust file, clang for
-/// C/C++) runs only while the statement's deadline leaves time.
+/// NULL for a NULL path or function. A C/C++ function answers from the LLVM
+/// store while its file is unchanged; a compile (a changed Rust file, clang
+/// for C/C++) runs only when the caller compiles and the statement's deadline
+/// leaves time.
 fn flow_json(
     root: &Path,
     compile: bool,
@@ -529,21 +569,9 @@ fn flow_json(
         refresh: compile && time_left,
         mir,
     };
-    let is_c = Path::new(&relative)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(crate::flow::is_c_family);
-    let mut graph = if is_c && !(compile && time_left) {
-        let why = if compile {
-            "the statement's deadline left no time to compile"
-        } else {
-            "LLVM graphs are built only by the CLI"
-        };
-        syntax_flow(root, &relative, &selector, why)
-    } else {
-        flow(root, &relative, &selector, &options)
-    }
-    .map_err(|error| user_error(format!("flow: {error}")))?;
+    // C/C++ answers from the LLVM store first; it compiles only with `refresh`.
+    let mut graph = flow(root, &relative, &selector, &options)
+        .map_err(|error| user_error(format!("flow: {error}")))?;
     graph.file = relative;
     serde_json::to_string(&graph)
         .map(Some)
