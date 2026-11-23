@@ -4,7 +4,7 @@
 
 **Sections.** Each heading is a `Section` node, nested by level and spanning
 up to the next heading of its level or higher. Its `docstring` is its first
-paragraph, which is what search reads. A file named `NNNN-slug.md`
+paragraph. A file named `NNNN-slug.md`
 (rust-lang/rfcs) is also a `Module` named `RFC NNNN`, and each `Feature Name:`
 in its header becomes a `Constant` named `x`, qualified `…::feature(x)`.
 
@@ -15,10 +15,9 @@ That matches rustdoc/mdBook, and the parse check keeps grammar sketches and
 shell sessions out. Doc-example nodes live inside their section with document
 lines/bytes, and every node from a `.md` file is `language: markdown`.
 
-**Kept out of code.** `QueryBuilder::get_all_nodes` (used by resolution and
-the analysis bridge) skips markdown nodes, and a block's own references are
-dropped. So a README's `fn spawn` is never a call target, and search ranks doc
-examples 30 below code (`node_bonus`).
+**Kept out of code.** `QueryBuilder::get_all_nodes` (used by resolution)
+skips markdown nodes, and a block's own references are dropped. So a README's
+`fn spawn` is never a call target.
 
 **Citations.** References are named `rfc:N` (`RFC 2585`, `RFC #2585`,
 `rust-lang/rfcs#N`, RFC URLs), `doc:path[#anchor]` (relative `.md` links, with
@@ -34,6 +33,3 @@ is everything when a document changed, otherwise just the changed files.
 4,000 example nodes, 4,000 references (first mention per section). Each pass
 is linear; a reference finds its section by binary search. The link pass reads
 at most 500k refs per prefix, with a 20 s deadline.
-
-Explore seeds `RFC N` queries with that RFC's best-matching sections
-(`explore/seed.rs`).

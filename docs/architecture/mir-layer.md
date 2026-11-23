@@ -1,13 +1,14 @@
 # The MIR layer
 
-`src/mir/`, `mir-driver/main.rs`, CLI `codegraph mir sync|show|status|off`; `init`/`index`/`sync` start it.
+`src/mir/`, `mir-driver/main.rs`, the hidden CLI `codegraph mir sync`; `init`/`index`/`sync` start it.
+Read it with `codegraph query`: the views `mir_bodies` and `mir_calls`, the functions
+`mir_graph()` and `flow()` (`src/sql.rs`).
 
 rustc's control-flow graph (MIR) of every Rust function, closure and async
 block in a project, stored next to the index and answered without compiling
 again while the file is unchanged. Tree-sitter sees syntax; MIR is what the
 code does after macro expansion, desugaring (`?`, `.await`, `for`), drop
-elaboration and method resolution. codeflow's Rust graphs read it
-(`codegraph mir show --json`); so can anything else.
+elaboration and method resolution. `flow()` builds Rust graphs from it.
 
 ## Pieces
 
@@ -59,15 +60,16 @@ elaboration and method resolution. codeflow's Rust graphs read it
   sync never blocks it. A probe stores a file only when the crate holds it
   (the driver lists the file in `files`); an empty answer used to mark the
   file current with no bodies.
-- **Callers** (`src/mir/callers.rs`, `codegraph mir callers`). Each stored
-  body's calls of project functions are rows of the store's `calls` table
-  (written with the body: the caller, the call's own line, the target's file
-  and definition line, `dispatch`). rustc's target is the implementation the
-  types pick; a call through `dyn` or a generic bound is a row for the trait
-  method and one for each project implementation, marked `dyn`/`generic`. A
-  closure's calls are its enclosing function's. Callers of a function are an
-  index lookup, breadth first for `--depth`; rows from a file that changed
-  since it was compiled are left out and the file named (`staleFiles`).
+- **Calls** (the store's `calls` table, the `mir_calls` view). Each stored
+  body's calls of project functions are rows written with the body: the
+  caller, the call's own line, the target's file and definition line,
+  `dispatch`. rustc's target is the implementation the types pick; a call
+  through `dyn` or a generic bound is a row for the trait method and one for
+  each project implementation, marked `dyn`/`generic`. A closure's calls are
+  its enclosing function's. `mir_calls` marks rows from a file that changed
+  since it was compiled `current = 0`; `src/mir/callers.rs` walks callers
+  breadth first in Rust and leaves such files out (`staleFiles`).
+
 - **Files in no cargo target** (a fixture the tests compile by hand, a
   loose script). When no package's directory holds the file, or a complete
   sync compiled every target and never met it, the probe runs the driver on
@@ -95,14 +97,15 @@ elaboration and method resolution. codeflow's Rust graphs read it
 - **Never the project's `target/`.** The driver is a different rustc: in the
   project's build directory it would invalidate every unit.
 - **On for every cargo project, CLI-only.** `codegraph init`, `index` and
-  `sync` start a detached `codegraph mir sync` when a `Cargo.toml` sits at
-  the project root or up to two directories below it (`mir::layer_enabled`); a sync with no changed input returns
-  at once (`cached`). The MCP server, the watcher and the prompt hook never
-  run it; a file the watcher re-indexed is recompiled when asked for.
-  `codegraph mir off` deletes the store and writes `.codegraph/mir.off`
-  (no background syncs, no lookups) until `codegraph mir sync`;
-  `CODEGRAPH_MIR=0` turns the layer off everywhere. A project without a
-  toolchain that has `rustc-dev` gets a `noToolchain` sync and syntax graphs.
+  `sync` (and the sync before a `query`) start a detached `codegraph mir sync`
+  when a `Cargo.toml` sits at the project root or up to two directories below
+  it (`mir::layer_enabled`); a sync with no changed input returns at once
+  (`cached`). A file changed since is recompiled when `flow()` asks for it.
+  A `.codegraph/mir.off` file stops the background syncs and `flow()`'s MIR
+  lookups (an explicit `codegraph mir sync` removes it); `CODEGRAPH_MIR=0`
+  turns the layer off everywhere. A project without a toolchain that has
+  `rustc-dev` gets a `noToolchain` sync and syntax graphs.
+
 - **Bounded.** Sync and probe run under `utils::run_bounded`
   (`CODEGRAPH_MIR_BUDGET_MS`, default 30 min; `CODEGRAPH_MIR_PROBE_BUDGET_MS`,
   default 10 min). At the deadline the whole process group is killed, and a
@@ -110,12 +113,16 @@ elaboration and method resolution. codeflow's Rust graphs read it
 - **The driver's record is the wire format.** Blocks are compact: a block's
   id is its position, and absent fields mean null, false or empty.
   `query::expand` restores the full shape (`id`, `lines`, `test`, `kind`,
-  `label`, `succ`, `cleanup`, `target`) that `mir show --json` prints, plus
+  `label`, `succ`, `cleanup`, `target`) that `flow()` builds on, plus
   `function`, `file`, `line`, `entry` and `dataflow`. A call block's `target`
   is the local function the compiler resolved: the instance for concrete
-  generic arguments, else the called definition.
+  generic arguments, else the called definition. `mir_graph()` returns the
+  compact record as stored.
 
 ## Measurements (codegraph-rs, 2026-11-23, rustc-master)
+
+Taken through codeflow's `cfg` command (since removed), which compiled with its own
+driver per query before the layer and read the layer's graphs after.
 
 | | before (codeflow's own driver) | MIR layer |
 |---|---|---|

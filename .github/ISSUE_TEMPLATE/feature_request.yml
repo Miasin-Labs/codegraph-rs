@@ -25,7 +25,7 @@ body:
       label: Proposed solution
       description: Describe the feature or change you'd like.
       placeholder: |
-        A `--routes` flag on `codegraph impact` that lists the entry points...
+        A view or SQL function in `codegraph query` that lists the entry points...
     validations:
       required: true
 
@@ -35,7 +35,7 @@ body:
       label: Alternatives considered
       description: What alternatives have you considered or tried?
       placeholder: |
-        Walking `codegraph callers --depth 5` by hand...
+        A `WITH RECURSIVE` query over the `calls` view...
     validations:
       required: false
 
@@ -46,7 +46,8 @@ body:
       description: What part of codegraph does this relate to?
       options:
         - Indexing / extraction
-        - MCP tools (callers, callees, search, etc.)
+        - SQL surface (tables, views, functions)
+        - MIR / control-flow graphs (flow())
         - CLI commands
         - Python bindings
         - Performance

@@ -13,7 +13,7 @@ body:
     attributes:
       label: What happened?
       description: A clear description of what the bug is.
-      placeholder: When I run codegraph_callers on a PHP method, the container field is missing...
+      placeholder: When I query the callers of a PHP method, a call I expect is missing...
     validations:
       required: true
 
@@ -22,7 +22,7 @@ body:
     attributes:
       label: What did you expect?
       description: What should have happened instead?
-      placeholder: The container field should show the class name...
+      placeholder: The `calls` view should list the call from OrderController::show...
     validations:
       required: true
 
@@ -32,8 +32,8 @@ body:
       label: How to reproduce
       description: Steps to reproduce the behavior, or a minimal code example.
       placeholder: |
-        1. Index a PHP project with `codegraph refresh`
-        2. Run `codegraph callers MyClass::myMethod`
+        1. Index a PHP project with `codegraph init`
+        2. Run `codegraph query "SELECT caller, caller_file, line FROM calls WHERE callee = 'myMethod'"`
         3. Notice the output is missing...
     validations:
       required: true
@@ -54,7 +54,6 @@ body:
       description: How are you using codegraph?
       options:
         - CLI (codegraph command)
-        - MCP server (Claude Code, Cursor, etc.)
         - Python bindings (codegraph_rs)
         - Rust API
     validations:

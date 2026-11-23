@@ -38,7 +38,7 @@ impl Selector {
     }
 }
 
-/// A found body: its graph in the shape codeflow and `mir show` print.
+/// A found body: its graph in the shape `mir_graph()` returns.
 #[derive(Debug, Clone)]
 pub struct BodyLookup {
     pub row: BodyRow,
@@ -52,7 +52,7 @@ pub struct BodyLookup {
 #[serde(rename_all = "camelCase", tag = "reason", content = "detail")]
 pub enum LookupError {
     /// The project has no MIR store (`codegraph mir sync` creates it),
-    /// `codegraph mir off` or `CODEGRAPH_MIR=0`.
+    /// `.codegraph/mir.off` or `CODEGRAPH_MIR=0`.
     Off,
     NotFound(String),
     /// Several bodies fit: each as `name  path:line`.

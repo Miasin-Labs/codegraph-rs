@@ -160,9 +160,9 @@ pub(crate) async fn cmd_index(path_arg: Option<&str>, force: bool, quiet: bool, 
 
 /// codegraph sync [path]
 pub(crate) async fn cmd_sync(path_arg: Option<&str>, quiet: bool) {
-    // Git sync hooks live in the repository's common dir, so a commit in a
-    // nested worktree runs `codegraph sync` there too: it must not walk up
-    // into (and rewrite) the main checkout's index.
+    // A `codegraph sync` run in a nested worktree (e.g. by a git hook, which
+    // lives in the repository's common dir) must not walk up into (and
+    // rewrite) the main checkout's index.
     let project_path =
         resolve_writable_project_path(path_arg).unwrap_or_else(|m| refuse_foreign_index(&m, quiet));
 

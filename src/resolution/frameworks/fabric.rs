@@ -417,7 +417,7 @@ fn extract_fabric_nodes(file_path: &str, source: &str) -> Vec<Node> {
     // — they're JS-visible bindings the consumer sets via JSX attributes —
     // so use `property` kind. (The JSX synthesizer doesn't currently
     // produce per-attribute edges, but surfacing the prop names as nodes
-    // lets `codegraph_search('onFinishTransitioning')` discover them.)
+    // lets a query of `nodes` by name discover them.)
     if let Some(body_match) = find_native_props_body(source) {
         let body = body_match.as_str();
         let props = extract_prop_names(body);

@@ -62,7 +62,7 @@ file; among alternatives (several `use`s or twins binding one name), those the
 host build never compiles drop out — unconfigured cfgs (`loom`, `miri`,
 `docsrs`, `tokio_unstable`) are off, target predicates answer for 64-bit
 linux, and a `mod` declaration's cfg covers its files; `test` never decides
-(rust-analyzer analyses with `cfg(test)` on). Still tied, a `use` alternative
+(`cargo test` and `cargo build` are both real builds). Still tied, a `use` alternative
 the crate's *default features* do not compile drops out (tokio's `parking_lot`
 `Mutex`/`MutexGuard` vs the std ones); `cfg` twins of one item are never
 decided by features. An import of another crate's item competes the same way
@@ -153,14 +153,13 @@ supertrait's, `trait IntoUrl: IntoUrlSealed`), as rustc does — `resolvedBy:
 Two bounds declaring it, or a bound of another crate, is no target; an
 implementation is never picked. The implementations hang off the declaration
 as the existing `interface-impl` dispatch edges (the synthesizer's, now also
-for Rust `enum`s; the compiler layer confirms/adds/removes the same edges —
-there is no third representation), capped at `MAX_RUST_IMPLEMENTATIONS` (64)
-per trait method, same file first, the kept ones carrying `implementations` +
-`capped`. Callers/impact follow both hops; MCP callers/callees rows carry
-`dispatch: dynamic|generic|implementation` and the node/flow notes say so.
+for Rust `enum`s; there is no third representation), capped at
+`MAX_RUST_IMPLEMENTATIONS` (64) per trait method, same file first, the kept
+ones carrying `implementations` + `capped`. A callers query reaches the
+declaration through `calls` and its implementations one hop further, over
+`interface-impl` edges.
 
-(Only the external pass continues past a dependency type, below; an external
-type carries the crate its path named: `Home::External { krate }`.)
+(An external type carries the crate its path named: `Home::External { krate }`.)
 
 Inference runs per reference, so anything it reads per file must be cached:
 `use` leaves and fn-local `use` leaves come from the contexts' per-file caches
@@ -205,16 +204,14 @@ One versioned text artifact per crate version, shared by every project in
 `~/.codegraph/deps/crates/` (dir 0700, files 0600, temp+rename;
 `CODEGRAPH_DEPS_DIR` moves the root); vendored sources go to the project's
 `.codegraph/deps/`. Artifacts are built only when
-`IndexOptions::dependency_scan` is set (CLI `init/index/sync`), never by the
-MCP catch-up sync or the hook; resolution only reads them. Bump the scanner
-version in `rust_deps/store.rs` whenever `scan.rs` changes what it records.
-These names stay even where a shard exists: they feed the in-project refusal
-rule, which must hold from the first index and load cheaply on every resolver
-start (see the architecture doc). `CODEGRAPH_RUST_DEPS=0` turns it all off; a
-missing lockfile, source, or artifact is today's behaviour. Other passes may
-keep per-package *directories* (`<name>-<version>/`) in the same `crates/`
-dir; this pass only reads and writes its `.api` files and leaves the rest
-alone.
+`IndexOptions::dependency_scan` is set (CLI `init/index/sync`, and the sync
+before a `query`); resolution only reads them. Bump the scanner version in
+`rust_deps/store.rs` whenever `scan.rs` changes what it records. These names
+feed the in-project refusal rule, which must hold from the first index and
+load cheaply on every resolver start. `CODEGRAPH_RUST_DEPS=0` turns it all
+off; a missing lockfile, source, or artifact leaves that crate's names out.
+This pass only reads and writes its `.api` files in `crates/` and leaves
+anything else there alone.
 
 ## PHP static calls
 
@@ -226,13 +223,9 @@ class (namespaces come from a per-file scan, `get_file_derived`); `m` is
 looked up on it, the traits it uses, then up its `extends` chain. `parent::`
 starts at the enclosing class's parent. A class the project doesn't define
 (facades `Auth`/`Route`/`Arr`, vendor classes) runs nothing — no other
-strategy guesses. In a Laravel app (`frameworks/laravel/eloquent.rs`) a
-model's undeclared `m` (its chain reaches
-`Eloquent\Model`/`Pivot`/`Foundation\Auth\User`) is a local scope `scopeM`, or
-— for the forwarded Model/Builder/Query\Builder API (a list generated from
-laravel/framework) and `where*` — a `calls` edge to the model class with
-`dispatch: eloquent` (never turned into `instantiates`; MCP rows say
-`dispatch: "eloquent"`). PHP instance calls with an unknown receiver no longer
+strategy guesses. An Eloquent model's undeclared `m` (`Model::where`, a local
+scope `scopeM`, the forwarded Builder API) resolves to nothing: there are no
+library models. PHP instance calls with an unknown receiver no longer
 take the sole same-named project method.
 
 ## PHP receiver types
@@ -245,28 +238,13 @@ parameter or property type (hints, promoted parameters,
 `@var`/`@param`/`@property(-read)`), the latest assignment or `foreach` before
 the line (a closure sees the names it `use`s, an arrow fn all), `new X`,
 `X::m()`; each link by a project method's declared or `@return` type
-(`static`/`self` = the receiver), a property's type, or Eloquent's rules. A
+(`static`/`self` = the receiver), or a property's type. A
 union types only if one member is a project class. The facts come from one
 tree-sitter parse per file (`get_file_derived` "php-type-facts"); per
 reference only lookups. A typed receiver runs its class lineage's method, else
 an interface's declaration, else nothing; an untyped one (or an unknown `m` on
 `$this` in a trait) goes to the name rules, which no longer guess PHP methods
 by receiver word overlap.
-
-In Laravel (`frameworks/laravel/eloquent.rs`; the framework facts are data
-only: PHP type facts in `analyze/rules/models/data/php-laravel.tsv`, made by
-`codegraph models import-laravel`, layered with `~/.codegraph/models/` and
-the project's `.codegraph/models/`): a model's `query()`/`where*`/builder methods give
-a query over it, `find*`/`first*` the model, `get`/`all` a collection, a
-relation method (body `return $this->hasMany(X::class)…`) a relation over `X`,
-the magic property `->tasks` `X` or a collection, `scopeX($query)`'s first
-parameter a query over its model, `Model::factory()` its factory, and a
-statement `$q->active();` narrows `$q`. A forwarded call is a `calls` edge to
-the model with `dispatch: eloquent`, `eloquentMethod` and `eloquentScope`
-`model`|`relation`|`local-scope` (+ `eloquentScopes`)| `record` — static calls
-too. Calls of one chain share the chain's start, so edge identity keeps one
-edge per target (the outermost call's), and a `record` edge is made only on a
-plain variable/property so `X::find($id)->update()` keeps its lookup.
 
 ## PHP functions
 
@@ -278,8 +256,7 @@ alone; else `N\f` in namespace `N`, then global `f`; `\A\f()` is absolute,
 `A\f()` namespace/import-relative; names compare case-insensitively. Only a
 PHP `function` node is a target (methods of anonymous classes are methods:
 `methods_are_top_level`); a built-in or vendor helper (`empty`, `count`,
-`now`, `request`, `config`) stays unresolved as written, for external
-resolution.
+`now`, `request`, `config`) stays unresolved as written.
 
 ## Laravel routes
 

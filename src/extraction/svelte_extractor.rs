@@ -384,8 +384,7 @@ impl<'a> SvelteExtractor<'a> {
     ///
     /// PascalCase tags like `<Modal>`, `<Button />`, `<DevServerPreview>` represent
     /// component instantiations — analogous to function calls in imperative code.
-    /// Capturing these creates graph edges from parent to child components and
-    /// gives codegraph_explore anchor points in the template markup.
+    /// Capturing these creates graph edges from parent to child components.
     fn extract_template_components(&mut self, component_node_id: &str) {
         // Build ranges covered by <script> and <style> blocks to skip them
         let covered_ranges = self.covered_block_ranges();

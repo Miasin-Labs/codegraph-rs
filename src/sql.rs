@@ -68,7 +68,7 @@ pub struct SqlOptions {
     /// The statement is interrupted after this long.
     pub timeout: Duration,
     /// `flow()` may compile: recompile a changed Rust file, run clang for
-    /// C/C++. Off for the MCP server, which never builds.
+    /// C/C++. The CLI sets it; the Python binding never builds.
     pub compile: bool,
     /// Set by the caller to stop the statement early (a cancelled call).
     pub cancel: Option<Arc<AtomicBool>>,
@@ -374,7 +374,7 @@ fn project_file(root: &Path, relative: &str) -> Option<PathBuf> {
 }
 
 /// `flow(path, function_or_line[, level])`: the function's control-flow graph
-/// as JSON (`codegraph flow --json`).
+/// as JSON ([`crate::flow::graph`]).
 fn flow_json(root: &Path, compile: bool, ctx: &Context<'_>) -> rusqlite::Result<String> {
     if !(2..=3).contains(&ctx.len()) {
         return Err(user_error("flow(path, function_or_line[, level])".into()));

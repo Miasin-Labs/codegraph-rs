@@ -48,7 +48,7 @@ cargo test --workspace
   `cargo test --test <file>`, `cargo build --bin codegraph`.
 - Tests use real files (`tempfile`), real SQLite and spawned binaries; no
   mocks. Tests that mutate process env or cwd join their binary's lock
-  (`tests/sync_test.rs::ENV_LOCK`).
+  (`ENV_LOCK` in `extraction/orchestrator/parse.rs`'s tests).
 
 ## Architecture seams
 
@@ -351,7 +351,7 @@ Detail: docs/architecture/flow.md; evidence: docs/evidence.md#control-flow-graph
 
 ## LLVM IR (C/C++ graphs)
 
-Detail: docs/architecture/llvm.md; evidence: docs/evidence.md#llvm-ir-cc-graphs-recursion.
+Detail: docs/architecture/llvm.md; evidence: docs/evidence.md#llvm-ir-cc-graphs.
 
 - **A C/C++ graph is the file compiled as its build compiles it**
   (`llvm/compile.rs`): its `compile_commands.json` argv minus launchers

@@ -75,8 +75,7 @@ enum Home {
     /// A crate outside the project (`std`, `tree_sitter`), or a slice,
     /// tuple, or pointer: no project method runs on it. `krate` is the
     /// crate a path named (`tree_sitter` for `tree_sitter::Node`), when one
-    /// did, and `path` the type's path inside it (`["bytes", "Regex"]`);
-    /// the external resolution pass follows them into that crate's graph.
+    /// did, and `path` the type's path inside it (`["bytes", "Regex"]`).
     External {
         krate: Option<String>,
         path: Vec<String>,

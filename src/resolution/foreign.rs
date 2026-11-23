@@ -1,14 +1,9 @@
 //! Types outside the project, as the graphs the project can reach declare
 //! them — the seam receiver inference types chains through.
 //!
-//! In-project resolution never sees these: its contexts return `None` from
+//! No context answers it: every context returns `None` from
 //! [`crate::resolution::ResolutionContext::foreign_types`], so a chain ends
-//! at the first type the project does not define, exactly as before. The
-//! external resolution pass ([`crate::resolution::external`]) wraps the
-//! project's context with one that answers from the dependency shards and
-//! linked projects' indexes: `conn.prepare(sql)?.query_map(..)` then reads
-//! `Connection::prepare`'s declared return type from rusqlite's graph,
-//! unwraps it to `Statement`, and resolves `query_map` there.
+//! at the first type the project does not define.
 //!
 //! Every answer must be unique in its graph: a method or field several
 //! same-named owners declare (or none) is `None`, which ends the chain.

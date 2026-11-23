@@ -3,9 +3,9 @@
 //! A local-first code intelligence system that builds a semantic
 //! knowledge graph from any codebase.
 //!
-//! The `CodeGraph` facade wires every layer:
-//! extraction → resolution → graph → context, plus lifecycle (init/open/close),
-//! cross-process file locking, and the auto-sync file watcher.
+//! The `CodeGraph` facade builds and syncs the index (extraction → resolution →
+//! SQLite), with its lifecycle (init/open/close) and cross-process file
+//! locking. Reads go through [`crate::sql`].
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -104,8 +104,8 @@ pub struct IndexOptions<'a> {
     /// `Cargo.lock` calls for and the machine lacks (public method names
     /// read from local crate sources, bounded in time;
     /// [`crate::resolution::rust_deps`]). The CLI's `init`/`index`/`sync`
-    /// set it; time-boxed callers (the MCP catch-up sync) leave it off and
-    /// resolve with whatever artifacts exist.
+    /// (and the sync before a `query`) set it; left off, resolution uses
+    /// whatever artifacts exist.
     pub dependency_scan: bool,
 }
 
@@ -183,8 +183,7 @@ fn lock_failure_index_result() -> IndexResult {
 }
 
 /// The all-zero result `sync()` returns when the file lock cannot be
-/// acquired. The watcher detects this shape to keep pending files (#449):
-/// a real empty sync always has `files_checked > 0`.
+/// acquired: a real empty sync always has `files_checked > 0`.
 fn lock_failure_sync_result() -> SyncResult {
     SyncResult {
         files_checked: 0,
@@ -247,9 +246,8 @@ fn dedupe_unresolved_refs(
 /// Provides the primary interface for interacting with the code knowledge
 /// graph. Like the underlying layers (Rc-backed SQLite handle, RefCell
 /// caches), a `CodeGraph` instance is **single-threaded** (`!Send`/`!Sync`) —
-/// confine each instance to one thread. The file watcher runs syncs on its
-/// own worker thread by opening a fresh, short-lived instance per sync (the
-/// cross-process `FileLock` serializes the writes).
+/// confine each instance to one thread; work on another thread opens its own
+/// instance (the cross-process `FileLock` serializes the writes).
 pub struct CodeGraph {
     db: RefCell<DatabaseConnection>,
     queries: Rc<QueryBuilder>,
@@ -261,8 +259,7 @@ pub struct CodeGraph {
     /// (observable from progress callbacks).
     index_mutex: Mutex<()>,
 
-    /// File lock for preventing concurrent writes across processes
-    /// (CLI, MCP, git hooks).
+    /// File lock for preventing concurrent writes across processes.
     file_lock: RefCell<FileLock>,
 }
 
@@ -907,8 +904,7 @@ impl CodeGraph {
     }
 
     /// Most recent index timestamp (ms since epoch) across all tracked files,
-    /// or `None` when nothing is indexed yet. Lets library consumers check
-    /// index freshness without shelling out to `codegraph status --json`. (#329)
+    /// or `None` when nothing is indexed yet.
     pub fn get_last_indexed_at(&self) -> Result<Option<i64>> {
         self.queries.get_last_indexed_at()
     }
@@ -938,9 +934,9 @@ impl CodeGraph {
 
     /// Whether an existing graph predates the current extraction semantics.
     ///
-    /// MCP tools ask this on every call, so a current stamp answers from the
-    /// metadata alone; only an unstamped or older index pays for the scan of
-    /// `files` that tells an empty index apart.
+    /// A current stamp answers from the metadata alone; only an unstamped or
+    /// older index pays for the scan of `files` that tells an empty index
+    /// apart.
     pub fn is_index_stale(&self) -> Result<bool> {
         let current = self
             .get_index_build_info()?
@@ -1033,8 +1029,6 @@ impl CodeGraph {
     }
 
     /// Active SQLite backend for this project's connection (`"native"`).
-    /// Surfaced via `codegraph status` and the `codegraph_status` MCP tool
-    /// alongside the effective journal mode.
     pub fn get_backend(&self) -> SqliteBackend {
         self.db.borrow().get_backend()
     }
@@ -1042,8 +1036,7 @@ impl CodeGraph {
     /// The journal mode actually in effect ('wal', 'delete', …). 'wal' means
     /// readers never block on a concurrent writer; anything else means they
     /// can, which is the precondition for the "database is locked" failures in
-    /// issue #238. Surfaced via `codegraph status` and the `codegraph_status`
-    /// MCP tool.
+    /// issue #238.
     pub fn get_journal_mode(&self) -> Result<String> {
         self.db.borrow().get_journal_mode()
     }
@@ -1071,10 +1064,7 @@ impl CodeGraph {
         self.queries.get_nodes_by_kind(kind)
     }
 
-    /// Get ALL nodes with an exact name (direct index lookup, not
-    /// FTS-ranked/capped). Used to enumerate every overload of a
-    /// heavily-overloaded name so the specific definition the caller wants is
-    /// never dropped below a search cut.
+    /// Get ALL nodes with an exact name (direct index lookup, uncapped).
     pub fn get_nodes_by_name(&self, name: &str) -> Result<Vec<Node>> {
         self.queries.get_nodes_by_name(name)
     }

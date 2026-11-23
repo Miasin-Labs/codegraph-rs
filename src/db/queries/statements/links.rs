@@ -1,7 +1,6 @@
 //! Cross-file links: the edges that leave or enter one file, joined to the
-//! symbol at the far end. Explore ranks a file's one-hop neighbourhood from
-//! these rows, so both reads are set-based and capped rather than walked
-//! node by node.
+//! symbol at the far end. Both reads are set-based and capped rather than
+//! walked node by node.
 
 use rusqlite::params;
 

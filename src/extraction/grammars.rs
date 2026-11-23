@@ -523,8 +523,8 @@ pub fn is_file_level_only_language(language: Language) -> bool {
 }
 
 /// Configuration formats whose values may contain credentials or deployment
-/// secrets. MCP source-oriented tools expose structural keys but must not emit
-/// raw values from these files implicitly.
+/// secrets: a tool that shows source should not emit their raw values
+/// implicitly.
 pub fn is_value_sensitive_language(language: Language) -> bool {
     matches!(
         language,

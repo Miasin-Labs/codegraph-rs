@@ -1,7 +1,7 @@
-# LLVM IR: C/C++ control-flow graphs and Rust recursion
+# LLVM IR: C/C++ control-flow graphs
 
-`src/llvm/`, CLI `codegraph llvm show|recursion`. CLI-only, never MCP, the
-watcher or the hook: both compile.
+`src/llvm/`, the C/C++ graphs of `flow()`. CLI-only (the Python binding never
+compiles); every subprocess is bounded.
 
 ## A C/C++ function's graph (`llvm_cfg`)
 
@@ -64,32 +64,11 @@ watcher or the hook: both compile.
 `source` is `LLVM IR -O0`. Merging, hiding cleanup and the exit id are the
 view's job (`flow`), not this module's.
 
-## Recursion in a Rust crate (`recursion`)
-
-`cargo +rustc-master rustc -p <package> <--lib|--bin X> [--release] --
---emit=llvm-ir -C codegen-units=1 -C debuginfo=line-tables-only --cfg
-codegraph_probe_<n>` in the workspace, with `CARGO_TARGET_DIR=<workspace>/target/codegraph-llvm-ir`
-(the fresh cfg makes cargo run rustc so the IR is written;
-`CODEGRAPH_LLVM_TOOLCHAIN` picks another toolchain). The newest
-`<crate>-*.ll` is read.
-
-- Call edges: direct calls, and indirect calls to every address-taken
-  function of the crate with the call's LLVM type (return and parameter
-  types, attributes dropped), in definition order. A walk of each function's
-  blocks stops at a guard: a call to a function whose last path segment is a
-  guard, code inlined from one (the `DILocation` → `DISubprogram` chain), or
-  a call to a function that runs a guard before its first branch (to a fixed
-  point).
-- Cycles: strongly connected components (Kosaraju) with a function of the
-  crate, deduplicated by their short names (monomorphized copies are
-  `instances`), each with a shortest witness path and each step's
-  `file:line`.
-
 ## Differential against codeflow's Python
 
-docs/evidence.md#llvm-ir-cc-graphs-recursion: on 21 llama.cpp and Waybar cases the raw
-graphs equal the Python backend's with the fixes below applied to it, and
-the recursion text is identical. Fixed while porting: compiler launchers;
+docs/evidence.md#llvm-ir-cc-graphs: on 21 llama.cpp and Waybar cases the raw
+graphs equal those of codeflow's Python backend (since removed) with the fixes
+below applied to it. Fixed while porting: compiler launchers;
 multi-line `switch` (was a `goto` labelled `],` with no successors); an
 `invoke` whose normal label is not `invoke.cont*` (was a successor-less
 `goto` labelled `to`); `(anonymous namespace)` names (were cut at the

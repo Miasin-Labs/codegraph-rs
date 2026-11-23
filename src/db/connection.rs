@@ -24,8 +24,7 @@ use crate::utils::now_ms;
 /// The embedded schema.
 pub const SCHEMA_SQL: &str = include_str!("schema.sql");
 
-/// The active SQLite backend (rusqlite, bundled SQLite compiled in), as
-/// reported by `codegraph status`.
+/// The active SQLite backend (rusqlite, bundled SQLite compiled in).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SqliteBackend {
     #[serde(rename = "native")]
@@ -47,8 +46,7 @@ impl std::fmt::Display for SqliteBackend {
 /// Shared database handle that `DatabaseConnection` and `QueryBuilder` both
 /// hold. Cloning is cheap (Rc).
 ///
-/// Not `Send`: rusqlite's `Connection` must stay on one thread. Confine all DB access to one thread (the MCP
-/// daemon should funnel queries through a channel if it spawns workers).
+/// Not `Send`: rusqlite's `Connection` must stay on one thread. Confine all DB access to one thread.
 #[derive(Debug, Clone)]
 pub struct Db {
     conn: Rc<Connection>,
@@ -131,7 +129,7 @@ impl std::ops::Deref for Db {
 /// The 5s window (was 120s) rides out a normal incremental sync; the old
 /// 2-minute wait presented as a frozen, hung agent. With WAL, reads never block
 /// on a writer, so this timeout only governs cross-process write contention
-/// (e.g. the git-hook `codegraph sync` running while the MCP server writes).
+/// (e.g. a `codegraph query`'s sync running while an `index` writes).
 fn configure_connection(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "PRAGMA busy_timeout = 5000;      -- MUST be first — see above
@@ -283,7 +281,7 @@ impl DatabaseConnection {
         // Self-heal a killed session's leftover oversized WAL (#1431, #1539) —
         // one stat when healthy, checkpoint+truncate when not. It runs inline
         // at open on the only connection, before any writer is live, so a multi-GB WAL cannot silently ratchet across
-        // killed daemons until the disk fills.
+        // killed processes until the disk fills.
         conn.heal_oversized_wal();
 
         Ok(conn)
@@ -301,9 +299,7 @@ impl DatabaseConnection {
         Ok(self.db_ref()?.clone())
     }
 
-    /// Get the SQLite backend serving this connection. Per-instance so
-    /// MCP cross-project queries report the right backend even when
-    /// multiple project DBs are open in the same process.
+    /// Get the SQLite backend serving this connection.
     pub fn get_backend(&self) -> SqliteBackend {
         self.backend
     }
@@ -318,9 +314,9 @@ impl DatabaseConnection {
     /// SQLite silently keeps the prior mode if WAL can't be enabled — e.g. on
     /// filesystems without shared-memory support (some network/virtualized mounts,
     /// WSL2 /mnt). So the effective mode can differ from what
-    /// `configure_connection` requested. Surfaced in `codegraph status` so
-    /// a "database is locked" report is triageable: 'wal' ⇒ readers never block on a
-    /// writer; anything else ⇒ they can. See issue #238.
+    /// `configure_connection` requested, which makes a "database is locked"
+    /// report triageable: 'wal' ⇒ readers never block on a writer; anything
+    /// else ⇒ they can. See issue #238.
     pub fn get_journal_mode(&self) -> Result<String> {
         let db = self.db_ref()?;
         let mode: String = db
@@ -507,8 +503,8 @@ mod wal_heal_tests {
     //! SQLite WAL on disk; the next session appends to the same file; and
     //! before the fix NOTHING ever truncated it — PASSIVE checkpoints fold
     //! frames but keep the file at its high-water mark, and the only shrinking
-    //! path (a clean last-connection close) is exactly what a killed-daemon
-    //! world never takes. Observed in the wild at 64 GiB (#1539).
+    //! path (a clean last-connection close) is exactly what a killed process
+    //! never takes. Observed in the wild at 64 GiB (#1539).
     //!
     //! The fix: `journal_size_limit` on every connection (resetting checkpoints
     //! now clip the file), plus `heal_oversized_wal()` fired from every

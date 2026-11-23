@@ -1,9 +1,6 @@
-//! Detached `codegraph sync` for callers that must not block.
-//!
-//! Time-boxed callers — the Claude prompt hook (killed at 30s) and MCP tool
-//! calls (clients time out) — cannot run schema migrations or a vocabulary
-//! rebuild inline on a large index. They hand the work to a detached
-//! `codegraph sync` and answer immediately.
+//! Detached `codegraph` runs for callers that must not block: the hidden
+//! `codegraph mir sync` that `init`/`index`/`sync` start
+//! (`spawn_detached_cli`), or a `codegraph sync` (`spawn_background_sync`).
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};

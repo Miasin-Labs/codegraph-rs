@@ -148,10 +148,7 @@ impl RustResolver {
         // `super`/`self`/`crate` are Rust path keywords, not module names —
         // never probe the filesystem for a literal `src/super.rs`. Left
         // unguarded, every `use super::x;` reference sent through here fires
-        // repeated `file_exists()` (statx) calls per resolution pass, which
-        // the file watcher's debounce loop reads as filesystem churn and
-        // reschedules on, producing a sustained near-100%-CPU busy loop with
-        // no forward progress.
+        // repeated `file_exists()` (statx) calls per resolution pass.
         if matches!(name, "super" | "self" | "crate") {
             return None;
         }

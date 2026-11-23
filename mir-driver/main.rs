@@ -354,7 +354,7 @@ fn record(kinds: &ItemKinds<'_>, item: &CrateItem, body_item: CrateItem, file: P
         "entry" => 0usize,
         "blocks" => blocks,
         "dataflow" => cfg.dataflow(def.get_lines().start_line),
-        // The blocks carry the facts `codegraph flow` reads instead of the source text:
+        // The blocks carry the facts `flow()` reads instead of the source text:
         // `drop_flag`, `desugar`, `callsite`, `impls`/`dispatch`.
         "facts" => 1usize,
     }

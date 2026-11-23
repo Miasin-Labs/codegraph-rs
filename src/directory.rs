@@ -11,8 +11,8 @@ use crate::error::{CodeGraphError, Result};
 /// Default CodeGraph directory name.
 pub const CODEGRAPH_DIR: &str = ".codegraph";
 
-/// The machine-wide CodeGraph directory that holds cross-project state
-/// (the atlas, shared dependency graphs, session history, daemon registry):
+/// The machine-wide CodeGraph directory that holds per-user state (the MIR
+/// drivers built per toolchain, the Rust dependency method names):
 /// `$CODEGRAPH_HOME` when set and non-empty, else `~/.codegraph`. Distinct
 /// from a project's own `.codegraph/` index directory ([`get_codegraph_dir`]).
 pub fn codegraph_home() -> PathBuf {
@@ -82,7 +82,7 @@ pub fn is_codegraph_data_dir(name: &str) -> bool {
 
 const GITIGNORE_CONTENT: &str = "# CodeGraph data files — local to each machine, not for committing.\n\
 # Ignore everything in .codegraph/ except this file itself, so transient\n\
-# files (the database, daemon.pid, sockets, logs) never show up in git.\n\
+# files (the database, locks, logs) never show up in git.\n\
 *\n\
 !.gitignore\n";
 
@@ -142,7 +142,7 @@ pub fn find_nearest_codegraph_root(start_path: &Path) -> Option<PathBuf> {
 /// of the superproject's checkout, like any plain subdirectory.
 ///
 /// Filesystem checks only — one `stat`, plus reading a `.git` file when there
-/// is one — never a `git` process: the prompt hook runs this under a timeout.
+/// is one — never a `git` process.
 pub fn is_git_checkout_root(dir: &Path) -> bool {
     let dot_git = dir.join(".git");
     match fs::metadata(&dot_git) {

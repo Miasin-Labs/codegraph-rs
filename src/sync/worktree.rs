@@ -10,14 +10,14 @@
 //!
 //! Every query then returns results from the main tree's code — usually a
 //! different branch — rather than the worktree the user is actually editing,
-//! and every write (`index`, `sync`, the watcher, a background sync) would
+//! and every write (`index`, `sync`, a background sync) would
 //! change the main checkout's index instead of this one's. This module detects
 //! that "borrowed index" situation: reads warn about it, writes refuse it
 //! ([`find_writable_codegraph_root`]).
 //!
 //! Detection is filesystem-only — a `.git` directory or file marks a
 //! checkout's top level (see [`crate::directory::is_git_checkout_root`]) — so
-//! it is cheap enough for time-boxed callers and needs no `git` binary.
+//! it is cheap and needs no `git` binary.
 
 use std::path::{Path, PathBuf};
 
@@ -157,8 +157,7 @@ pub fn worktree_write_refusal(m: &WorktreeIndexMismatch) -> String {
     )
 }
 
-/// Why an MCP session does not watch or sync a borrowed index — reported as
-/// the session's auto-sync-disabled reason.
+/// Why a borrowed index is read but never synced.
 pub fn worktree_auto_sync_reason(m: &WorktreeIndexMismatch) -> String {
     format!(
         "the index at {index} belongs to a different git checkout than this session \

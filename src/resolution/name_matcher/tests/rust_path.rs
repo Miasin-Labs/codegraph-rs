@@ -121,7 +121,7 @@ fn crate_path_to_an_associated_function() {
 #[test]
 fn crate_path_follows_a_workspace_reexport() {
     // Root crate calls `crate::ensure_sufficient_stack`, which it re-exports
-    // from the analysis crate where it is defined.
+    // from the workspace crate where it is defined.
     let ctx = Fixture::new(vec![
         func("caller", "walk", "walk", "src/graph/traversal.rs"),
         func(

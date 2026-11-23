@@ -17,9 +17,8 @@
 //!
 //! On for every cargo project and CLI-only: `codegraph init`, `index` and
 //! `sync` start a detached `codegraph mir sync` (it returns at once when no
-//! input changed). Never the MCP server, the watcher or the prompt hook.
-//! `codegraph mir off` turns it off for a project, `CODEGRAPH_MIR=0`
-//! everywhere.
+//! input changed). A `.codegraph/mir.off` file turns it off for a project,
+//! `CODEGRAPH_MIR=0` everywhere.
 //! It needs a nightly toolchain with the `rustc-dev` component
 //! (`CODEGRAPH_MIR_TOOLCHAIN`, else `rustc-master` or `nightly`); cargo
 //! builds in `.codegraph/mir/target` (and `probe-target`), never in the
@@ -69,15 +68,15 @@ pub fn mir_layer_allowed() -> bool {
     })
 }
 
-/// `.codegraph/mir.off`: `codegraph mir off` turned the layer off for the
-/// project (`codegraph mir sync` turns it back on).
+/// `.codegraph/mir.off`: the layer is off for the project while it exists
+/// (an explicit `codegraph mir sync` removes it).
 pub fn off_marker(project_root: &Path) -> PathBuf {
     crate::directory::get_codegraph_dir(project_root).join("mir.off")
 }
 
 /// Whether the layer is on for the project: every project with Rust in a
 /// cargo package ([`has_cargo_manifest`]) unless `CODEGRAPH_MIR=0` or
-/// `codegraph mir off`.
+/// [`off_marker`] exists.
 pub fn layer_enabled(project_root: &Path) -> bool {
     mir_layer_allowed() && !off_marker(project_root).exists() && has_cargo_manifest(project_root)
 }

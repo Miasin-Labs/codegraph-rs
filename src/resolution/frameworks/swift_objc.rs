@@ -158,8 +158,8 @@ fn declaration_source_window(node: &Node, context: &dyn ResolutionContext) -> St
 /// Swift ↔ ObjC bridge resolver (name: `"swift-objc-bridge"`).
 ///
 /// Holds the memoized "Swift base name → ObjC method nodes" map per instance,
-/// keyed by project root so multiple projects sharing a process — the
-/// daemon — don't bleed maps between them.
+/// keyed by project root so multiple projects sharing a process don't bleed
+/// maps between them.
 #[derive(Debug, Default)]
 pub struct SwiftObjcBridgeResolver {
     objc_by_candidate_swift_base: Mutex<HashMap<String, HashMap<String, Vec<Node>>>>,

@@ -13,12 +13,8 @@ use crate::utils::now_ms;
 /// Version 9 is a shared superset that both the Rust and TypeScript v9 readers
 /// can open. Shape repair remains idempotent because a foreign v9 database is
 /// already version-current and would otherwise skip Rust's missing columns.
-/// Version 10 adds `external_edges` (cross-graph references); every table a
-/// v9 reader uses is unchanged. Version 11 adds `compiler_symbols` (the
-/// compiler layer's SCIP symbol per node, and which nodes a macro
-/// generated), a project-side table no reader of another graph needs.
-/// Version 12 drops the tables of the removed layers: `name_segment_vocab`
-/// (the prompt hook's prose lookup), `external_edges` and `compiler_symbols`.
+/// Versions 10 and 11 added `external_edges` and `compiler_symbols`;
+/// version 12 drops them and `name_segment_vocab`, tables no code reads.
 pub const CURRENT_SCHEMA_VERSION: u32 = 12;
 
 /// Migration definition.

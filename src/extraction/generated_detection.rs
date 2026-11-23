@@ -1,16 +1,10 @@
-//! Generated-file detection for symbol-disambiguation down-ranking.
+//! Generated-file detection: the `files.generated` flag.
 //!
-//! When a query like "Send" matches 17 symbols across protobuf scaffolding,
-//! test mocks, and the hand-written implementation, the FTS ranker often
-//! surfaces the generated stubs first because their names are identical
-//! to the implementation's name (validated empirically on cosmos-sdk —
-//! see project_go_multi_module_audit memory). Generated stubs frequently
-//! have no body to trace from, so the agent ends up reading source anyway.
-//!
-//! Path conventions remain the no-database fallback. During indexing, a
-//! bounded header scan is unioned with that path signal and persisted for
-//! candidate-list ranking. Generated nodes remain reachable; they rank after
-//! a hand-written implementation with the same name.
+//! Protobuf scaffolding, mocks and other generated stubs often share their
+//! names with the hand-written implementation, and frequently have no body
+//! worth reading. During indexing a bounded header scan is unioned with the
+//! path conventions and stored per file, so a query can tell them apart
+//! (`files.generated`); path conventions alone answer without a database.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -186,7 +180,7 @@ pub fn detect_generated_file(file_path: &str, content: &str) -> bool {
     is_generated_file(file_path) || has_generated_header(content)
 }
 
-/// Bounded generated-file lookup used by ranking comparators.
+/// Bounded generated-file lookup over a set of indexed paths.
 pub struct GeneratedFilePredicate {
     indexed_paths: HashSet<String>,
 }

@@ -17,8 +17,8 @@
 //!
 //! Non-mapper XML (Maven `pom.xml`, Spring beans XML, `web.xml`, log4j config,
 //! etc.) is detected by the absence of a `<mapper namespace="...">` root and
-//! returns just a file node — we still need the file row so the watcher can
-//! track it, but we emit no symbols.
+//! returns just a file node — the file row tracks it for `sync`, but we emit
+//! no symbols.
 
 use std::sync::LazyLock;
 

@@ -132,7 +132,7 @@ impl FrameworkResolver for SalesforceResolver {
         let line_starts = LineStarts::new(content);
 
         // Function members, in file order; each spans to the next member's
-        // line (the last one to EOF) so codegraph_explore shows the body.
+        // line (the last one to EOF), so the node's lines hold the body.
         let fns: Vec<(String, u32, usize)> = AURA_FN_RE
             .captures_iter(content)
             .map(|c| {

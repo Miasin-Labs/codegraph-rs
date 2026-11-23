@@ -1,8 +1,11 @@
-# `codegraph flow`: one function's control-flow graph
+# `flow()`: one function's control-flow graph
 
-`src/flow/`, CLI `codegraph flow <name|LINE[:COL]> --file F [--level source|async|mir]
-[--cleanup] [--syntax] [--no-refresh] [--json]`. codeflow's Rust, C and C++ graphs are this
-command's JSON; codeflow only renders them and runs its def-use and dominator passes on them.
+`src/flow/`, read through the SQL function `flow(path, fn_or_line[, level])` of
+`codegraph query` (`src/sql.rs`): `level` is `source` (the default), `async` or `mir`, and the
+answer is the graph's JSON (`FlowGraph`, `flow/graph.rs`), e.g.
+`SELECT * FROM json_each(flow('src/a.rs', 'f'), '$.blocks')`. The CLI may compile (recompile a
+changed Rust file, run clang for C/C++); the Python binding never does, and answers a C/C++
+file from the syntax graph.
 
 ## Sources, best first
 
@@ -22,8 +25,8 @@ generic impl) is retried by its definition line from the index; several definiti
 A compiler graph has blocks no source spells. `tidy(graph, cleanup, level)` turns it into the
 graph of the source:
 
-- **Unwind paths** go unless `--cleanup`.
-- **`async fn`**: the state machine's dispatch switch is skipped (`--level async` keeps it,
+- **Unwind paths** go (`FlowOptions::cleanup` keeps them; `flow()` never sets it).
+- **`async fn`**: the state machine's dispatch switch is skipped (level `async` keeps it,
   with each `.await`'s poll and suspend).
 - **What the compiler states** (MIR graphs, `facts: 1`): a switch on a drop flag (a `bool`
   drop elaboration added: no variable names it, only constants set it) is the end of a
@@ -50,5 +53,5 @@ graph of the source:
 Per call: the target as rustc resolves it in the caller's typing environment
 (`Instance::try_resolve`, `TypingEnv::post_analysis`): the implementation when the types
 decide it, else the trait method with the project's implementations (`impls`, at most 64) and
-`dispatch: dyn|generic`. `FlowGraph.calls` lists them in first-call order; codeflow's
-`follow=N` descends into each (every listed implementation for a dispatched call).
+`dispatch: dyn|generic`. `FlowGraph.calls` lists them in first-call order; the `mir_calls` view holds the same
+targets for every body (a dispatched call once per listed implementation).

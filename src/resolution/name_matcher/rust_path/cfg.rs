@@ -8,8 +8,7 @@
 //! `miri`, `docsrs`, `tokio_unstable`) is off, and target predicates
 //! answer for the host the index is built on (64-bit little-endian
 //! linux); those decide first. `test` never decides: `cargo test` and
-//! `cargo build` are both real builds (rust-analyzer, the compiler layer's
-//! judge, analyses with `cfg(test)` on), so a test twin stays a tie, picked
+//! `cargo build` are both real builds, so a test twin stays a tie, picked
 //! by nearness. A `feature` decides only what is still tied after that,
 //! and only by the item's own attributes: the crate's default features
 //! (`default = […]`, expanded) — tokio's `parking_lot` `Mutex` beside

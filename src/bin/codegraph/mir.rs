@@ -82,7 +82,7 @@ fn cmd_sync(path: Option<&str>, quiet: bool, json: bool, force: bool, background
         }
         return;
     }
-    // An explicit sync turns the layer back on after `codegraph mir off`.
+    // An explicit sync turns the layer back on: it removes `.codegraph/mir.off`.
     let _ = std::fs::remove_file(off_marker(&project_path));
     if background {
         let started = spawn_background_mir_sync(&project_path);
@@ -191,9 +191,7 @@ fn print_outcome(outcome: &MirOutcome, project_path: &Path) {
 
 fn background_message(started: BackgroundSync) -> String {
     match started {
-        BackgroundSync::Started => {
-            "MIR graphs: updating in the background (`codegraph mir status`)".into()
-        }
+        BackgroundSync::Started => "MIR graphs: updating in the background".into(),
         BackgroundSync::AlreadyRunning => "MIR layer: a sync is already in progress".into(),
         BackgroundSync::Disabled => {
             "MIR layer: background runs are off (CODEGRAPH_NO_BACKGROUND_SYNC)".into()

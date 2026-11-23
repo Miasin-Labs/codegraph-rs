@@ -33,7 +33,6 @@ use layout::{
     item_location,
     item_locations,
     module_location,
-    path_location,
 };
 pub(in crate::resolution::name_matcher) use module_tree::is_local_module_of_file;
 use module_tree::{

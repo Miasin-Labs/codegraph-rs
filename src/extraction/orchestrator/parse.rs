@@ -150,7 +150,7 @@ pub fn extract_from_source(
         LiquidExtractor::new(file_path, source).extract()
     } else if detected_language == Language::Xml {
         // Custom extractor for MyBatis mapper XML. Non-mapper XML returns just a
-        // file node so the watcher tracks it without emitting symbols.
+        // file node so sync tracks it without emitting symbols.
         MyBatisExtractor::new(file_path, source).extract()
     } else if detected_language == Language::Html {
         // HTML: file node always; LWC templates additionally emit `{binding}`

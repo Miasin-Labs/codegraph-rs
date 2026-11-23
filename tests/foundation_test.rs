@@ -42,7 +42,7 @@ fn should_create_gitignore_in_codegraph_directory() {
 
     let content = fs::read_to_string(&gitignore_path).unwrap();
     // Ignore everything in .codegraph/ except this file itself, so transient
-    // files (db, daemon.pid, sockets, logs) never show up in git. (#492, #484)
+    // files (db, locks, logs) never show up in git. (#492, #484)
     assert!(content.contains('*'));
     assert!(content.contains("!.gitignore"));
 }

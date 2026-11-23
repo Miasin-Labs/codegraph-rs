@@ -19,7 +19,7 @@
 //!   the source is vendored.
 //!
 //! [`prepare`] builds missing artifacts and runs only when indexing (`codegraph
-//! init|index|sync`), never on the MCP or hook request path; resolution only
+//! init|index|sync`, and the sync before a `query`); resolution only
 //! reads them ([`load`]). A missing lockfile, source, or artifact leaves that
 //! crate's names out, which is the behaviour without this module.
 //! `CODEGRAPH_RUST_DEPS=0` turns both off.

@@ -1,6 +1,6 @@
-//! The control-flow graph `codegraph flow` returns: compiler IR (rustc MIR, LLVM IR) or a syntax
-//! graph, in one shape for every source. The JSON is API: codeflow renders it and runs its
-//! def-use and dominator analyses on it.
+//! The control-flow graph `flow()` returns: compiler IR (rustc MIR, LLVM IR) or a syntax graph,
+//! in one shape for every source. The JSON is API: agents read it through `flow()` in
+//! `codegraph query`.
 
 use std::collections::BTreeMap;
 

@@ -459,8 +459,8 @@ pub trait ResolutionContext {
     }
     /// Declarations of crates outside the project, for typing chains
     /// through a dependency's return types ([`crate::resolution::foreign`]).
-    /// Only the external resolution pass answers; in-project contexts keep
-    /// the default, so a chain ends at the first external type.
+    /// Every context keeps the default, so a chain ends at the first
+    /// external type.
     fn foreign_types(&self) -> Option<&dyn crate::resolution::ForeignTypes> {
         None
     }

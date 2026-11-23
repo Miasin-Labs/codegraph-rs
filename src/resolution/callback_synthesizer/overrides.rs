@@ -24,7 +24,7 @@ pub(crate) const MAX_RUST_IMPLEMENTATIONS: usize = 64;
 /// but that hop is a vtable indirection — no static call edge — so a flow stops at
 /// the abstract base method. Bridge it like react-render: for each C++ class that
 /// `extends` a base, link each base method → the subclass method of the same name
-/// (the override), so trace/callees from the interface method reach the
+/// (the override), so callees of the interface method reach the
 /// implementation(s). Over-approximation accepted (reachability-correct); capped
 /// per class and gated to C++ to avoid touching other languages' dispatch.
 pub(super) fn cpp_override_edges(queries: &QueryBuilder) -> Result<Vec<Edge>> {
@@ -119,7 +119,7 @@ fn is_iface_override_lang(lang: Language) -> bool {
 /// interface method. Bridge it like cpp-override: for each class that
 /// `implements` an interface (or `extends` an abstract base), link each
 /// base/interface method → the class's same-name method (the override) so
-/// trace/callees reach the implementation. Over-approximation accepted
+/// callees reach the implementation. Over-approximation accepted
 /// (reachability-correct); capped per class, gated to JVM languages.
 pub(super) fn interface_override_edges(queries: &QueryBuilder) -> Result<Vec<Edge>> {
     let mut edges: Vec<Edge> = Vec::new();

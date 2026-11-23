@@ -59,7 +59,7 @@ jobs:
           toolchain: nightly
       - name: Cache cargo
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2.8.1
-      # Several integration tests (sync, co-change, analyze CLI) shell out to
+      # Several integration tests (sync, worktree detection, the CLI) shell out to
       # git against temp repos; give CI a committer identity.
       - name: Configure git (tests shell out to git)
         run: |

@@ -146,8 +146,7 @@ fn extract_expo_methods(file_path: &str, source: &str, language: Language) -> Ve
             language,
             start_line,
             // We don't extract the closure body's end-line — use the literal's
-            // line as a single-line range. trace/explore still surfaces the
-            // declaration site, which is the main user-visible signal.
+            // line as a single-line range: the declaration site.
             start_line,
         );
         node.start_column = start_column;

@@ -3,7 +3,7 @@
 //! Git exports `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE`, … to the hooks
 //! it runs. A `git` started from a hook inherits them and acts on the
 //! hook's repository and index, not on its `current_dir` or `-C` path:
-//! codegraph runs from hooks (`codegraph sync --quiet` in post-commit), and
+//! codegraph can run from a hook (a post-commit `codegraph sync --quiet`), and
 //! a test suite run by a pre-push hook once flipped the real repository's
 //! `core.bare` and staged its fixtures into the real index. Every `git`
 //! codegraph (or its tests) spawns goes through [`git`], which drops git's

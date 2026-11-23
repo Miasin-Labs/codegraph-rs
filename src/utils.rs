@@ -58,14 +58,14 @@ pub(crate) fn kill_process_group(_pid: u32) {}
 /// Check whether a process is alive.
 ///
 /// On Linux additionally treats zombie processes as dead, since `kill(pid, 0)`
-/// succeeds for zombies (matters for daemon liveness checks in containers).
+/// succeeds for zombies (matters for lock-holder liveness checks in containers).
 #[cfg(unix)]
 pub fn is_process_alive(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return false;
     };
     // POSIX gives pid 0 and negative values process-group/all-process
-    // semantics. Never let an untrusted daemon lockfile reach those forms.
+    // semantics. Never let an untrusted lockfile reach those forms.
     if pid <= 1 {
         return false;
     }
@@ -229,8 +229,7 @@ pub fn validate_existing_path_within_root_real(
 /// Validate that a path is a safe project root directory.
 ///
 /// Rejects sensitive system directories and ensures the path is a real,
-/// existing directory. Used at MCP and API entry points to prevent
-/// arbitrary directory access.
+/// existing directory, to prevent arbitrary directory access.
 ///
 /// Returns an error message if invalid, or `None` if valid.
 pub fn validate_project_path(dir_path: &Path) -> Option<String> {
@@ -318,7 +317,6 @@ pub fn safe_json_parse<T: serde::de::DeserializeOwned>(value: &str, fallback: T)
 }
 
 /// Clamp a numeric value to a range.
-/// Used to enforce sane limits on MCP tool inputs.
 pub fn clamp<T: PartialOrd>(value: T, min: T, max: T) -> T {
     if value < min {
         min
@@ -335,8 +333,6 @@ pub fn normalize_path(file_path: &str) -> String {
     file_path.replace('\\', "/")
 }
 
-/// SHA-256 of arbitrary bytes, hex-encoded (the hash used for node IDs,
-/// content hashes, and daemon paths throughout the codebase).
 /// `s` with its first character uppercased: the type name a receiver such as
 /// `recorder` may stand for (`Recorder`).
 pub fn capitalize_first(s: &str) -> String {
@@ -365,7 +361,7 @@ pub fn sha256_hex(content: &[u8]) -> String {
 
 /// Cross-process file lock using a lock file with PID tracking.
 ///
-/// Prevents multiple processes (e.g., git hooks, CLI, MCP server) from
+/// Prevents multiple processes (e.g. `index`, `sync`, `mir sync`) from
 /// writing to the same database simultaneously.
 pub struct FileLock {
     lock_path: PathBuf,

@@ -1,7 +1,7 @@
 //! CodeGraph Type Definitions
 //!
 //! Core types for the semantic knowledge graph system.
-//! Serde renames keep MCP/CLI JSON output camelCase.
+//! Serde renames keep JSON output camelCase.
 
 use std::collections::HashMap;
 use std::fmt;

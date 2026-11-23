@@ -1,7 +1,7 @@
 //! LwcTemplateExtractor — HTML files, with LWC template bindings.
 //!
 //! Generic HTML gets a file node only (Twig/YAML-style file tracking — the
-//! watcher needs the row, there are no symbols worth extracting). Lightning
+//! `sync` needs the row, there are no symbols worth extracting). Lightning
 //! Web Component templates (any `.html` inside an `lwc/` bundle directory)
 //! additionally emit one `references` per unique `{binding}` expression —
 //! LWC templates allow only plain property paths (`{prop}`, `{prop.sub}`,

@@ -17,15 +17,13 @@
 //!    b. Name pattern: function `{moduleName}_{hookSuffix}()` → catches hooks without
 //!    docblocks but may produce false positives on helper functions.
 //!    Detected hooks emit an `UnresolvedRef` from the implementing function node to the
-//!    canonical `hook_X` name, linking implementations to the hook when `codegraph_callers`
-//!    is invoked.
+//!    canonical `hook_X` name, linking implementations to the hook.
 //!
 //! ## Design decisions (review in future iterations)
 //!
 //! - Hook graph resolution (v1): hook references are stored as UnresolvedRef pointing to the
 //!   canonical `hook_X` name. If Drupal core is indexed, these will resolve to core hook
-//!   definitions. Without core, they remain unresolved but are still searchable via
-//!   `codegraph_search("form_alter")`. Full hook-node creation (virtual nodes for every hook)
+//!   definitions. Without core, they remain in `unresolved_refs`. Full hook-node creation (virtual nodes for every hook)
 //!   is deferred to a future iteration.
 //!
 //! - Services / plugins (out of scope for v1): `*.services.yml` service definitions and plugin

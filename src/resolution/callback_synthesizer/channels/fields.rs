@@ -117,8 +117,8 @@ pub(in crate::resolution::callback_synthesizer) fn field_channel_edges(
                         ("via", Value::from(reg_node.name.as_str())),
                         ("field", Value::from(reg_field.as_str())),
                         // Where the callback was wired up (`scene.onUpdate(this.triggerRender)`).
-                        // This is the #1 thing an agent reads/greps to explain the flow — surface
-                        // it so node/trace/context can show it without a callers() + Read round-trip.
+                        // This is the #1 thing an agent reads to explain the flow — keep it in
+                        // the edge's metadata.
                         (
                             "registeredAt",
                             Value::from(format!("{}:{}", caller.file_path, line)),

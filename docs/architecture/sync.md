@@ -1,19 +1,20 @@
-# File watcher and sync
+# Sync
 
-How the index stays fresh (`src/sync/`). Binding rules: CLAUDE.md "Indexing,
-watcher and sync".
+How the index stays fresh (`src/sync/`, `CodeGraph::sync`). There is no file watcher and no
+git hook: `codegraph sync`, and the sync `codegraph query` runs before it reads
+(`src/bin/codegraph/index/query.rs::sync_first`), re-index the files added, changed or
+removed since the last index. Binding rules: CLAUDE.md "Indexing and sync".
 
-- **Linux: one non-recursive inotify watch per directory**, built by our own ignore-aware walk
-  (`src/sync/watcher.rs::watch_tree`). notify's recursive mode would enter `node_modules` and exhaust `max_user_watches`. The
-  cap is `DEFAULT_MAX_DIR_WATCHES` 50k (`CODEGRAPH_MAX_DIR_WATCHES`). macOS/Windows use one recursive watch.
-- **Watch policy** (`src/sync/watch_policy.rs::watch_disabled_reason`): `CODEGRAPH_NO_WATCH=1` → off, then
-  `CODEGRAPH_FORCE_WATCH=1` → on, then WSL2 `/mnt/*` → off. The fallback is git hooks (`src/sync/git_hooks.rs`): a background
-  `codegraph sync` in a marker-delimited block, so removal keeps the user's own hook content.
-- **The lock-busy `SyncResult` is load-bearing.** When the lock is held, `sync()` returns all zeros
-  (`src/codegraph.rs::lock_failure_sync_result`). The watcher reads `files_checked == 0 && duration_ms == 0` as
-  `LockUnavailableError`, keeps `pending_files` and reschedules. A real sync must keep `files_checked > 0`.
-- **Pending-file pruning prefers a false "stale" over a false "fresh".** After a sync, only entries with
-  `last_seen_ms <= sync_started_ms` are dropped (`src/sync/watcher.rs`).
+- **One writer at a time.** Every write holds the `.codegraph` file lock (`utils::FileLock`).
+  When another process holds it, `sync()` returns all zeros
+  (`src/codegraph.rs::lock_failure_sync_result`); a real sync always has `files_checked > 0`.
+  `query` then reads the index as it is.
+- **A borrowed index is read, never written** (`src/sync/worktree.rs`): a nested worktree
+  that finds the main checkout's `.codegraph/` walking up refuses `sync` and a bare `index`
+  (`find_writable_codegraph_root`), and `query` reads it without syncing.
+- **Background runs** (`src/sync/background.rs`): `init`/`index`/`sync` start the hidden
+  `codegraph mir sync` detached, in its own process group; `CODEGRAPH_NO_BACKGROUND_SYNC=1`
+  turns detached runs off.
 
 ## Indexing pipeline
 

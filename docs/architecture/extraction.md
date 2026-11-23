@@ -21,8 +21,7 @@ bump, not an extractor branch. Macro **expansion** is also out of scope —
 tree-sitter parses tokens, so symbols *generated* by a `macro_rules!`
 invocation are never extracted (only the macro def + the call site are).
 `NodeKind` now has **27** variants (`Macro` for `macro_rules!` defs, `Section`
-for Markdown headings); `map_node_kind` (analysis bridge) maps both to `None`
-— neither is callable analysis code.
+for Markdown headings).
 
 ## Rust receiver text
 
