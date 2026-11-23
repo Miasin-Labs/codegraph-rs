@@ -107,6 +107,7 @@ mod graph;
 mod history;
 mod index;
 mod install;
+mod llvm;
 mod mir;
 mod models;
 mod output;
@@ -123,6 +124,7 @@ use cli::{
     DepsCommands,
     FindingsCommands,
     HistoryCommands,
+    LlvmCommands,
     MirCommands,
     ModelsCommands,
     ProjectsCommands,
@@ -219,6 +221,7 @@ fn record_command_telemetry(command: &Commands) {
         Commands::Findings { .. } => "findings",
         Commands::Deps { .. } => "deps",
         Commands::Mir { .. } => "mir",
+        Commands::Llvm { .. } => "llvm",
         Commands::Models { .. } => "models",
         Commands::Upgrade(cli::UpgradeArgs { .. }) => "upgrade",
         Commands::PromptHook => "prompt-hook",
@@ -473,6 +476,7 @@ async fn run(cli: Cli) {
         Commands::Findings { command, json } => findings::cmd_findings(command, json),
         Commands::Deps { command } => cmd_deps(command).await,
         Commands::Mir { command } => mir::cmd_mir(command).await,
+        Commands::Llvm { command } => llvm::cmd_llvm(command),
         Commands::Models { command } => models::cmd_models(command),
         Commands::Telemetry(cli::TelemetryArgs { action }) => cmd_telemetry(action.as_deref()),
         Commands::Upgrade(cli::UpgradeArgs {
