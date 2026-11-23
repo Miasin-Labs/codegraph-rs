@@ -294,7 +294,7 @@ fn label_branches(blocks: &mut Blocks, source: &[String], negation_folded: bool)
             format!("{}…", line.chars().take(69).collect::<String>())
         };
         b.label = match tested {
-            Some(tested) if tested.trim() != condition.trim() => {
+            Some(tested) if !tested.is_empty() && tested.trim() != condition.trim() => {
                 format!("{shown}   [tests {tested}]")
             }
             _ => shown.clone(),

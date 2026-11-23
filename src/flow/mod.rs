@@ -10,6 +10,7 @@ pub mod tidy;
 use std::path::Path;
 
 pub use graph::{Block, BlockId, Call, EXIT, Edge, FlowGraph, Target};
+pub use syntax::flow as syntax_flow;
 pub use tidy::Level;
 
 use crate::mir::MirOptions;

@@ -6,7 +6,7 @@ use std::path::Path;
 use super::{FlowError, FlowGraph, Selector};
 
 /// The syntax graph of `selector` in `relative`; `reason` says why the compiler's graph is missing.
-pub(super) fn flow(
+pub fn flow(
     _project_root: &Path,
     relative: &str,
     _selector: &Selector,

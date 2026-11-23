@@ -41,7 +41,7 @@ use super::{
     resolve_writable_project_path,
 };
 
-fn print_pretty<T: serde::Serialize>(value: &T) {
+pub(crate) fn print_pretty<T: serde::Serialize>(value: &T) {
     println!(
         "{}",
         serde_json::to_string_pretty(value).unwrap_or_default()
@@ -243,7 +243,7 @@ pub(crate) fn after_write(project_path: &Path, changed: bool, quiet: bool, verbo
 
 /// A `--file` argument as a project-relative path: absolute, relative to
 /// the working directory, or already project-relative.
-fn project_relative(project_path: &Path, file: &str) -> String {
+pub(crate) fn project_relative(project_path: &Path, file: &str) -> String {
     let root = project_path
         .canonicalize()
         .unwrap_or_else(|_| project_path.to_path_buf());

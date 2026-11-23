@@ -103,6 +103,7 @@ mod context;
 mod deps;
 mod files;
 mod findings;
+mod flow;
 mod graph;
 mod history;
 mod index;
@@ -218,6 +219,7 @@ fn record_command_telemetry(command: &Commands) {
         Commands::Projects { .. } => "projects",
         Commands::Findings { .. } => "findings",
         Commands::Deps { .. } => "deps",
+        Commands::Flow(..) => "flow",
         Commands::Mir { .. } => "mir",
         Commands::Models { .. } => "models",
         Commands::Upgrade(cli::UpgradeArgs { .. }) => "upgrade",
@@ -472,6 +474,7 @@ async fn run(cli: Cli) {
         Commands::Projects { command, json } => projects::cmd_projects(command, json),
         Commands::Findings { command, json } => findings::cmd_findings(command, json),
         Commands::Deps { command } => cmd_deps(command).await,
+        Commands::Flow(args) => flow::cmd_flow(&args),
         Commands::Mir { command } => mir::cmd_mir(command).await,
         Commands::Models { command } => models::cmd_models(command),
         Commands::Telemetry(cli::TelemetryArgs { action }) => cmd_telemetry(action.as_deref()),

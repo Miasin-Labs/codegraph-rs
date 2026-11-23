@@ -208,6 +208,8 @@ fn around(rows: &[BodyRow], line: u32, col: Option<u32>) -> Vec<BodyRow> {
         None => span[0] <= line && line <= span[2],
     };
     let inside: Vec<&BodyRow> = rows.iter().filter(|row| holds(&row.body)).collect();
+    // Bodies with the same span (one closure of a macro, once per expansion) all stay: they are
+    // the candidates.
     let contains =
         |a: &[u32; 4], b: &[u32; 4]| (a[0], a[1]) <= (b[0], b[1]) && (b[2], b[3]) <= (a[2], a[3]);
     let innermost: Vec<BodyRow> = inside
@@ -215,7 +217,7 @@ fn around(rows: &[BodyRow], line: u32, col: Option<u32>) -> Vec<BodyRow> {
         .filter(|row| {
             !inside
                 .iter()
-                .any(|other| other.rowid != row.rowid && contains(&row.body, &other.body))
+                .any(|other| other.body != row.body && contains(&row.body, &other.body))
         })
         .map(|row| (*row).clone())
         .collect();

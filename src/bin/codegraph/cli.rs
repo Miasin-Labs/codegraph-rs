@@ -119,6 +119,10 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: DepsCommands,
     },
+    /// One function's control-flow graph in source terms: rustc's MIR for
+    /// Rust, LLVM IR for C/C++ (clang with the file's compile command), else
+    /// the syntax graph (its header says why)
+    Flow(FlowArgs),
     /// rustc's MIR control-flow graph of every Rust function, closure and
     /// async block (sync, show, status, off)
     Mir {
@@ -349,6 +353,36 @@ pub(crate) struct ResolveBenchArgs {
     /// Maximum number of pending unresolved references to resolve
     #[arg(short = 'l', long, default_value = "100000")]
     pub(crate) limit: usize,
+}
+
+#[derive(Args)]
+pub(crate) struct FlowArgs {
+    /// The function: a name (`f`, `Type::method`, a rustc or demangled path)
+    /// or LINE[:COL] in --file
+    #[arg(value_name = "name-or-line")]
+    pub(crate) target: String,
+    /// The file that defines it
+    #[arg(short = 'f', long, value_name = "file")]
+    pub(crate) file: String,
+    /// Project path
+    #[arg(short = 'p', long, value_name = "path")]
+    pub(crate) path: Option<String>,
+    /// `source` (default), `async` (keep an async body's state machine) or
+    /// `mir` (the compiler's graph as it is)
+    #[arg(long, value_name = "level", default_value = "source")]
+    pub(crate) level: codegraph::flow::Level,
+    /// Keep unwind (panic, exception) blocks and edges
+    #[arg(long)]
+    pub(crate) cleanup: bool,
+    /// The syntax graph, even where the compiler's is available
+    #[arg(long)]
+    pub(crate) syntax: bool,
+    /// Answer only from stored Rust graphs (never recompile a changed file)
+    #[arg(long)]
+    pub(crate) no_refresh: bool,
+    /// Output the graph as JSON
+    #[arg(short = 'j', long)]
+    pub(crate) json: bool,
 }
 
 #[derive(Args)]
