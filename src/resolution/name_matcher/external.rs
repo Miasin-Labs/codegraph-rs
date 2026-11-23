@@ -40,7 +40,7 @@ impl CrateType {
 /// The module path of a Rust file inside its crate (`src/a/b.rs` →
 /// `["a", "b"]`; a crate root → `[]`).
 pub(crate) fn module_path(file_path: &str) -> Vec<String> {
-    super::rust_path::module_of(file_path)
+    super::rust_path::path_module_of(file_path)
 }
 
 /// The type of the receiver `receiver` of `receiver.method(..)` (a local,

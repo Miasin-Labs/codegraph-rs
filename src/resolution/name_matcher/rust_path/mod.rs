@@ -20,11 +20,21 @@ mod bare;
 mod cfg;
 mod layout;
 mod module_tree;
+mod mounts;
 mod use_tree;
 
-pub(in crate::resolution::name_matcher) use bare::{BareBinding, bare_binding};
+pub(in crate::resolution::name_matcher) use bare::{BareBinding, bare_binding, block_scope_admits};
 pub(in crate::resolution::name_matcher) use cfg::{BuildCfg, keep_active, keep_built, node_active};
-use layout::{ModuleLocation, declared_module, inline_modules, item_location, module_location};
+use layout::{
+    ModuleLocation,
+    declared_module,
+    file_locations,
+    inline_modules,
+    item_location,
+    item_locations,
+    module_location,
+    path_location,
+};
 pub(in crate::resolution::name_matcher) use module_tree::is_local_module_of_file;
 use module_tree::{
     Namespace,
@@ -50,15 +60,34 @@ use crate::resolution::name_matcher::receiver::project_crate_dir;
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::types::{EdgeKind, Language, Node, NodeKind, Visibility};
 
-/// The module path of a `.rs` file inside its crate (see
-/// [`layout::module_location`]).
-pub(in crate::resolution::name_matcher) fn module_of(file_path: &str) -> Vec<String> {
-    module_location(file_path).module
+/// The module path of a `.rs` file inside its crate as its path lays it
+/// out (see [`layout::path_location`]): for another crate's graph, whose
+/// `mod` declarations this project's resolution does not read.
+pub(in crate::resolution::name_matcher) fn path_module_of(file_path: &str) -> Vec<String> {
+    path_location(file_path).module
 }
 
 /// The crate a `.rs` file belongs to (see [`layout::module_location`]).
-pub(in crate::resolution::name_matcher) fn crate_key(file_path: &str) -> String {
-    module_location(file_path).crate_key
+pub(in crate::resolution::name_matcher) fn crate_key(
+    context: &dyn ResolutionContext,
+    file_path: &str,
+) -> String {
+    module_location(context, file_path).crate_key
+}
+
+/// Whether two `.rs` files belong to one crate (a file several crate roots
+/// declare belongs to each): a bare name never reaches into another crate.
+pub(in crate::resolution::name_matcher) fn same_crate(
+    context: &dyn ResolutionContext,
+    file: &str,
+    other: &str,
+) -> bool {
+    let crates = file_locations(context, file);
+    file_locations(context, other).iter().any(|location| {
+        crates
+            .iter()
+            .any(|known| known.crate_key == location.crate_key)
+    })
 }
 
 /// Split a path, dropping generic arguments (`Vec::<u8>::new` -> `Vec::new`).
@@ -109,11 +138,11 @@ fn resolve_self(
         .filter(|node| node.language == Language::Rust)
         .collect();
     // An owner name can repeat across crates; prefer the referencing crate.
-    let here = module_location(&reference.file_path).crate_key;
+    let here = module_location(context, &reference.file_path).crate_key;
     let same_crate: Vec<&Node> = rust
         .iter()
         .copied()
-        .filter(|node| module_location(&node.file_path).crate_key == here)
+        .filter(|node| module_location(context, &node.file_path).crate_key == here)
         .collect();
     if let Some(node) = unique(&same_crate).or_else(|| unique(&rust)) {
         // `Self::Output` in `impl Future for T` names the trait's associated
@@ -162,7 +191,7 @@ fn owner_is_trait(owner: &str, item: &Node, context: &dyn ResolutionContext) -> 
 /// it, except a method's (`Type::m` wherever its `impl` sits): the
 /// innermost `mod` block enclosing the reference's line says so then.
 fn caller_module(reference: &UnresolvedRef, context: &dyn ResolutionContext) -> ModuleLocation {
-    let mut here = module_location(&reference.file_path);
+    let mut here = module_location(context, &reference.file_path);
     // (A node a framework synthesized — `src/lib.rs::route:/x` — names no
     // module: only identifier segments count, that name a `mod` of the file.)
     let from_item: Vec<String> = context
@@ -213,7 +242,7 @@ fn resolve_module_path(
     // it starts.
     let from_root = module_path.first() == Some(&"crate");
     let start = if from_root {
-        module_location(&reference.file_path)
+        module_location(context, &reference.file_path)
     } else {
         caller.clone()
     };
@@ -307,7 +336,7 @@ fn module_in_scope(
 
     // The `use`s binding `name` in the caller's module: the file's, at the
     // caller's inline `mod` depth.
-    let file_depth = module_location(&reference.file_path).module.len();
+    let file_depth = module_location(context, &reference.file_path).module.len();
     let inline = caller.module.get(file_depth..).unwrap_or_default();
     let imported = context
         .get_rust_use_leaves(&reference.file_path)
@@ -325,7 +354,7 @@ fn module_in_scope(
             .iter()
             .any(|node| {
                 node.language == Language::Rust
-                    && module_location(&node.file_path).crate_key == caller.crate_key
+                    && module_location(context, &node.file_path).crate_key == caller.crate_key
             })
     };
     let child_file = || {
@@ -338,7 +367,7 @@ fn module_in_scope(
     }
 
     match resolve_in_module(context, caller, name, Namespace::Module) {
-        Resolution::Found(node) => Some(declared_module(&node)),
+        Resolution::Found(node) => Some(declared_module(context, &node)),
         Resolution::Ambiguous(_) | Resolution::External | Resolution::NotFound => None,
     }
 }
@@ -379,7 +408,7 @@ fn imported_module(
     let (last, parent) = path.split_last()?;
     let source = use_source(context, from, parent)?;
     match resolve_in_module(context, &source, last, Namespace::Module) {
-        Resolution::Found(node) => Some(declared_module(&node)),
+        Resolution::Found(node) => Some(declared_module(context, &node)),
         Resolution::Ambiguous(_) | Resolution::External | Resolution::NotFound => None,
     }
 }
@@ -458,8 +487,8 @@ fn resolve_in_target(
         .iter()
         .copied()
         .filter(|node| {
-            let (location, local) = item_location(node);
-            local == item && location == *target && visible_from(node, target, caller)
+            let (locations, local) = item_locations(context, node);
+            local == item && locations.contains(target) && visible_from(node, target, caller)
         })
         .collect();
     if let Some(node) = unique(&free) {
@@ -471,8 +500,8 @@ fn resolve_in_target(
             .iter()
             .copied()
             .filter(|node| {
-                let (location, local) = item_location(node);
-                local == wanted && location == owner_module
+                let (locations, local) = item_locations(context, node);
+                local == wanted && locations.contains(&owner_module)
             })
             .collect();
         if let Some(node) = unique(&associated) {
@@ -487,7 +516,7 @@ fn resolve_in_target(
         match resolve_in_module(context, target, item, namespace) {
             Resolution::Found(node) => {
                 // A re-export cannot widen a private item's reach.
-                let (home, _) = item_location(&node);
+                let (home, _) = item_location(context, &node);
                 return visible_from(&node, &home, caller)
                     .then(|| resolved(reference, &node, 0.95));
             }
@@ -515,7 +544,7 @@ fn resolve_in_target(
     let same_crate: Vec<&Node> = shape
         .iter()
         .copied()
-        .filter(|node| module_location(&node.file_path).crate_key == target.crate_key)
+        .filter(|node| module_location(context, &node.file_path).crate_key == target.crate_key)
         .collect();
     if let Some(node) = unique(&same_crate) {
         return Some(resolved(reference, node, 0.8));
@@ -532,7 +561,12 @@ fn resolve_in_target(
         let below: Vec<&Node> = same_crate
             .iter()
             .copied()
-            .filter(|node| item_location(node).0.is_within_child_of(&module))
+            .filter(|node| {
+                item_locations(context, node)
+                    .0
+                    .iter()
+                    .any(|location| location.is_within_child_of(&module))
+            })
             .collect();
         if let Some(node) = unique(&below) {
             return Some(resolved(reference, node, 0.8));

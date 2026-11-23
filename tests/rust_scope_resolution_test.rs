@@ -740,3 +740,263 @@ async fn a_use_of_an_unindexed_item_names_no_namesake() {
         "{edges:#?}"
     );
 }
+
+/// Each `tests/*.rs` is its own crate: a `#[path]` module is a module of
+/// the crate declaring it (relative to the declaring file, read like a
+/// `mod.rs`), an `include!`d file is text of its includer's module, and a
+/// bare name never binds into another test crate's namesake.
+#[tokio::test(flavor = "current_thread")]
+async fn test_crates_follow_path_modules_and_inclusions() {
+    let (_dir, edges) = index_crate(&[
+        ("src/lib.rs", "pub mod util;\npub mod scope;\n"),
+        ("src/util.rs", "pub fn normalize_path() {}\n"),
+        ("src/scope.rs", "pub fn normalize_path() {}\n"),
+        (
+            "tests/a.rs",
+            "#[path = \"a/fixture.rs\"]\nmod fixture;\nuse fixture::*;\n\
+             fn case_a() { write(); now_ms(); }\n",
+        ),
+        (
+            "tests/a/fixture.rs",
+            "pub fn write() {}\npub fn now_ms() {}\n",
+        ),
+        (
+            "tests/b.rs",
+            "fn write() {}\nfn now_ms() {}\nfn case_b() { write(); }\n",
+        ),
+        ("tests/c.rs", "fn case_c() { now_ms(); }\n"),
+        ("tests/x.rs", "#[path = \"x/mod.rs\"]\nmod x;\n"),
+        ("tests/x/mod.rs", "pub(crate) mod fixture;\nmod cases;\n"),
+        (
+            "tests/x/fixture.rs",
+            "pub(crate) use demo::util::normalize_path;\n",
+        ),
+        (
+            "tests/x/cases.rs",
+            "use crate::x::fixture::*;\nfn case_x() { normalize_path(); }\n",
+        ),
+        (
+            "tests/inc.rs",
+            "#[path = \"inc/support.rs\"]\nmod support;\n\
+             include!(\"inc/cases.rs\");\n\
+             mod nested {\n    use super::*;\n    include!(\"inc/nested/more.rs\");\n}\n",
+        ),
+        ("tests/inc/support.rs", "pub fn write() {}\n"),
+        (
+            "tests/inc/cases.rs",
+            "fn case_inc() { support::write(); }\n",
+        ),
+        (
+            "tests/inc/nested/more.rs",
+            "fn case_more() { support::write(); }\n",
+        ),
+        (
+            "tests/p.rs",
+            "#[path = \"common/shared.rs\"]\nmod shared;\nuse shared::node;\n\
+             fn case_p() { node(); }\n",
+        ),
+        (
+            "tests/q.rs",
+            "#[path = \"common/shared.rs\"]\nmod shared;\nfn case_q() { shared::node(); }\n",
+        ),
+        ("tests/common/shared.rs", "pub fn node() {}\n"),
+        (
+            "tests/callbacks.rs",
+            "fn node() {}\nfn callbacks() { node(); }\n",
+        ),
+    ])
+    .await;
+    for expected in [
+        "case_a -calls-> write @tests/a/fixture.rs",
+        "case_a -calls-> now_ms @tests/a/fixture.rs",
+        "case_b -calls-> write @tests/b.rs",
+        "case_x -calls-> normalize_path @src/util.rs",
+        "case_inc -calls-> write @tests/inc/support.rs",
+        "case_more -calls-> write @tests/inc/support.rs",
+        "case_p -calls-> node @tests/common/shared.rs",
+        "case_q -calls-> node @tests/common/shared.rs",
+    ] {
+        assert!(has(&edges, expected), "missing {expected}: {edges:#?}");
+    }
+    assert!(none_to(&edges, "case_c", "calls", "now_ms"), "{edges:#?}");
+    assert!(
+        !has(&edges, "case_x -calls-> normalize_path @src/scope.rs"),
+        "{edges:#?}"
+    );
+}
+
+/// A fn declared in a fn's body is visible in that body alone: a nested
+/// `walk` of one fn is never another fn's `walk`.
+#[tokio::test(flavor = "current_thread")]
+async fn fn_local_items_are_visible_only_in_their_fn() {
+    let (_dir, edges) = index_crate(&[
+        ("src/lib.rs", "pub mod dir;\n"),
+        (
+            "src/dir.rs",
+            "pub fn list() -> u8 {\n    fn walk(depth: u8) -> u8 { if depth > 0 { walk(depth - 1) } else { 0 } }\n    walk(3)\n}\n\
+             pub fn size() -> u8 {\n    fn walk() -> u8 { 1 }\n    walk()\n}\n\
+             pub fn other() -> u8 { walk() }\n",
+        ),
+    ])
+    .await;
+    for expected in [
+        "list -calls-> list::walk @src/dir.rs",
+        "list::walk -calls-> list::walk @src/dir.rs",
+        "size -calls-> size::walk @src/dir.rs",
+    ] {
+        assert!(has(&edges, expected), "missing {expected}: {edges:#?}");
+    }
+    assert!(
+        !has(&edges, "list -calls-> size::walk @src/dir.rs"),
+        "{edges:#?}"
+    );
+    assert!(
+        none_to(&edges, "other", "calls", "list::walk"),
+        "{edges:#?}"
+    );
+    assert!(
+        none_to(&edges, "other", "calls", "size::walk"),
+        "{edges:#?}"
+    );
+}
+
+/// Method lookup on a project type: an inherent method runs before a trait
+/// impl's of the same name, and a method the type leaves to a trait runs
+/// the trait's default body — never another implementor's override.
+#[tokio::test(flavor = "current_thread")]
+async fn trait_defaults_and_inherent_methods_are_found_on_the_type() {
+    let (_dir, edges) = index_crate(&[
+        ("src/lib.rs", "pub mod ex;\npub mod c;\npub mod t;\npub mod r;\npub mod policy;\n"),
+        (
+            "src/ex.rs",
+            "pub trait Extractor {\n    fn kind(&self) -> u8 { 0 }\n    fn visit(&self);\n}\n",
+        ),
+        (
+            "src/c.rs",
+            "use crate::ex::Extractor;\npub struct C;\n\
+             impl Extractor for C {\n    fn kind(&self) -> u8 { 1 }\n    fn visit(&self) {}\n}\n",
+        ),
+        (
+            "src/t.rs",
+            "use crate::ex::Extractor;\npub struct T;\n\
+             impl Extractor for T {\n    fn visit(&self) { self.kind(); }\n}\n",
+        ),
+        (
+            "src/r.rs",
+            "pub struct R;\n\
+             impl R {\n    fn probe(&self) -> bool { true }\n    pub fn run(&self) { self.probe(); }\n}\n",
+        ),
+        (
+            "src/policy.rs",
+            "use crate::r::R;\npub trait Policy { fn probe(&self) -> bool; }\n\
+             impl Policy for R {\n    fn probe(&self) -> bool { R::probe(self) }\n}\n",
+        ),
+    ])
+    .await;
+    for expected in [
+        "T::visit -calls-> Extractor::kind @src/ex.rs",
+        "R::run -calls-> R::probe @src/r.rs",
+        "R::probe -calls-> R::probe @src/r.rs",
+    ] {
+        assert!(has(&edges, expected), "missing {expected}: {edges:#?}");
+    }
+    assert!(
+        !has(&edges, "T::visit -calls-> C::kind @src/c.rs"),
+        "{edges:#?}"
+    );
+    assert!(
+        !has(&edges, "R::run -calls-> R::probe @src/policy.rs"),
+        "{edges:#?}"
+    );
+}
+
+/// `Type::m()` runs the `m` of the type the path names where it is written:
+/// a derived `Default` is no other same-named type's `impl Default`.
+#[tokio::test(flavor = "current_thread")]
+async fn a_type_path_call_runs_the_named_types_method() {
+    let (_dir, edges) = index_crate(&[
+        ("src/lib.rs", "pub mod deps;\n"),
+        (
+            "src/deps/mod.rs",
+            "pub mod builder;\npub mod beliefs;\npub use builder::BuildOptions;\n",
+        ),
+        (
+            "src/deps/builder.rs",
+            "#[derive(Default)]\npub struct BuildOptions { pub jobs: u8 }\n\
+             impl BuildOptions {\n    pub fn quick() -> Self { BuildOptions { jobs: 1 } }\n}\n",
+        ),
+        (
+            "src/deps/beliefs.rs",
+            "pub struct BuildOptions;\n\
+             impl Default for BuildOptions {\n    fn default() -> Self { BuildOptions }\n}\n",
+        ),
+        (
+            "tests/deps.rs",
+            "use demo::deps::BuildOptions;\n\
+             fn case() { let _ = BuildOptions::default(); let _ = BuildOptions::quick(); }\n",
+        ),
+    ])
+    .await;
+    assert!(
+        has(
+            &edges,
+            "case -calls-> BuildOptions::quick @src/deps/builder.rs"
+        ),
+        "{edges:#?}"
+    );
+    assert!(
+        none_to(&edges, "case", "calls", "BuildOptions::default"),
+        "{edges:#?}"
+    );
+}
+
+/// A value of another crate's type runs none of the project's methods,
+/// whatever the project calls its own types: a lifetime argument
+/// (`Node<'t>`) holds no project type, so what its methods return stays
+/// that crate's; and `cls`/`this` are ordinary Rust locals, not `self`.
+#[tokio::test(flavor = "current_thread")]
+async fn values_of_another_crates_type_run_no_project_method() {
+    let (_dir, edges) = index_crate(&[
+        ("src/lib.rs", "pub mod types;\npub mod scan;\npub mod ordered;\n"),
+        (
+            "src/types.rs",
+            "pub struct Node;\nimpl Node {\n    pub fn byte_range(&self) -> u8 { 0 }\n    pub fn walk(&self) {}\n}\n",
+        ),
+        (
+            "src/ordered.rs",
+            "pub struct OrderedMap;\nimpl OrderedMap {\n    pub fn is_empty(&self) -> bool { true }\n}\n",
+        ),
+        (
+            "src/scan.rs",
+            "use crate::types::Node;\n\
+             pub type Syntax<'tree> = tree_sitter::Node<'tree>;\n\
+             pub fn scan(node: Syntax<'_>, own: Node) -> u8 {\n\
+             \x20   let child = node.child(0).unwrap();\n\
+             \x20   let body = node.child_by_field_name(\"body\").unwrap();\n\
+             \x20   body.walk();\n\
+             \x20   let _ = child.byte_range();\n\
+             \x20   own.byte_range()\n\
+             }\n\
+             pub fn split(name: &str) -> bool {\n\
+             \x20   let parts: Vec<&str> = name.split(\"::\").collect();\n\
+             \x20   let cls = parts[0];\n\
+             \x20   let this = parts[1];\n\
+             \x20   cls.is_empty() || this.is_empty()\n\
+             }\n",
+        ),
+    ])
+    .await;
+    let scan_edges: Vec<&String> = edges
+        .iter()
+        .filter(|edge| edge.starts_with("scan -calls-> "))
+        .collect();
+    assert_eq!(
+        scan_edges,
+        ["scan -calls-> Node::byte_range @src/types.rs"],
+        "only `own` is the project's `Node`: {edges:#?}"
+    );
+    assert!(
+        none_to(&edges, "split", "calls", "OrderedMap::is_empty"),
+        "{edges:#?}"
+    );
+}

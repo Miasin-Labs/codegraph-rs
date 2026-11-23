@@ -139,6 +139,33 @@ The sequential and snapshot resolvers share one prefilter
 (`has_any_possible_match_by`) because the snapshot's copy once dropped every
 `self::m::f`.
 
+rustc's own call targets (the MIR store's `calls`) against the index of
+codegraph-rs itself (2026-11-23, 1,480 files): index call edges from a caller
+MIR knows that MIR does not confirm went 131 -> 36, and MIR's static calls the
+index has went 31,751 -> 31,808 of 32,533 (none lost). By cause:
+
+- 56 exact-match edges into another test crate or the wrong namesake:
+  `#[path]` modules, `include!`d files and test-crate `mod`s were one-file
+  crates to the path layout, so `write()` in `tests/deps_test.rs` bound to
+  `tests/analysis_bridge_test.rs`'s (`rust_path/mounts.rs`, `same_crate`).
+- 3 fn-local `walk`s taken for another fn's (`block_scope_admits`).
+- 15 `BuildOptions::default()` on another module's `BuildOptions` (a
+  `#[derive(Default)]` type defines none); 2 trait-provided or inherent
+  methods (`self.get_return_type()` landed on `CExtractor`'s override, an
+  inherent `has_any_possible_match` lost to the trait impl's).
+- 18 tree-sitter `Node` methods taken for a project method (`Node::byte_range`,
+  `Scanner::walk`):
+  `Node<'t>`'s lifetime was read as a held type, and a `use tree_sitter::Node`
+  counted as naming the project's `Node`. 1 `cls.is_empty()`: a Rust local
+  `cls` was dropped as if it were `self`.
+
+Left: 9 rows where the MIR store is newer than the source indexed, 4 where
+MIR gives a `thread_local!` initializer its own body, 3 guesses on receivers
+inference cannot type (an `Option::and_then` closure, a `vec![]` stack, a
+match arm), and 20 synthesized rows (trait declarations' `interface-impl`
+edges by design; two regex synthesizers matching JS/Swift text inside Rust
+string literals).
+
 ## Resolution: PHP and Laravel
 
 ### PHP static calls

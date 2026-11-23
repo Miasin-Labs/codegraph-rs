@@ -16,7 +16,16 @@ use super::calls::CELLS;
 use super::expr::Tail;
 use super::fields::declared_type;
 use super::lookup::{RustType, assoc_fn_return};
-use super::types::{Named, is_deref_wrapper, named_type, peeled, split_path, split_top_level};
+use super::types::{
+    Named,
+    is_deref_wrapper,
+    named_type,
+    peeled,
+    split_path,
+    split_top_level,
+    strip_type_prefixes,
+    type_args,
+};
 use super::{Inference, Origin, Value};
 
 /// The toolchain's crates, whose generic wrappers (`Option<T>`, `Arc<T>`)
@@ -110,7 +119,10 @@ impl Inference<'_> {
             .external_crate()
             .filter(|krate| !STD_CRATES.contains(krate))?;
         let holds_unknown = match value {
-            Value::Written { text, .. } => text.contains('<'),
+            // (`Node<'tree>` holds no type: a lifetime is no value.)
+            Value::Written { text, .. } => {
+                !type_args(&split_path(strip_type_prefixes(text)).1).is_empty()
+            }
             Value::Resolved(ty) => CELLS.contains(&ty.name.as_str()) || is_deref_wrapper(&ty.name),
         };
         if holds_unknown {
@@ -148,7 +160,7 @@ impl Inference<'_> {
             return self.foreign_field_value(&ty, field);
         }
         let nodes = self.context.get_nodes_by_name(field);
-        let declaration = ty.field(field, &nodes, self.reference)?;
+        let declaration = ty.field(field, &nodes, self.reference, self.context)?;
         Some(Value::Written {
             text: declared_type(declaration, self.context)?,
             self_ty: Some(ty),

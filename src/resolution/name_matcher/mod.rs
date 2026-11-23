@@ -132,9 +132,9 @@ pub fn match_reference(
     }
 
     // 1. Qualified name match (highest confidence). A Rust `Type::m` whose
-    // `Type` is another crate's never names a same-named project type's.
+    // `Type` the module tree places names only that type's `m`.
     if reference.language == crate::types::Language::Rust
-        && let Some(decided) = rust_method::match_foreign_type_path(reference, context)
+        && let Some(decided) = rust_method::match_resolved_type_path(reference, context)
     {
         return decided;
     }

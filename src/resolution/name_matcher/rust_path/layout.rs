@@ -1,4 +1,5 @@
-//! The crate/module layout, derived from file paths alone.
+//! The crate/module layout: a file's module from its path and the `mod`
+//! declarations reaching it ([`super::mounts`]).
 //!
 //! Rust nodes are not stored under module paths: the module lives in the file
 //! path (`src/graph/cancel.rs` is `crate::graph::cancel`) plus any inline
@@ -8,6 +9,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use super::mounts::mounts;
+use crate::resolution::types::ResolutionContext;
 use crate::types::{Node, NodeKind};
 
 /// Where a file or module sits: which crate, and the module path inside it.
@@ -65,13 +68,15 @@ impl ModuleLocation {
     }
 }
 
-/// Map a project-relative `.rs` path to its crate and module.
+/// Map a project-relative `.rs` path to its crate and module as the path
+/// lays it out.
 ///
 /// `analysis/src/adapter/cpp.rs` -> crate `analysis/src`, module `adapter::cpp`;
 /// `src/graph/mod.rs` -> crate `src`, module `graph`; a binary under
 /// `src/bin/<name>/` is its own crate. Files outside a `src/` tree (integration
-/// tests, examples) are single-file crates.
-pub(super) fn module_location(file_path: &str) -> ModuleLocation {
+/// tests, examples) are single-file crates. `mod` declarations can place a
+/// file elsewhere ([`module_location`]).
+pub(super) fn path_location(file_path: &str) -> ModuleLocation {
     thread_local! {
         /// Asked for every candidate of every name looked up in a module:
         /// the path is split once per file and thread.
@@ -132,9 +137,9 @@ fn locate(file_path: &str) -> ModuleLocation {
 }
 
 /// The files that can hold a module's own items — the inverse of
-/// [`module_location`]: `a/b.rs` or `a/b/mod.rs` for a module, `lib.rs` or
+/// [`path_location`]: `a/b.rs` or `a/b/mod.rs` for a module, `lib.rs` or
 /// `main.rs` for a crate root, and the file itself for a one-file crate.
-pub(super) fn module_files(location: &ModuleLocation) -> Vec<String> {
+fn path_module_files(location: &ModuleLocation) -> Vec<String> {
     let root = &location.crate_key;
     if root.ends_with(".rs") {
         return if location.module.is_empty() {
@@ -150,32 +155,116 @@ pub(super) fn module_files(location: &ModuleLocation) -> Vec<String> {
     vec![format!("{root}/{path}.rs"), format!("{root}/{path}/mod.rs")]
 }
 
+/// The modules `file` is: where the `mod` declarations reaching it place
+/// it (several crate roots can declare one file), else where its path
+/// lays it out.
+pub(super) fn file_locations(context: &dyn ResolutionContext, file: &str) -> Vec<ModuleLocation> {
+    match mounts(context).of_file(file) {
+        Some(locations) => locations.to_vec(),
+        None => vec![path_location(file)],
+    }
+}
+
+/// The module `file` is (the first, when several crates declare it).
+pub(super) fn module_location(context: &dyn ResolutionContext, file: &str) -> ModuleLocation {
+    match mounts(context)
+        .of_file(file)
+        .and_then(<[ModuleLocation]>::first)
+    {
+        Some(location) => location.clone(),
+        None => path_location(file),
+    }
+}
+
+/// The files that can hold a module's own items: those its path names
+/// (unless a declaration placed them elsewhere) and those declarations
+/// mount there.
+pub(super) fn module_files(
+    context: &dyn ResolutionContext,
+    location: &ModuleLocation,
+) -> Vec<String> {
+    let mounts = mounts(context);
+    let mut files: Vec<String> = path_module_files(location)
+        .into_iter()
+        .filter(|file| {
+            mounts
+                .of_file(file)
+                .is_none_or(|placed| placed.contains(location))
+        })
+        .collect();
+    files.extend(mounts.at(location).iter().cloned());
+    files
+}
+
 /// Where an indexed Rust item sits: its file's module plus the inline `mod`
 /// blocks around it, and its qualified name inside that module (`f` for
-/// `inl::f` in `mod inl { fn f() }`, `Type::m` for a method).
-pub(super) fn item_location(node: &Node) -> (ModuleLocation, &str) {
-    let mut location = module_location(&node.file_path);
+/// `inl::f` in `mod inl { fn f() }`, `Type::m` for a method). The first
+/// module when several crates declare its file.
+pub(super) fn item_location<'n>(
+    context: &dyn ResolutionContext,
+    node: &'n Node,
+) -> (ModuleLocation, &'n str) {
+    let (local, inline) = local_name(node);
+    let mut location = module_location(context, &node.file_path);
+    location.module.extend(inline);
+    (location, local)
+}
+
+/// Every module an indexed Rust item sits in (see [`item_location`]).
+pub(super) fn item_locations<'n>(
+    context: &dyn ResolutionContext,
+    node: &'n Node,
+) -> (Vec<ModuleLocation>, &'n str) {
+    let (local, inline) = local_name(node);
+    let locations = file_locations(context, &node.file_path)
+        .into_iter()
+        .map(|mut location| {
+            location.module.extend(inline.iter().cloned());
+            location
+        })
+        .collect();
+    (locations, local)
+}
+
+/// An item's name inside its module, and the inline `mod`s around it.
+fn local_name(node: &Node) -> (&str, Vec<String>) {
     let inline = inline_modules(&node.qualified_name);
     let skip: usize = inline.iter().map(|segment| segment.len() + 2).sum();
     let local = node
         .qualified_name
         .get(skip..)
         .unwrap_or(&node.qualified_name);
-    location.module.extend(inline);
-    (location, local)
+    (local, inline)
 }
 
 /// The module a `mod` declaration (a Module node) defines: `mod m;` in
 /// `src/a.rs` is `a::m`, whether its items live in `a/m.rs` or inline. A
 /// File node standing in for a declaration is its own file's module.
-pub(super) fn declared_module(node: &Node) -> ModuleLocation {
+pub(super) fn declared_module(context: &dyn ResolutionContext, node: &Node) -> ModuleLocation {
     if node.kind == NodeKind::File {
         // A module's own file (see `module_tree::module_file`).
-        return module_location(&node.file_path);
+        return module_location(context, &node.file_path);
     }
-    let (mut location, local) = item_location(node);
+    let (mut location, local) = item_location(context, node);
     location.module.push(local.to_string());
     location
+}
+
+/// Whether the `mod` declaration `node` defines the module at `location`
+/// (for any of the crates declaring its file).
+pub(super) fn declares_module(
+    context: &dyn ResolutionContext,
+    node: &Node,
+    location: &ModuleLocation,
+) -> bool {
+    if node.kind == NodeKind::File {
+        return file_locations(context, &node.file_path).contains(location);
+    }
+    let (locations, local) = item_locations(context, node);
+    locations.into_iter().any(|mut declared| {
+        declared.module.push(local.to_string());
+        declared == *location
+    })
 }
 
 /// Inline `mod` blocks enclosing an item, read from its qualified name: the
@@ -205,7 +294,7 @@ mod tests {
 
     #[test]
     fn maps_files_to_crate_and_module() {
-        let at = |path: &str| module_location(path);
+        let at = |path: &str| path_location(path);
         assert_eq!(at("src/lib.rs").module, Vec::<String>::new());
         assert_eq!(at("src/graph/cancel.rs").module, ["graph", "cancel"]);
         assert_eq!(at("src/graph/mod.rs").module, ["graph"]);
@@ -222,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn module_files_invert_module_location() {
+    fn module_files_invert_path_location() {
         for file in [
             "src/lib.rs",
             "src/main.rs",
@@ -235,21 +324,21 @@ mod tests {
             "src/bin/tool.rs",
             "tests/api.rs",
         ] {
-            let location = module_location(file);
-            let files = module_files(&location);
+            let location = path_location(file);
+            let files = path_module_files(&location);
             assert!(files.iter().any(|f| f == file), "{file} not in {files:?}");
             for candidate in &files {
-                assert_eq!(module_location(candidate), location, "{candidate}");
+                assert_eq!(path_location(candidate), location, "{candidate}");
             }
         }
-        let one_file = module_location("tests/api.rs");
+        let one_file = path_location("tests/api.rs");
         let child = one_file.walk(&["helpers"]).unwrap();
-        assert!(module_files(&child).is_empty());
+        assert!(path_module_files(&child).is_empty());
     }
 
     #[test]
     fn walks_use_paths_from_a_module() {
-        let here = module_location("src/mcp/tools/format.rs");
+        let here = path_location("src/mcp/tools/format.rs");
         let path = |location: Option<ModuleLocation>| location.map(|l| l.module.join("::"));
         assert_eq!(
             path(here.walk(&["budget"])),

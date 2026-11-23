@@ -19,12 +19,13 @@
 //! one binding whatever guards it.
 //!
 //! Attributes are read from the source once per file ([`file_cfgs`]), a
-//! manifest's default features once per manifest.
+//! manifest's default features once per manifest. The same scan keeps each
+//! `mod` declaration's `#[path = "…"]` for the module tree ([`path_attribute`]).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use super::layout::{ModuleLocation, item_location, module_location};
+use super::layout::{ModuleLocation, declares_module, item_location, module_location};
 use crate::resolution::line_index::Lines;
 use crate::resolution::types::ResolutionContext;
 use crate::types::{Language, Node, NodeKind};
@@ -39,10 +40,12 @@ const MAX_ATTRIBUTE_LINES: usize = 12;
 pub(in crate::resolution::name_matcher) type Active = Option<bool>;
 
 /// The `cfg` predicates guarding each item of a file, by the 1-based line
-/// the item starts on (after its attributes).
+/// the item starts on (after its attributes), and the `#[path]` written on
+/// each item, by the same line.
 #[derive(Debug, Default)]
 struct FileCfgs {
     by_line: HashMap<u32, Vec<String>>,
+    paths: HashMap<u32, String>,
 }
 
 /// What a build is known to set, beyond the host target.
@@ -86,6 +89,16 @@ pub(in crate::resolution::name_matcher) fn line_in_default_build(
             .iter()
             .map(|predicate| evaluate(predicate, Features::Default(&features))),
     )
+}
+
+/// The `#[path = "…"]` written on the item starting on `line` of `file`
+/// (a `mod` declaration), as written.
+pub(super) fn path_attribute(
+    context: &dyn ResolutionContext,
+    file: &str,
+    line: u32,
+) -> Option<String> {
+    file_cfgs(context, file).paths.get(&line).cloned()
 }
 
 /// Whether an alternative is compiled: on the host (`host`, any
@@ -154,7 +167,7 @@ pub(in crate::resolution::name_matcher) fn node_active(
         return own;
     }
     // Inline modules around the item, then the file's own module chain.
-    let (location, _) = item_location(node);
+    let (location, _) = item_location(context, node);
     both(own, module_active(context, &location, 0))
 }
 
@@ -173,7 +186,7 @@ fn module_active(
     let declared = context
         .get_nodes_by_name_and_kind(name, NodeKind::Module)
         .into_iter()
-        .find(|node| node.language == Language::Rust && item_location(node).0 == parent);
+        .find(|node| node.language == Language::Rust && declares_module(context, node, location));
     let own = match declared {
         Some(node) => line_active(context, &node.file_path, node.start_line),
         // `mod m;` inside a macro call: no Module node, its line unknown.
@@ -263,7 +276,9 @@ fn scan(source: &Arc<str>) -> FileCfgs {
     let lines = Lines::of(source);
     let lines = lines.span();
     let mut by_line: HashMap<u32, Vec<String>> = HashMap::new();
+    let mut paths: HashMap<u32, String> = HashMap::new();
     let mut pending: Vec<String> = Vec::new();
+    let mut pending_path: Option<String> = None;
     let mut index = 0;
     while index < lines.len() {
         let Some(line) = lines.get(index) else {
@@ -271,42 +286,68 @@ fn scan(source: &Arc<str>) -> FileCfgs {
         };
         let text = line.trim();
         if text.starts_with("#[") {
-            // An attribute, possibly over several lines.
-            let mut attribute = text.to_string();
+            // Attributes, possibly over several lines or several on one
+            // line, possibly followed on their last line by the item.
+            let mut rest = text.to_string();
             let mut end = index;
-            while !balanced(&attribute)
-                && end + 1 < lines.len()
-                && end - index < MAX_ATTRIBUTE_LINES
-            {
-                end += 1;
-                attribute.push(' ');
-                attribute.push_str(lines.get(end).unwrap_or_default().trim());
-            }
-            if let Some(predicate) = cfg_predicate(&attribute) {
-                pending.push(predicate);
+            while rest.starts_with("#[") {
+                let close = loop {
+                    if let Some(close) = attribute_end(&rest) {
+                        break Some(close);
+                    }
+                    if end + 1 >= lines.len() || end - index >= MAX_ATTRIBUTE_LINES {
+                        break None;
+                    }
+                    end += 1;
+                    rest.push(' ');
+                    rest.push_str(lines.get(end).unwrap_or_default().trim());
+                };
+                let Some(close) = close else {
+                    rest.clear();
+                    break;
+                };
+                if let Some(predicate) = cfg_predicate(&rest[..close]) {
+                    pending.push(predicate);
+                } else if let Some(path) = path_value(&rest[..close]) {
+                    pending_path = Some(path);
+                }
+                rest = rest[close..].trim_start().to_string();
             }
             index = end + 1;
+            if !rest.is_empty() && !rest.starts_with("//") {
+                // `#[cfg(test)] mod tests;`: the item starts on this line.
+                let line_number = u32::try_from(end + 1).unwrap_or(u32::MAX);
+                if !pending.is_empty() {
+                    by_line.insert(line_number, std::mem::take(&mut pending));
+                }
+                if let Some(path) = pending_path.take() {
+                    paths.insert(line_number, path);
+                }
+            }
             continue;
         }
         if text.is_empty() || text.starts_with("//") {
             index += 1;
             continue;
         }
+        let line_number = u32::try_from(index + 1).unwrap_or(u32::MAX);
         if !pending.is_empty() {
-            let line_number = u32::try_from(index + 1).unwrap_or(u32::MAX);
             by_line.insert(line_number, std::mem::take(&mut pending));
+        }
+        if let Some(path) = pending_path.take() {
+            paths.insert(line_number, path);
         }
         index += 1;
     }
-    FileCfgs { by_line }
+    FileCfgs { by_line, paths }
 }
 
-/// The brackets of an attribute's text are closed.
-fn balanced(text: &str) -> bool {
+/// The byte just past the `]` closing the attribute `text` starts with.
+fn attribute_end(text: &str) -> Option<usize> {
     let mut depth = 0i32;
     let mut in_string = false;
     let mut escaped = false;
-    for byte in text.bytes() {
+    for (index, byte) in text.bytes().enumerate() {
         if in_string {
             match byte {
                 b'\\' if !escaped => escaped = true,
@@ -318,11 +359,16 @@ fn balanced(text: &str) -> bool {
         match byte {
             b'"' => in_string = true,
             b'[' | b'(' => depth += 1,
-            b']' | b')' => depth -= 1,
+            b']' | b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index + 1);
+                }
+            }
             _ => {}
         }
     }
-    depth <= 0
+    None
 }
 
 /// `#[cfg(pred)]` -> `pred`; any other attribute (`cfg_attr` included) ->
@@ -333,6 +379,15 @@ fn cfg_predicate(attribute: &str) -> Option<String> {
     let rest = rest.strip_prefix('(')?;
     let close = rest.rfind(')')?;
     Some(rest[..close].trim().to_string())
+}
+
+/// `#[path = "a/b.rs"]` -> `a/b.rs`; any other attribute -> `None`.
+fn path_value(attribute: &str) -> Option<String> {
+    let inner = attribute.strip_prefix("#[")?.trim_start();
+    let rest = inner.strip_prefix("path")?.trim_start();
+    let quoted = rest.strip_prefix('=')?.trim_start().strip_prefix('"')?;
+    let (path, _) = quoted.split_once('"')?;
+    Some(path.to_string())
 }
 
 /// A `cfg` predicate on the host build: `None` when it depends on the
@@ -435,7 +490,7 @@ fn default_features(context: &dyn ResolutionContext, file: &str) -> Arc<HashSet<
 
 /// The nearest `Cargo.toml` at or above `file`'s crate directory.
 fn manifest_of(context: &dyn ResolutionContext, file: &str) -> Option<String> {
-    let crate_key = module_location(file).crate_key;
+    let crate_key = module_location(context, file).crate_key;
     let mut dir = crate_key
         .rsplit_once('/')
         .map_or_else(String::new, |(dir, _)| dir.to_string());
@@ -611,6 +666,18 @@ use a::B;
         assert!(!cfgs.by_line.contains_key(&8));
         assert_eq!(cfgs.by_line[&13].len(), 1);
         assert_eq!(evaluate_host(&cfgs.by_line[&13][0]), None);
+    }
+
+    #[test]
+    fn reads_the_path_attribute_of_a_mod_declaration() {
+        let source = "#[cfg(test)]\n#[path = \"deps_test/fixture.rs\"]\nmod fixture;\n#[path=\"b.rs\"] mod b;\nmod c;\n#[cfg(loom)] #[path = \"d.rs\"] mod d;\n";
+        let attributes = scan(&Arc::from(source));
+        assert_eq!(attributes.paths[&3], "deps_test/fixture.rs");
+        assert_eq!(attributes.by_line[&3], ["test"]);
+        assert_eq!(attributes.paths[&4], "b.rs");
+        assert!(!attributes.paths.contains_key(&5));
+        assert_eq!(attributes.paths[&6], "d.rs");
+        assert_eq!(attributes.by_line[&6], ["loom"]);
     }
 
     #[test]

@@ -182,6 +182,191 @@ fn file_scopes(file: &str, context: &dyn ResolutionContext) -> FileDerived {
     })
 }
 
+/// One `impl` block of a file: the lines it spans, the trait it implements
+/// as written (generic arguments dropped), and the name of the type it is
+/// for (its path's last segment).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::resolution::name_matcher) struct ImplBlock {
+    pub(in crate::resolution::name_matcher) start: u32,
+    pub(in crate::resolution::name_matcher) end: u32,
+    pub(in crate::resolution::name_matcher) trait_path: Option<String>,
+    pub(in crate::resolution::name_matcher) self_name: String,
+}
+
+/// The `impl` blocks of `file`, scanned once per file.
+pub(in crate::resolution::name_matcher) fn impl_blocks(
+    file: &str,
+    context: &dyn ResolutionContext,
+) -> Arc<Vec<ImplBlock>> {
+    let derived = context.get_file_derived(file, "rust-impl-blocks", &mut || {
+        let blocks = context
+            .read_file_arc(file)
+            .map(|source| scan_impls(&source))
+            .unwrap_or_default();
+        Arc::new(blocks)
+    });
+    derived.downcast::<Vec<ImplBlock>>().unwrap_or_default()
+}
+
+/// The innermost `impl` block holding `line` of `file`.
+pub(in crate::resolution::name_matcher) fn impl_block_at(
+    file: &str,
+    line: u32,
+    context: &dyn ResolutionContext,
+) -> Option<ImplBlock> {
+    impl_blocks(file, context)
+        .iter()
+        .filter(|block| block.start <= line && line <= block.end)
+        .max_by_key(|block| block.start)
+        .cloned()
+}
+
+/// Each `impl … {}` item of a file (never `impl Trait` in a type).
+fn scan_impls(source: &str) -> Vec<ImplBlock> {
+    let code = Code::of(source);
+    let bytes = code.bytes.as_slice();
+    let text = code.text();
+    let mut blocks = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !bytes[i..].starts_with(b"impl")
+            || (i > 0 && is_ident(bytes[i - 1]))
+            || bytes.get(i + 4).is_some_and(|&byte| is_ident(byte))
+            || !at_item_start(bytes, i)
+        {
+            i += 1;
+            continue;
+        }
+        let mut at = skip_space(bytes, i + 4);
+        if bytes.get(at) == Some(&b'<') {
+            let Some(close) = closing_angle(bytes, at) else {
+                i += 4;
+                continue;
+            };
+            at = close + 1;
+        }
+        let header_end = header_end(bytes, at);
+        let end = item_end(bytes, at);
+        let header = text.get(at..header_end).unwrap_or_default();
+        let (trait_path, self_type) = match split_for(header) {
+            Some((implemented, for_type)) => (Some(path_of(implemented)), for_type),
+            None => (None, header),
+        };
+        blocks.push(ImplBlock {
+            start: code.line_of(i),
+            end: code.line_of(end),
+            trait_path: trait_path.filter(|path| !path.is_empty()),
+            self_name: type_name(self_type),
+        });
+        // Blocks nest only inside fn bodies: keep scanning the body.
+        i = header_end.max(i + 4);
+    }
+    blocks
+}
+
+/// `impl` at `at` starts an item: nothing but `}`, `;`, `{`, an
+/// attribute's `]`, `unsafe` or `default` before it.
+fn at_item_start(bytes: &[u8], at: usize) -> bool {
+    let mut before = at;
+    while before > 0 && bytes[before - 1].is_ascii_whitespace() {
+        before -= 1;
+    }
+    if before == 0 {
+        return true;
+    }
+    if matches!(bytes[before - 1], b'}' | b';' | b'{' | b']') {
+        return true;
+    }
+    let word_start = bytes[..before]
+        .iter()
+        .rposition(|&byte| !is_ident(byte))
+        .map_or(0, |index| index + 1);
+    matches!(&bytes[word_start..before], b"unsafe" | b"default") && at_item_start(bytes, word_start)
+}
+
+/// Where an `impl` header starting at `from` ends: its `where` clause or
+/// body.
+fn header_end(bytes: &[u8], from: usize) -> usize {
+    let mut depth = 0i32;
+    let mut at = from;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'(' | b'[' | b'<' => depth += 1,
+            b'>' if at > 0 && bytes[at - 1] == b'-' => {}
+            b')' | b']' | b'>' => depth -= 1,
+            b'{' | b';' if depth <= 0 => return at,
+            b'w' if depth <= 0
+                && bytes[at..].starts_with(b"where")
+                && !is_ident(bytes[at - 1])
+                && !bytes.get(at + 5).is_some_and(|&byte| is_ident(byte)) =>
+            {
+                return at;
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    bytes.len()
+}
+
+/// `Trait<X> for Type<Y>` -> (`Trait<X>`, `Type<Y>`), split at the
+/// top-level `for` (not a `for<'a>` binder).
+fn split_for(header: &str) -> Option<(&str, &str)> {
+    let bytes = header.as_bytes();
+    let mut depth = 0i32;
+    for (at, &byte) in bytes.iter().enumerate() {
+        match byte {
+            b'(' | b'[' | b'<' => depth += 1,
+            b'>' if at > 0 && bytes[at - 1] == b'-' => {}
+            b')' | b']' | b'>' => depth -= 1,
+            b'f' if depth <= 0
+                && bytes[at..].starts_with(b"for")
+                && (at == 0 || !is_ident(bytes[at - 1]))
+                && !bytes.get(at + 3).is_some_and(|&next| is_ident(next))
+                && bytes.get(skip_space(bytes, at + 3)) != Some(&b'<') =>
+            {
+                return Some((&header[..at], &header[at + 3..]));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A trait path as written, without generic arguments or a leading `!`.
+fn path_of(written: &str) -> String {
+    let written = written.trim().trim_start_matches('!').trim_start();
+    let end = written.find('<').unwrap_or(written.len());
+    written[..end].trim().to_string()
+}
+
+/// The name a self type is known by: its path's last segment (`&'a mut
+/// a::Node<T>` -> `Node`); a tuple, slice or pointer type as written.
+fn type_name(written: &str) -> String {
+    let mut ty = written.trim();
+    loop {
+        let before = ty;
+        ty = ty.trim_start_matches(['&', '*']).trim_start();
+        for prefix in ["mut ", "const ", "dyn "] {
+            ty = ty.strip_prefix(prefix).unwrap_or(ty).trim_start();
+        }
+        if ty.starts_with('\'') {
+            ty = ty
+                .find(char::is_whitespace)
+                .map_or("", |space| &ty[space..])
+                .trim_start();
+        }
+        if ty == before {
+            break;
+        }
+    }
+    let path = &ty[..ty.find('<').unwrap_or(ty.len())];
+    if path.starts_with(['(', '[']) {
+        return ty.to_string();
+    }
+    path.rsplit("::").next().unwrap_or(path).trim().to_string()
+}
+
 /// Items that can declare generic parameters.
 const GENERIC_ITEMS: &[&str] = &["enum", "fn", "impl", "struct", "trait", "type", "union"];
 
@@ -611,6 +796,44 @@ mod tests {
 
     fn scopes(source: &str) -> GenericScopes {
         scan(source)
+    }
+
+    #[test]
+    fn reads_impl_blocks_their_trait_and_self_type() {
+        let source = "\
+impl<'a, T: Read> LanguageExtractor for &'a mut parse::Ts<T>
+where
+    T: Clone,
+{
+    fn f(x: impl Fn() -> u8) {}
+}
+unsafe impl Send for Ts {}
+impl Ts {
+    fn g() { impl Other for u8 {} }
+}
+fn h<F>(f: F) where F: for<'a> Fn(&'a u8) {}
+";
+        let blocks = scan_impls(source);
+        let found: Vec<(u32, u32, Option<&str>, &str)> = blocks
+            .iter()
+            .map(|b| {
+                (
+                    b.start,
+                    b.end,
+                    b.trait_path.as_deref(),
+                    b.self_name.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (1, 6, Some("LanguageExtractor"), "Ts"),
+                (7, 7, Some("Send"), "Ts"),
+                (8, 10, None, "Ts"),
+                (9, 9, Some("Other"), "u8"),
+            ]
+        );
     }
 
     #[test]
