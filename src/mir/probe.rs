@@ -125,10 +125,10 @@ pub fn refresh_file(
             Err(error) => last_error = error,
         }
     }
-    if !outside {
-        if let Ok((bodies, how)) = standalone(&toolchain, &driver_path, &dir, &absolute, options) {
-            return store_bodies(project_root, relative, &absolute, hash, bodies, how);
-        }
+    if !outside
+        && let Ok((bodies, how)) = standalone(&toolchain, &driver_path, &dir, &absolute, options)
+    {
+        return store_bodies(project_root, relative, &absolute, hash, bodies, how);
     }
     Err(last_error)
 }
