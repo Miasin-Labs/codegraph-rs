@@ -397,3 +397,32 @@ fn rust_in_subdirectory_workspaces_is_synced_workspace_by_workspace() {
     .unwrap();
     assert!(added.refreshed.is_some());
 }
+
+#[test]
+fn a_project_without_rust_in_a_cargo_package_has_nothing_to_compile() {
+    // No toolchain is needed to say there is nothing to compile.
+    let mut options = MirOptions::from_env();
+    options.driver_home = driver_home();
+
+    // No Rust at all (a C++ project): no store is created either.
+    let none = tempfile::tempdir().unwrap();
+    std::fs::write(none.path().join("main.cpp"), "int main() { return 0; }\n").unwrap();
+    let outcome = sync(none.path(), &[], &options);
+    assert!(
+        matches!(outcome.status, SyncStatus::NothingToCompile(_)),
+        "{outcome:#?}"
+    );
+    assert!(!none.path().join(".codegraph/mir").exists());
+
+    // A Rust file no cargo package holds.
+    let Some(options) = self::options() else {
+        return;
+    };
+    let loose = tempfile::tempdir().unwrap();
+    std::fs::write(loose.path().join("script.rs"), "fn main() {}\n").unwrap();
+    let outcome = sync(loose.path(), &["script.rs".to_string()], &options);
+    match &outcome.status {
+        SyncStatus::NothingToCompile(why) => assert!(why.contains("cargo package"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+}

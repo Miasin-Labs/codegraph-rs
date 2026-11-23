@@ -97,6 +97,9 @@ pub enum SyncStatus {
     NoToolchain(String),
     /// cargo or the driver could not run (why).
     Failed(String),
+    /// No Rust file of the project is in a cargo package (why): there is
+    /// nothing to compile, which is not a failure.
+    NothingToCompile(String),
 }
 
 /// What a sync did.
@@ -146,6 +149,13 @@ impl MirOutcome {
 /// project's Rust files (project-relative, as the index lists them).
 pub fn sync(project_root: &Path, rust_files: &[String], options: &MirOptions) -> MirOutcome {
     let started = Instant::now();
+    // Taking the lock creates `.codegraph/mir/`: a project with no Rust
+    // files and no store gets neither.
+    if rust_files.is_empty() && !super::store::db_path(project_root).is_file() {
+        return MirOutcome::new(SyncStatus::NothingToCompile(
+            "the project has no Rust files".to_string(),
+        ));
+    }
     let Ok(Some(_lock)) = StoreLock::try_acquire(&lock_path(project_root)) else {
         return MirOutcome::new(SyncStatus::Busy);
     };
@@ -163,6 +173,20 @@ fn run(
     options: &MirOptions,
 ) -> Result<MirOutcome, SyncStatus> {
     let failed = |error: crate::error::CodeGraphError| SyncStatus::Failed(error.to_string());
+    // The index's Rust files and every file an earlier sync stored (one the
+    // index has not seen yet still counts once its graphs are stored).
+    let mut known: Vec<String> = rust_files.to_vec();
+    if let Some(store) = Store::open(project_root, false).map_err(failed)? {
+        known.extend(store.files().map_err(failed)?.into_keys());
+    }
+    known.sort();
+    known.dedup();
+    // Neither a toolchain nor a store is needed to find nothing to compile.
+    if known.is_empty() {
+        return Err(SyncStatus::NothingToCompile(
+            "the project has no Rust files".to_string(),
+        ));
+    }
     let toolchain =
         driver::toolchain(options.toolchain.as_deref()).map_err(SyncStatus::NoToolchain)?;
     let driver_path =
@@ -171,12 +195,6 @@ fn run(
     let mut store = Store::open(project_root, true)
         .map_err(failed)?
         .expect("created");
-    // The index's Rust files and every file the store describes (one the
-    // index has not seen yet still counts once its graphs are stored).
-    let mut known: Vec<String> = rust_files.to_vec();
-    known.extend(store.files().map_err(failed)?.into_keys());
-    known.sort();
-    known.dedup();
     let before = hash_inputs(project_root, &known, &format!("mir {stamp}"));
     if !options.force
         && store.meta("fingerprint").map_err(failed)?.as_deref()
@@ -203,9 +221,10 @@ fn run(
     let started = SystemTime::now();
     let workspaces = cargo::workspaces(&toolchain, project_root, &known);
     if workspaces.is_empty() {
-        return Err(SyncStatus::Failed(
-            "no Rust file of the project is in a cargo package".to_string(),
-        ));
+        return Err(SyncStatus::NothingToCompile(format!(
+            "none of the project's {} Rust files is in a cargo package",
+            known.len()
+        )));
     }
     let run = check_workspaces(project_root, &workspaces, &toolchain, &driver_path, options)?;
     let messages = run.messages;

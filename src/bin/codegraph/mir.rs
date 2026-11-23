@@ -103,9 +103,11 @@ fn cmd_sync(path: Option<&str>, quiet: bool, json: bool, force: bool, background
     options.force = force;
     if !quiet && !json {
         clack_intro("MIR layer (rustc)");
-        clack_log_info(
-            "Checking the workspace with the MIR driver (incremental after the first run)",
-        );
+        if !files.is_empty() {
+            clack_log_info(
+                "Checking the workspace with the MIR driver (incremental after the first run)",
+            );
+        }
     }
     let outcome = codegraph::mir::sync::sync(&project_path, &files, &options);
     if json {
@@ -138,6 +140,10 @@ fn print_outcome(outcome: &MirOutcome, project_path: &Path) {
         }
         SyncStatus::NoToolchain(why) => {
             clack_log_warn(&format!("MIR: {why}"));
+            return;
+        }
+        SyncStatus::NothingToCompile(why) => {
+            clack_log_info(&format!("MIR: nothing to compile: {why}"));
             return;
         }
         SyncStatus::Failed(why) => {
