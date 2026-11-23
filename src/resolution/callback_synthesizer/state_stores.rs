@@ -8,8 +8,10 @@ use serde_json::Value;
 
 use super::edges::{edge_meta, synthesized_edge};
 use super::source::{FnIndex, count_newlines, node_source};
+use super::targets::registered_target;
 use crate::db::QueryBuilder;
 use crate::error::Result;
+use crate::resolution::call_target;
 use crate::resolution::line_index::LineStarts;
 use crate::resolution::strip_comments::{CommentLang, strip_comments_for_regex};
 use crate::resolution::types::ResolutionContext;
@@ -106,35 +108,12 @@ pub(super) fn redux_thunk_edges(
             if name == node.name {
                 continue;
             }
-            let candidates: Vec<Node> = ctx
-                .get_nodes_by_name(name)
-                .into_iter()
-                .filter(|candidate| {
-                    matches!(
-                        candidate.kind,
-                        NodeKind::Constant | NodeKind::Function | NodeKind::Method
-                    )
-                })
-                .collect();
-            let target = candidates
-                .iter()
-                .find(|candidate| {
-                    candidate
-                        .signature
-                        .as_deref()
-                        .is_some_and(|signature| THUNK_DECL_RE.is_match(signature))
-                })
-                .or_else(|| {
-                    candidates
-                        .iter()
-                        .find(|candidate| candidate.kind == NodeKind::Constant)
-                })
-                .or_else(|| {
-                    candidates
-                        .iter()
-                        .find(|candidate| candidate.file_path == node.file_path)
-                })
-                .or_else(|| candidates.first());
+            let target = registered_target(ctx, name, &node.file_path, node.language, |c| {
+                matches!(
+                    c.kind,
+                    NodeKind::Constant | NodeKind::Function | NodeKind::Method
+                )
+            });
             let Some(target) = target else { continue };
             if target.id == node.id || !seen.insert(format!("{}>{}", node.id, target.id)) {
                 continue;
@@ -345,12 +324,14 @@ fn resolve_vuex_target(
     cache: &mut HashMap<String, bool>,
     key: &str,
     dispatch_file: &str,
+    dispatch_language: Language,
 ) -> Option<Node> {
     let segments: Vec<&str> = key.split('/').collect();
     let action = *segments.last()?;
     let mut candidates = Vec::new();
     for candidate in ctx.get_nodes_by_name(action) {
         if candidate.kind == NodeKind::Function
+            && call_target::share_runtime(dispatch_language, candidate.language)
             && is_vue_store_file(ctx, cache, &candidate.file_path)
         {
             candidates.push(candidate);
@@ -375,23 +356,33 @@ fn resolve_vuex_target(
 }
 
 /// Bridge Vuex `dispatch('namespace/action')` / `commit('mutation')` keys.
-pub(super) fn vuex_dispatch_edges(ctx: &dyn ResolutionContext) -> Vec<Edge> {
+pub(super) fn vuex_dispatch_edges(
+    ctx: &dyn ResolutionContext,
+    files: &[(String, Language)],
+) -> Vec<Edge> {
     let mut store_file_cache = HashMap::new();
     let mut edges = Vec::new();
     let mut seen = HashSet::new();
 
-    for file in ctx.get_all_files() {
-        if !is_consumer_file(&file) {
+    for (file, language) in files {
+        if !matches!(
+            language,
+            Language::Javascript
+                | Language::Jsx
+                | Language::Typescript
+                | Language::Tsx
+                | Language::Vue
+        ) {
             continue;
         }
-        let Some(content) = ctx.read_file_arc(&file) else {
+        let Some(content) = ctx.read_file_arc(file) else {
             continue;
         };
         if !content.contains("dispatch(") && !content.contains("commit(") {
             continue;
         }
-        let safe = strip_comments_for_regex(&content, source_comment_language(&file));
-        let nodes_in_file = ctx.get_nodes_in_file(&file);
+        let safe = strip_comments_for_regex(&content, source_comment_language(file));
+        let nodes_in_file = ctx.get_nodes_in_file(file);
         let fallback = nodes_in_file
             .iter()
             .find(|node| node.kind == NodeKind::Component);
@@ -410,7 +401,9 @@ pub(super) fn vuex_dispatch_edges(ctx: &dyn ResolutionContext) -> Vec<Edge> {
             let Some(dispatcher) = fns.enclosing(line).or(fallback) else {
                 continue;
             };
-            let Some(target) = resolve_vuex_target(ctx, &mut store_file_cache, key, &file) else {
+            let Some(target) =
+                resolve_vuex_target(ctx, &mut store_file_cache, key, file, *language)
+            else {
                 continue;
             };
             if target.id == dispatcher.id
@@ -585,7 +578,13 @@ mod tests {
                 node("login", NodeKind::Function, "login", "stores/user.ts", 1, 1),
             ],
         };
-        let edges = vuex_dispatch_edges(&fixture);
+        let edges = vuex_dispatch_edges(
+            &fixture,
+            &[
+                ("stores/user.ts".into(), Language::Typescript),
+                ("views/login.ts".into(), Language::Typescript),
+            ],
+        );
         assert_eq!(edges.len(), 1);
         assert_eq!(
             (edges[0].source.as_str(), edges[0].target.as_str()),

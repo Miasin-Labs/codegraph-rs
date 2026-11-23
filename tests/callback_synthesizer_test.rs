@@ -18,11 +18,11 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
-use codegraph::db::{DatabaseConnection, QueryBuilder};
-use codegraph::detect_language;
+use codegraph::db::{DatabaseConnection, QueryBuilder, get_database_path};
 use codegraph::resolution::callback_synthesizer::synthesize_callback_edges;
 use codegraph::resolution::types::{ImportMapping, ResolutionContext};
 use codegraph::types::{Edge, EdgeKind, FileRecord, Language, Node, NodeKind};
+use codegraph::{CodeGraph, IndexOptions, detect_language};
 use tempfile::tempdir;
 
 /// Test ResolutionContext backed by the real QueryBuilder + real files.
@@ -755,4 +755,353 @@ fn synthesize_returns_deduped_count_and_inserts_heuristic_edges() {
     assert_eq!(edge_count, 1);
     // First-emitted wins: the kebab-child jsx-render edge, not vue-handler.
     assert_eq!(synthesized_by, "jsx-render");
+}
+
+// =============================================================================
+// End to end: real files through the indexer
+// =============================================================================
+
+/// Index `files` with the real pipeline and list one synthesizer's edges as
+/// `source (file) -> target (file)`, sorted.
+async fn synthesized(files: &[(&str, &str)], synthesized_by: &str) -> Vec<String> {
+    let dir = tempdir().unwrap();
+    for (path, content) in files {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    let cg = CodeGraph::init_sync(dir.path()).unwrap();
+    cg.index_all(&IndexOptions::default()).await.unwrap();
+    cg.close();
+    let conn = DatabaseConnection::open(get_database_path(dir.path())).unwrap();
+    let db = conn.get_db().unwrap();
+    let mut stmt = db
+        .conn()
+        .prepare(
+            "SELECT s.name || ' (' || s.file_path || ') -> ' || t.name || ' (' || t.file_path || ')'
+             FROM edges e JOIN nodes s ON s.id = e.source JOIN nodes t ON t.id = e.target
+             WHERE json_extract(e.metadata, '$.synthesizedBy') = ?1
+             ORDER BY 1",
+        )
+        .unwrap();
+    stmt.query_map([synthesized_by], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+/// An EventEmitter channel is JavaScript: a Rust comment naming
+/// `.addListener("X", handler)` and `.emit("X")` links nothing, a commented-out
+/// registration links nothing, a handler name only Python defines links
+/// nothing, an arrow function's parameter or a call's result is no handler,
+/// and of two
+/// same-named handlers the one the registering file imports is the handler.
+#[tokio::test(flavor = "current_thread")]
+async fn event_emitter_reads_web_code_outside_comments_and_picks_the_imported_handler() {
+    let edges = synthesized(
+        &[
+            (
+                "src/bridge.rs",
+                "fn relay() {\n    // bus.addListener(\"X\", handler) on the JS side,\n    // fired by bus.emit(\"X\").\n}\n\nfn handler() {}\n",
+            ),
+            (
+                "web/emitter.js",
+                "export class Bus {\n  send() {\n    this.emit('ready');\n    this.emit('gone');\n    this.emit('saved');\n    this.emit('closed');\n    this.emit('flushed');\n  }\n}\n",
+            ),
+            (
+                "web/listener.js",
+                "import { onSave } from './save.js';\n\nexport function setup(bus) {\n  bus.on('ready', onReady);\n  // bus.on('gone', cleanup);\n  bus.on('saved', onSave);\n  bus.on('closed', reason => console.log(reason));\n  bus.on('flushed', makeHandler());\n}\n\nexport function cleanup() {}\n\nexport function makeHandler() {\n  return () => {};\n}\n",
+            ),
+            ("web/save.js", "export function onSave() {}\n"),
+            ("web/old/save.js", "export function onSave() {}\n"),
+            ("tools/hooks.py", "def onReady():\n    pass\n"),
+            ("web/reason.js", "export function reason() {}\n"),
+        ],
+        "event-emitter",
+    )
+    .await;
+    assert_eq!(edges, ["send (web/emitter.js) -> onSave (web/save.js)"]);
+}
+
+/// A React Native listener registered in JavaScript runs JavaScript: of a
+/// Kotlin and a JavaScript `handleLocation` the JavaScript one is the
+/// handler, and a commented-out registration links nothing.
+#[tokio::test(flavor = "current_thread")]
+async fn rn_event_channel_handler_is_javascript_and_registration_is_code() {
+    let edges = synthesized(
+        &[
+            (
+                "ios/Geo.swift",
+                "class Geo: RCTEventEmitter {\n  func report() {\n    sendEvent(withName: \"locationUpdate\", body: nil)\n    sendEvent(withName: \"stale\", body: nil)\n  }\n}\n",
+            ),
+            (
+                "app/listener.js",
+                "import { handleLocation } from './handlers';\n\nexport function watch(emitter) {\n  emitter.addListener('locationUpdate', handleLocation);\n  // emitter.addListener('stale', onStale);\n}\n",
+            ),
+            ("app/handlers.js", "export function handleLocation() {}\n"),
+            ("app/stale.js", "export function onStale() {}\n"),
+            ("android/Handlers.kt", "fun handleLocation() {}\n"),
+        ],
+        "rn-event-channel",
+    )
+    .await;
+    assert_eq!(
+        edges,
+        ["report (ios/Geo.swift) -> handleLocation (app/handlers.js)"]
+    );
+}
+
+/// A registry in TypeScript holds TypeScript callables: a name only Python
+/// defines is no entry, and of two same-named functions the imported one is.
+#[tokio::test(flavor = "current_thread")]
+async fn object_registry_entries_resolve_in_the_registry_runtime_through_imports() {
+    let edges = synthesized(
+        &[
+            (
+                "src/registry.ts",
+                "import { AddCommand } from './z/add';\n\nconst commands = { add: AddCommand, remove: removeItem };\n\nexport function route(name: string) {\n  commands[name]();\n}\n",
+            ),
+            ("src/z/add.ts", "export function AddCommand() {}\n"),
+            ("src/a/add.ts", "export function AddCommand() {}\n"),
+            ("scripts/remove.py", "def removeItem():\n    pass\n"),
+        ],
+        "object-registry",
+    )
+    .await;
+    assert_eq!(
+        edges,
+        ["route (src/registry.ts) -> AddCommand (src/z/add.ts)"]
+    );
+}
+
+/// A callback passed as `this.triggerRender` is the registering class's own
+/// method, not a same-named Python function that sorts first.
+#[tokio::test(flavor = "current_thread")]
+async fn field_callback_resolves_in_the_registering_file_and_runtime() {
+    let edges = synthesized(
+        &[
+            (
+                "src/scene.js",
+                "export class Scene {\n  onUpdate(cb) {\n    this.callbacks.push(cb);\n  }\n  triggerUpdate() {\n    this.callbacks.forEach((cb) => cb());\n  }\n}\n",
+            ),
+            (
+                "src/app.js",
+                "import { Scene } from './scene.js';\n\nexport class App {\n  attach() {\n    new Scene().onUpdate(this.triggerRender);\n  }\n  triggerRender() {}\n}\n",
+            ),
+            ("lib/render.py", "def triggerRender():\n    pass\n"),
+        ],
+        "callback",
+    )
+    .await;
+    assert_eq!(
+        edges,
+        ["triggerUpdate (src/scene.js) -> triggerRender (src/app.js)"]
+    );
+}
+
+/// A thunk dispatches what its file can call: the imported `loadOne`, never
+/// a Python `loadTwo`.
+#[tokio::test(flavor = "current_thread")]
+async fn redux_thunk_dispatch_resolves_through_imports_in_its_runtime() {
+    let edges = synthesized(
+        &[
+            (
+                "src/thunks.ts",
+                "import { createAsyncThunk } from '@reduxjs/toolkit';\nimport { loadOne } from './z/one';\n\nexport const loadAll = createAsyncThunk('all', async (_: void, { dispatch }) => {\n  dispatch(loadOne(1));\n  dispatch(loadTwo(2));\n});\n",
+            ),
+            (
+                "src/z/one.ts",
+                "export const loadOne = (id: number) => ({ type: 'one', id });\n",
+            ),
+            (
+                "src/a/one.ts",
+                "export const loadOne = (id: number) => ({ type: 'one', id });\n",
+            ),
+            ("tools/two.py", "def loadTwo(n):\n    return n\n"),
+        ],
+        "redux-thunk",
+    )
+    .await;
+    assert_eq!(edges, ["loadAll (src/thunks.ts) -> loadOne (src/z/one.ts)"]);
+}
+
+/// A Vuex key names a JavaScript store's action, never a Python function in
+/// a file that happens to mention actions and mutations.
+#[tokio::test(flavor = "current_thread")]
+async fn vuex_dispatch_lands_in_a_javascript_store() {
+    let edges = synthesized(
+        &[
+            (
+                "src/views/login.js",
+                "export function submit(store) {\n  store.dispatch('login');\n}\n",
+            ),
+            (
+                "backend/store.py",
+                "actions = {}\nmutations = {}\n\ndef login():\n    pass\n",
+            ),
+        ],
+        "vuex-dispatch",
+    )
+    .await;
+    assert_eq!(edges, Vec::<String>::new());
+}
+
+/// `$listen` names a listener class the way PHP does, through the
+/// provider's `use`s: `App\Listeners\UpdatePlayback`, not a JavaScript class
+/// or `App\Legacy\UpdatePlayback` that sort first.
+#[tokio::test(flavor = "current_thread")]
+async fn laravel_listen_map_resolves_listener_classes_through_uses() {
+    let edges = synthesized(
+        &[
+            (
+                "app/Providers/EventServiceProvider.php",
+                "<?php\nnamespace App\\Providers;\n\nuse App\\Events\\PlaybackStarted;\nuse App\\Listeners\\UpdatePlayback;\n\nclass EventServiceProvider\n{\n    protected $listen = [\n        PlaybackStarted::class => [UpdatePlayback::class],\n    ];\n}\n",
+            ),
+            (
+                "app/Assets/UpdatePlayback.js",
+                "export class UpdatePlayback {\n  handle(event) {}\n}\n",
+            ),
+            (
+                "app/Legacy/UpdatePlayback.php",
+                "<?php\nnamespace App\\Legacy;\n\nclass UpdatePlayback\n{\n    public function handle($event) {}\n}\n",
+            ),
+            (
+                "app/Listeners/UpdatePlayback.php",
+                "<?php\nnamespace App\\Listeners;\n\nclass UpdatePlayback\n{\n    public function handle($event) {}\n}\n",
+            ),
+            (
+                "app/Http/Player.php",
+                "<?php\nnamespace App\\Http;\n\nuse App\\Events\\PlaybackStarted;\n\nclass Player\n{\n    public function play()\n    {\n        event(new PlaybackStarted());\n    }\n}\n",
+            ),
+        ],
+        "laravel-event",
+    )
+    .await;
+    assert_eq!(
+        edges,
+        ["play (app/Http/Player.php) -> handle (app/Listeners/UpdatePlayback.php)"]
+    );
+}
+
+/// A C function-pointer slot holds a C function: a Python `do_run` that
+/// sorts first is never registered.
+#[tokio::test(flavor = "current_thread")]
+async fn fn_pointer_registration_resolves_in_the_native_runtime() {
+    let edges = synthesized(
+        &[
+            ("src/ops.h", "struct ops {\n    void (*run)(void);\n};\n"),
+            (
+                "src/table.c",
+                "#include \"ops.h\"\n\nvoid dispatch(struct ops *o) {\n    o->run();\n}\n\nstatic struct ops table = { .run = do_run };\n",
+            ),
+            ("src/run.c", "void do_run(void) {}\n"),
+            ("scripts/do_run.py", "def do_run():\n    pass\n"),
+        ],
+        "fn-pointer-dispatch",
+    )
+    .await;
+    assert_eq!(edges, ["dispatch (src/table.c) -> do_run (src/run.c)"]);
+}
+
+/// `<Button />` renders the `Button` the file imports, not the first one.
+#[tokio::test(flavor = "current_thread")]
+async fn jsx_child_is_the_imported_component() {
+    let edges = synthesized(
+        &[
+            (
+                "src/App.tsx",
+                "import { Button } from './ui/Button';\n\nexport function App() {\n  return <Button />;\n}\n",
+            ),
+            (
+                "src/ui/Button.tsx",
+                "export function Button() {\n  return <button />;\n}\n",
+            ),
+            (
+                "src/legacy/Button.tsx",
+                "export function Button() {\n  return <button />;\n}\n",
+            ),
+        ],
+        "jsx-render",
+    )
+    .await;
+    assert_eq!(edges, ["App (src/App.tsx) -> Button (src/ui/Button.tsx)"]);
+}
+
+/// `<el-button>` in a template renders the `ElButton` the script imports.
+#[tokio::test(flavor = "current_thread")]
+async fn vue_kebab_child_is_the_imported_component() {
+    let edges = synthesized(
+        &[
+            (
+                "src/Comp.vue",
+                "<template>\n  <el-button>go</el-button>\n</template>\n<script setup lang=\"ts\">\nimport { ElButton } from './z/ElButton';\n</script>\n",
+            ),
+            (
+                "src/z/ElButton.ts",
+                "export function ElButton() {\n  return 1;\n}\n",
+            ),
+            (
+                "src/a/ElButton.ts",
+                "export function ElButton() {\n  return 1;\n}\n",
+            ),
+        ],
+        "jsx-render",
+    )
+    .await;
+    assert_eq!(
+        edges,
+        ["Comp (src/Comp.vue) -> ElButton (src/z/ElButton.ts)"]
+    );
+}
+
+/// `r.GET("/users", users.List)` registers the `users` package's `List`.
+#[tokio::test(flavor = "current_thread")]
+async fn gin_handler_is_the_named_package_function() {
+    let edges = synthesized(
+        &[
+            ("go.mod", "module example.com/app\n\ngo 1.22\n"),
+            (
+                "gin/context.go",
+                "package gin\n\ntype Context struct {\n\thandlers []func(*Context)\n\tindex    int\n}\n\nfunc (c *Context) Next() {\n\tc.handlers[c.index](c)\n}\n",
+            ),
+            (
+                "routes/routes.go",
+                "package routes\n\nimport (\n\t\"example.com/app/gin\"\n\t\"example.com/app/users\"\n)\n\nfunc Setup(r *gin.Engine) {\n\tr.GET(\"/users\", users.List)\n}\n",
+            ),
+            ("admin/list.go", "package admin\n\nfunc List(c *gin.Context) {}\n"),
+            ("users/list.go", "package users\n\nfunc List(c *gin.Context) {}\n"),
+        ],
+        "gin-middleware-chain",
+    )
+    .await;
+    assert_eq!(edges, ["Next (gin/context.go) -> List (users/list.go)"]);
+}
+
+/// A closure collection is Swift's or Kotlin's (`handlers.forEach { $0() }`):
+/// Swift text inside a Rust string links nothing, and a Swift dispatcher
+/// pairs only with registrars in its own runtime, not a JavaScript `push`.
+#[tokio::test(flavor = "current_thread")]
+async fn closure_collection_pairs_swift_or_kotlin_dispatchers_within_their_runtime() {
+    let edges = synthesized(
+        &[
+            (
+                "src/lib.rs",
+                "pub fn dispatch_text() -> &'static str {\n    \"validators.forEach { $0() }\"\n}\n\npub fn register(validators: &mut Vec<u8>) {\n    validators.push(1);\n}\n",
+            ),
+            (
+                "Sources/Request.swift",
+                "class Request {\n    var handlers: [() -> Void] = []\n\n    func runHandlers() {\n        handlers.forEach { $0() }\n    }\n\n    func onEvent(_ handler: @escaping () -> Void) {\n        handlers.append(handler)\n    }\n}\n",
+            ),
+            (
+                "web/bus.js",
+                "export function subscribe(handlers, fn) {\n  handlers.push(fn);\n}\n",
+            ),
+        ],
+        "closure-collection",
+    )
+    .await;
+    assert_eq!(
+        edges,
+        ["runHandlers (Sources/Request.swift) -> onEvent (Sources/Request.swift)"]
+    );
 }

@@ -8,10 +8,11 @@ use serde_json::Value;
 
 use super::edges::{edge_meta, synthesized_edge};
 use super::source::FnIndex;
+use super::targets::registered_target;
 use crate::resolution::line_index::LineStarts;
 use crate::resolution::strip_comments::{CommentLang, strip_comments_for_regex};
 use crate::resolution::types::ResolutionContext;
-use crate::types::{Edge, Node, NodeKind};
+use crate::types::{Edge, Language, Node, NodeKind};
 
 const REGISTRY_MIN_ENTRIES: usize = 2;
 const REGISTRY_FANOUT_CAP: usize = 40;
@@ -51,24 +52,6 @@ struct Dispatch {
 struct Registry {
     names: Vec<String>,
     line: u32,
-}
-
-fn is_registry_source(file: &str) -> bool {
-    [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]
-        .iter()
-        .any(|extension| file.ends_with(extension))
-}
-
-fn comment_language(file: &str) -> CommentLang {
-    if file.ends_with(".js")
-        || file.ends_with(".jsx")
-        || file.ends_with(".mjs")
-        || file.ends_with(".cjs")
-    {
-        CommentLang::Javascript
-    } else {
-        CommentLang::Typescript
-    }
 }
 
 fn normalize_registry(reference: &str) -> &str {
@@ -131,22 +114,21 @@ fn is_class_entry(name: &str) -> bool {
     )
 }
 
+/// What registry entry `name` runs when the registry is written in `file`:
+/// a function, else a class's entry method (constructor, else the class),
+/// else a method — each as [`registered_target`] picks it.
 fn resolve_registry_handler(
     ctx: &dyn ResolutionContext,
     name: &str,
     chained: Option<&str>,
+    file: &str,
+    language: Language,
 ) -> Option<Node> {
-    let candidates = ctx.get_nodes_by_name(name);
-    if let Some(function) = candidates
-        .iter()
-        .find(|candidate| candidate.kind == NodeKind::Function)
-    {
-        return Some(function.clone());
+    let pick = |admit: fn(&Node) -> bool| registered_target(ctx, name, file, language, admit);
+    if let Some(function) = pick(|node| node.kind == NodeKind::Function) {
+        return Some(function);
     }
-    if let Some(class) = candidates
-        .iter()
-        .find(|candidate| matches!(candidate.kind, NodeKind::Class | NodeKind::Struct))
-    {
+    if let Some(class) = pick(|node| matches!(node.kind, NodeKind::Class | NodeKind::Struct)) {
         let methods: Vec<Node> = ctx
             .get_nodes_in_file(&class.file_path)
             .into_iter()
@@ -166,23 +148,27 @@ fn resolve_registry_handler(
             .find(|method| is_class_entry(&method.name))
             .or_else(|| methods.iter().find(|method| method.name == "constructor"))
             .cloned()
-            .or_else(|| Some(class.clone()));
+            .or(Some(class));
     }
-    candidates
-        .into_iter()
-        .find(|candidate| candidate.kind == NodeKind::Method)
+    pick(|node| node.kind == NodeKind::Method)
 }
 
 /// Link a computed registry dispatch to every callable registered in its object literal.
-pub(super) fn object_registry_edges(ctx: &dyn ResolutionContext) -> Vec<Edge> {
+pub(super) fn object_registry_edges(
+    ctx: &dyn ResolutionContext,
+    files: &[(String, Language)],
+) -> Vec<Edge> {
     let mut edges = Vec::new();
     let mut seen = HashSet::new();
 
-    for file in ctx.get_all_files() {
-        if !is_registry_source(&file) {
+    for (file, language) in files {
+        if !matches!(
+            language,
+            Language::Javascript | Language::Jsx | Language::Typescript | Language::Tsx
+        ) {
             continue;
         }
-        let Some(content) = ctx.read_file_arc(&file) else {
+        let Some(content) = ctx.read_file_arc(file) else {
             continue;
         };
         if content.is_empty() || !content.contains('[') {
@@ -192,7 +178,7 @@ pub(super) fn object_registry_edges(ctx: &dyn ResolutionContext) -> Vec<Edge> {
         if content.len() / line_count > 200 {
             continue;
         }
-        let safe = strip_comments_for_regex(&content, comment_language(&file));
+        let safe = strip_comments_for_regex(&content, CommentLang::Javascript);
         // Once per file: counting newlines per match was quadratic on big files.
         let line_starts = LineStarts::new(&safe);
 
@@ -255,7 +241,7 @@ pub(super) fn object_registry_edges(ctx: &dyn ResolutionContext) -> Vec<Edge> {
             continue;
         }
 
-        let nodes_in_file = ctx.get_nodes_in_file(&file);
+        let nodes_in_file = ctx.get_nodes_in_file(file);
         let fns = FnIndex::new(&nodes_in_file);
         for dispatch in dispatches {
             let Some(registry) = registries.get(normalize_registry(&dispatch.registry)) else {
@@ -269,8 +255,13 @@ pub(super) fn object_registry_edges(ctx: &dyn ResolutionContext) -> Vec<Edge> {
                 if added >= REGISTRY_FANOUT_CAP {
                     break;
                 }
-                let Some(target) = resolve_registry_handler(ctx, name, dispatch.chained.as_deref())
-                else {
+                let Some(target) = resolve_registry_handler(
+                    ctx,
+                    name,
+                    dispatch.chained.as_deref(),
+                    file,
+                    *language,
+                ) else {
                     continue;
                 };
                 if target.id == dispatcher.id
@@ -403,7 +394,8 @@ mod tests {
                 node("remove-exec", NodeKind::Method, "execute", 4, 4),
             ],
         };
-        let edges = object_registry_edges(&fixture);
+        let edges =
+            object_registry_edges(&fixture, &[("registry.ts".into(), Language::Typescript)]);
         assert_eq!(edges.len(), 2);
         assert!(edges.iter().all(|edge| edge.source == "route"));
         assert!(edges.iter().any(|edge| edge.target == "add-exec"));

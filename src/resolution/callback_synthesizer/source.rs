@@ -6,9 +6,9 @@ use regex::Regex;
 
 use crate::db::QueryBuilder;
 use crate::error::Result;
-use crate::resolution::line_index;
 use crate::resolution::types::ResolutionContext;
-use crate::types::{EdgeKind, Node, NodeKind};
+use crate::resolution::{call_target, line_index};
+use crate::types::{EdgeKind, Language, Node, NodeKind};
 
 pub(super) fn kebab_to_pascal(s: &str) -> String {
     s.split('-')
@@ -67,6 +67,21 @@ pub(super) fn dispatcher_field(src: &str) -> Option<String> {
     DISPATCHER_FOR_EACH_RE
         .captures(src)
         .map(|m| m[1].to_string())
+}
+
+/// Whether `name`, a listener argument ending at byte `end` of `content`,
+/// names its handler: not the `function`/`async` keyword, not an arrow
+/// function's parameter (`e => …`) and not a call whose result is the handler
+/// (`mustCall(…)`).
+pub(super) fn names_handler(name: &str, content: &str, end: usize) -> bool {
+    let rest = content[end..].trim_start();
+    !matches!(name, "function" | "async") && !rest.starts_with("=>") && !rest.starts_with('(')
+}
+
+/// Code a JavaScript engine runs: JavaScript, TypeScript and the formats
+/// that embed them (Vue, Svelte, Astro, HTML).
+pub(super) fn is_web_language(language: Language) -> bool {
+    language != Language::Unknown && call_target::share_runtime(language, Language::Javascript)
 }
 
 pub(super) fn is_fn_kind(kind: NodeKind) -> bool {

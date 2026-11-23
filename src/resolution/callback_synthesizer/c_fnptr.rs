@@ -15,12 +15,13 @@ use serde_json::Value;
 
 use super::edges::{edge_meta, synthesized_edge};
 use super::source::count_newlines;
+use super::targets::registered_target;
 use crate::db::QueryBuilder;
 use crate::error::Result;
 use crate::resolution::line_index::slice_lines;
 use crate::resolution::strip_comments::{CommentLang, strip_comments_for_regex};
 use crate::resolution::types::ResolutionContext;
-use crate::types::{Edge, Node, NodeKind};
+use crate::types::{Edge, Language, Node, NodeKind};
 
 const FANOUT_CAP: usize = 300;
 
@@ -664,21 +665,12 @@ impl<'a> FnPtrSynthesis<'a> {
         })
     }
 
-    fn resolve_function(&self, name: &str, preferred_file: &str) -> Option<Node> {
-        let candidates: Vec<Node> = self
-            .ctx
-            .get_nodes_by_name(name)
-            .into_iter()
-            .filter(|node| is_function_kind(node.kind))
-            .collect();
-        if candidates.len() == 1 {
-            return candidates.into_iter().next();
-        }
-        candidates
-            .iter()
-            .find(|node| node.file_path == preferred_file)
-            .cloned()
-            .or_else(|| candidates.into_iter().next())
+    /// The function a table in `file` registers as `name`. C and C++ share
+    /// one runtime, so either language stands for the file's.
+    fn resolve_function(&self, name: &str, file: &str) -> Option<Node> {
+        registered_target(self.ctx, name, file, Language::C, |node| {
+            is_function_kind(node.kind)
+        })
     }
 
     fn add_registration(&mut self, struct_name: &str, field_name: &str, function: &Node) {

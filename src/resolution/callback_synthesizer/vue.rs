@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::edges::{edge_meta, synthesized_edge};
 use super::source::kebab_to_pascal;
-use crate::resolution::call_target;
+use super::targets::registered_target;
 use crate::resolution::types::ResolutionContext;
 use crate::types::{Edge, Metadata, Node, NodeKind};
 
@@ -135,21 +135,10 @@ pub(super) fn vue_template_edges(ctx: &dyn ResolutionContext) -> Vec<Edge> {
             ));
             *added += 1;
         };
-        // Prefer a target in THIS SFC (handlers live in the same file's script) —
-        // avoids cross-file mis-match when a name repeats across a monorepo.
+        // A name in the template means what the SFC's script binds: its own
+        // function, else its import, else the project's only one.
         let resolve = |name: &str, kinds: &[NodeKind]| -> Option<Node> {
-            let matches: Vec<Node> = ctx
-                .get_nodes_by_name(name)
-                .into_iter()
-                .filter(|n| {
-                    kinds.contains(&n.kind) && call_target::share_runtime(comp.language, n.language)
-                })
-                .collect();
-            matches
-                .iter()
-                .find(|n| n.file_path == file)
-                .cloned()
-                .or_else(|| matches.into_iter().next())
+            registered_target(ctx, name, &file, comp.language, |n| kinds.contains(&n.kind))
         };
 
         for m in VUE_KEBAB_RE.captures_iter(&tpl) {

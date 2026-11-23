@@ -288,6 +288,12 @@ Detail: docs/architecture/resolution.md.
   `via`, `registeredAt = "file:line"` — matched as strings in context, MCP
   output and the compiler layer; rename all together. Synthesis is best
   effort: an error is counted, never fails indexing (`resolver/persist.rs`).
+- **A synthesized edge lands on what its registration names**
+  (`callback_synthesizer/targets.rs::registered_target`): a synthesizer reads
+  only its framework's languages (the indexed language, outside comments), and
+  a registered name is a node in the registering file's runtime: its own, else
+  its import's, else the only one; never the first of several.
+  Evidence: docs/evidence.md#synthesized-targets.
 - **Python `super().m()` runs a base's `m`, never the caller's**
   (`resolution/python_super.rs`): bases depth first through project classes; a
   non-project base leaves it unresolved. Evidence: docs/evidence.md#python-super.

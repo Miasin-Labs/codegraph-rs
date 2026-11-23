@@ -30,6 +30,7 @@ mod source;
 mod spring;
 mod state_stores;
 mod synthesizer;
+mod targets;
 mod vue;
 
 #[cfg(test)]
