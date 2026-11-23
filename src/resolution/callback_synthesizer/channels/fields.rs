@@ -11,6 +11,7 @@ use super::super::source::{
     node_source,
     registrar_field,
 };
+use super::super::targets::registered_target;
 use crate::db::QueryBuilder;
 use crate::error::Result;
 use crate::resolution::line_index;
@@ -94,10 +95,10 @@ pub(in crate::resolution::callback_synthesizer) fn field_channel_edges(
                 continue;
             };
             let cb_name = am[1].to_string();
-            let fn_node = ctx
-                .get_nodes_by_name(&cb_name)
-                .into_iter()
-                .find(|n| n.kind == NodeKind::Method || n.kind == NodeKind::Function);
+            let fn_node =
+                registered_target(ctx, &cb_name, &caller.file_path, caller.language, |n| {
+                    n.kind == NodeKind::Method || n.kind == NodeKind::Function
+                });
             let Some(fn_node) = fn_node else { continue };
             for (disp_node, _) in &ch_dispatchers {
                 if disp_node.id == fn_node.id {

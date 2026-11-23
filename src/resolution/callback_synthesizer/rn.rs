@@ -9,10 +9,12 @@ use serde_json::Value;
 
 use super::edges::{edge_meta, synthesized_edge};
 use super::ordered::{OrderedMap, OrderedSet};
-use super::source::FnIndex;
+use super::source::{FnIndex, is_web_language, names_handler};
+use super::targets::registered_target;
 use crate::resolution::line_index::LineStarts;
+use crate::resolution::strip_comments::{CommentLang, strip_comments_for_regex};
 use crate::resolution::types::ResolutionContext;
-use crate::types::{Edge, Node, NodeKind};
+use crate::types::{Edge, Language, Node, NodeKind};
 
 const EVENT_FANOUT_CAP: usize = 6;
 
@@ -64,22 +66,32 @@ static RN_ADDLISTENER_ANY_RE: LazyLock<Regex> = LazyLock::new(|| {
 /// support; matches the deliberate scope of the in-language synthesizer.
 ///
 /// Provenance `'heuristic'`, synthesizedBy `'rn-event-channel'`.
-pub(super) fn rn_event_edges(ctx: &dyn ResolutionContext) -> Vec<Edge> {
+pub(super) fn rn_event_edges(
+    ctx: &dyn ResolutionContext,
+    files: &[(String, Language)],
+) -> Vec<Edge> {
     // Native dispatchers (source = the native method whose body sends the
     // event) and JS handlers (target = the function/method registered as
     // the listener) keyed by event name.
     let mut native_dispatchers_by_event: OrderedMap<OrderedSet> = OrderedMap::new();
     let mut js_handlers_by_event: OrderedMap<OrderedMap<String>> = OrderedMap::new();
 
-    for file in ctx.get_all_files() {
-        let Some(content) = ctx.read_file_arc(&file) else {
+    for (file, language) in files {
+        let comments = match language {
+            Language::Objc | Language::Java | Language::Kotlin => CommentLang::Java,
+            Language::Swift => CommentLang::Swift,
+            web if is_web_language(*web) => CommentLang::Javascript,
+            _ => continue,
+        };
+        let Some(content) = ctx.read_file_arc(file) else {
             continue;
         };
         if content.is_empty() {
             continue;
         }
+        let content = strip_comments_for_regex(&content, comments);
 
-        let nodes_in_file = ctx.get_nodes_in_file(&file);
+        let nodes_in_file = ctx.get_nodes_in_file(file);
         // Built on the first match, once per file: a newline count and node
         // scan per match were quadratic on bundled files.
         let line_starts = OnceCell::new();
@@ -102,9 +114,8 @@ pub(super) fn rn_event_edges(ctx: &dyn ResolutionContext) -> Vec<Edge> {
                 .add(&disp.id);
         };
 
-        // ObjC side: `sendEventWithName:@"X"` only fires inside `.m`/`.mm`
-        // files (RCTEventEmitter subclasses).
-        if file.ends_with(".m") || file.ends_with(".mm") {
+        // ObjC side: `sendEventWithName:@"X"` (RCTEventEmitter subclasses).
+        if *language == Language::Objc {
             for m in RN_OBJC_SEND_RE.captures_iter(&content) {
                 let idx = m.get(0).expect("whole match").start();
                 if !m[1].is_empty() {
@@ -114,7 +125,7 @@ pub(super) fn rn_event_edges(ctx: &dyn ResolutionContext) -> Vec<Edge> {
         }
 
         // Swift side: same RCTEventEmitter method, parens/named-args syntax.
-        if file.ends_with(".swift") {
+        if *language == Language::Swift {
             for m in RN_SWIFT_SEND_RE.captures_iter(&content) {
                 let idx = m.get(0).expect("whole match").start();
                 if !m[1].is_empty() {
@@ -126,7 +137,7 @@ pub(super) fn rn_event_edges(ctx: &dyn ResolutionContext) -> Vec<Edge> {
         // JVM side: `.emit("X", …)` in Java/Kotlin. (We pattern-match
         // anywhere in the file; the JS in-language path uses a separate
         // emitter object pattern and is already handled by eventEmitterEdges.)
-        if file.ends_with(".java") || file.ends_with(".kt") {
+        if matches!(language, Language::Java | Language::Kotlin) {
             if !content.contains("RCTDeviceEventEmitter")
                 && !content.contains("DeviceEventManagerModule")
                 && !content.contains("getJSModule")
@@ -141,33 +152,27 @@ pub(super) fn rn_event_edges(ctx: &dyn ResolutionContext) -> Vec<Edge> {
             }
         }
 
-        // JS subscribers (.addListener("X", handler)). Restrict to JS-family
-        // files so a native file's `addListener:` (the ObjC method) doesn't
-        // get mistaken for a JS subscription — they're entirely different
-        // things despite sharing a name.
-        if file.ends_with(".js")
-            || file.ends_with(".jsx")
-            || file.ends_with(".ts")
-            || file.ends_with(".tsx")
-            || file.ends_with(".mjs")
-            || file.ends_with(".cjs")
-        {
+        // JS subscribers (.addListener("X", handler)). Only in JavaScript, so
+        // a native file's `addListener:` (the ObjC method) is never mistaken
+        // for a JS subscription.
+        if is_web_language(*language) {
             for m in RN_ADDLISTENER_ANY_RE.captures_iter(&content) {
                 let event = m[1].to_string();
                 let arg = m[2].to_string();
                 if event.is_empty() || arg.is_empty() {
                     continue;
                 }
-                let bare_name = match arg.rfind('.') {
-                    Some(i) => &arg[i + 1..],
-                    None => arg.as_str(),
+                let whole = m.get(0).expect("whole match");
+                let idx = whole.start();
+                // Try a named-symbol match first (matches the in-language
+                // semantic).
+                let named_handler = if names_handler(&arg, &content, whole.end()) {
+                    registered_target(ctx, &arg, file, *language, |n| {
+                        n.kind == NodeKind::Function || n.kind == NodeKind::Method
+                    })
+                } else {
+                    None
                 };
-                let idx = m.get(0).expect("whole match").start();
-                // Try a named-symbol match first (matches the in-language semantic).
-                let named_handler = ctx
-                    .get_nodes_by_name(bare_name)
-                    .into_iter()
-                    .find(|n| n.kind == NodeKind::Function || n.kind == NodeKind::Method);
                 let mut target_id: Option<String> = named_handler.map(|n| n.id);
                 if target_id.is_none() {
                     // Fall back to the enclosing function — the subscribe-wrapper

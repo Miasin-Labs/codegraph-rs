@@ -9,9 +9,10 @@ use super::super::ordered::OrderedMap;
 use super::super::source::{for_each_method_and_function, node_source};
 use crate::db::QueryBuilder;
 use crate::error::Result;
+use crate::resolution::call_target;
 use crate::resolution::line_index::LineStarts;
 use crate::resolution::types::ResolutionContext;
-use crate::types::{Edge, Node};
+use crate::types::{Edge, Language, Node};
 
 pub(in crate::resolution::callback_synthesizer) static CC_DISPATCH_RE: LazyLock<Regex> =
     LazyLock::new(|| {
@@ -88,7 +89,8 @@ pub(in crate::resolution::callback_synthesizer) fn closure_collection_edges(
         let line_starts = LineStarts::new(&src);
         let line_at = |idx: usize| m.start_line + line_starts.newlines_before(idx);
 
-        if has_for_each {
+        // `{ $0() }` and `{ it() }` are Swift's and Kotlin's closure shorthands.
+        if has_for_each && matches!(m.language, Language::Swift | Language::Kotlin) {
             for d in CC_DISPATCH_RE.captures_iter(&src) {
                 let field = d[1].to_string();
                 let idx = d.get(0).expect("whole match").start();
@@ -130,7 +132,9 @@ pub(in crate::resolution::callback_synthesizer) fn closure_collection_edges(
         }
         for (disp_node, disp_line) in disps {
             for (reg_node, reg_line) in regs {
-                if disp_node.id == reg_node.id {
+                if disp_node.id == reg_node.id
+                    || !call_target::share_runtime(disp_node.language, reg_node.language)
+                {
                     continue;
                 }
                 let key = format!("{}>{}", disp_node.id, reg_node.id);

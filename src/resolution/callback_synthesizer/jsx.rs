@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::edges::{edge_meta, synthesized_edge};
 use super::ordered::OrderedSet;
 use super::source::is_fn_kind;
-use crate::resolution::call_target;
+use super::targets::registered_target;
 use crate::resolution::line_index::slice_lines;
 use crate::resolution::types::ResolutionContext;
 use crate::types::{Edge, Node, NodeKind};
@@ -56,11 +56,11 @@ pub(super) fn react_jsx_child_edges(ctx: &dyn ResolutionContext) -> Vec<Edge> {
                 if added >= MAX_JSX_CHILDREN {
                     break;
                 }
-                let child = ctx.get_nodes_by_name(name).into_iter().find(|n| {
-                    (n.kind == NodeKind::Component
-                        || n.kind == NodeKind::Function
-                        || n.kind == NodeKind::Class)
-                        && call_target::share_runtime(parent.language, n.language)
+                let child = registered_target(ctx, name, &file, parent.language, |n| {
+                    matches!(
+                        n.kind,
+                        NodeKind::Component | NodeKind::Function | NodeKind::Class
+                    )
                 });
                 let Some(child) = child else { continue };
                 if child.id == parent.id {

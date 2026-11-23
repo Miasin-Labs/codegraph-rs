@@ -118,6 +118,28 @@ nvkm `init`: the parallel resolve took about 10 s; `c_fnptr` synthesis about 17 
 per-call `Regex::new` with Unicode `\w`. Cached per name (ASCII): CPU 66.0 → 48.9 s, edges identical (240,476).
 Remaining serial work: `c_fnptr` itself and the extraction store's SQLite writes (2026-10).
 
+### Synthesized targets
+
+Old-vs-new index (2026-11-23; `CODEGRAPH_MIR=0 CODEGRAPH_DEPS=0`), heuristic
+edges per `synthesizedBy`, all other edges identical:
+
+- codegraph-rs: `event-emitter` 1 → 0 (a Rust comment in `rn.rs` naming
+  `.addListener("X", handler)` linked to a Rust `handler` in a Laravel file),
+  `closure-collection` 2 → 0 (Swift text inside Rust test strings).
+- bun: `event-emitter` 222 → 120 (removed 172: 54 handlers in C++/Rust, 27
+  arrow parameters, 17 call results such as `mustCall(…)`, 74 parameters or
+  locals bound to a same-named function elsewhere; added 70, 67 of them the
+  registering file's own function, which an over-cap event hid before),
+  `fn-pointer-dispatch` 981 → 969 (a C slot bound to a JavaScript `cb`; SQLite's
+  `mem0.c` allocators, the first of three same-named statics, not the default
+  `mem1.c`), `jsx-render` 114 → 79 (Svelte/TSX children bound to another app's
+  component).
+- Vencord: `jsx-render` 366 → 336 (Discord's `Button` from `@webpack/common`
+  and locally defined `Icon`/`LinkIcon` had been bound to `src/components`).
+- foundations2 (Laravel + Vue): `jsx-render` 1069 → 1066, `vue-handler`
+  691 → 689; about 70 and 39 edges moved to the component or composable the
+  SFC imports.
+
 ## Resolution: Rust
 
 ### Rust bare names

@@ -7,11 +7,12 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::edges::{edge_meta, synthesized_edge};
-use super::source::enclosing_fn;
+use super::source::{count_newlines, enclosing_fn};
 use crate::resolution::line_index::LineStarts;
+use crate::resolution::php_classes::class_named;
 use crate::resolution::strip_comments::{CommentLang, strip_comments_for_regex};
 use crate::resolution::types::ResolutionContext;
-use crate::types::{Edge, Node, NodeKind};
+use crate::types::{Edge, Language, Node, NodeKind};
 
 static LARAVEL_DISPATCH_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\bevent\s*\(\s*new\s+\\?([A-Za-z_][\w\\]*)").expect("valid Laravel dispatch regex")
@@ -84,11 +85,10 @@ fn php_array_body(source: &str, open_index: usize) -> Option<&str> {
 }
 
 fn handle_of(ctx: &dyn ResolutionContext, class: &Node) -> Option<Node> {
-    ctx.get_nodes_in_file(&class.file_path)
+    ctx.get_nodes_in_file_named(&class.file_path, "handle")
         .into_iter()
         .find(|node| {
             node.kind == NodeKind::Method
-                && node.name == "handle"
                 && node.start_line >= class.start_line
                 && node.start_line <= class.end_line
         })
@@ -138,6 +138,7 @@ pub(super) fn laravel_event_edges(ctx: &dyn ResolutionContext) -> Vec<Edge> {
                 && let Some(relative_open) = safe[declaration.start()..].find('[')
             {
                 let open = declaration.start() + relative_open;
+                let listen_line = count_newlines(&safe[..declaration.start()]) + 1;
                 if let Some(body) = php_array_body(&safe, open) {
                     for entry in LISTEN_ENTRY_RE.captures_iter(body) {
                         let event = php_simple_name(
@@ -153,22 +154,23 @@ pub(super) fn laravel_event_edges(ctx: &dyn ResolutionContext) -> Vec<Edge> {
                             continue;
                         };
                         for listener_match in LISTEN_CLASS_RE.captures_iter(listener_body) {
-                            let listener_name = php_simple_name(
-                                listener_match
-                                    .get(1)
-                                    .or_else(|| listener_match.get(2))
-                                    .or_else(|| listener_match.get(3))
-                                    .map(|capture| capture.as_str())
-                                    .unwrap_or_default(),
-                            );
-                            let listener =
-                                ctx.get_nodes_by_name(&listener_name)
-                                    .into_iter()
-                                    .find(|node| {
-                                        node.kind == NodeKind::Class
-                                            && handle_of(ctx, node).is_some()
-                                    });
-                            if let Some(class) = listener
+                            // `X::class` as written; a quoted name is fully qualified.
+                            let written = match (
+                                listener_match.get(1),
+                                listener_match.get(2).or_else(|| listener_match.get(3)),
+                            ) {
+                                (Some(class), _) => class.as_str().to_string(),
+                                (None, Some(quoted)) => format!(
+                                    "\\{}",
+                                    quoted
+                                        .as_str()
+                                        .replace("\\\\", "\\")
+                                        .trim_start_matches('\\')
+                                ),
+                                (None, None) => continue,
+                            };
+                            if let Some(class) = class_named(&written, &file, listen_line, ctx)
+                                && class.language == Language::Php
                                 && let Some(handle) = handle_of(ctx, &class)
                             {
                                 add_listener(&mut listeners, event.clone(), handle);

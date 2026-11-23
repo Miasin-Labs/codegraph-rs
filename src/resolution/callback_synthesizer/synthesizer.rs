@@ -76,6 +76,7 @@ pub fn synthesize_callback_edges(
     ctx: &dyn ResolutionContext,
 ) -> Result<usize> {
     let languages = queries.get_distinct_file_languages()?;
+    let files = queries.get_file_languages_under("")?;
     let has = |wanted: &[&str]| wanted.iter().any(|language| languages.contains(*language));
     let js_family = ["typescript", "javascript", "tsx", "jsx"];
     let mut seen: HashSet<String> = HashSet::new();
@@ -83,7 +84,7 @@ pub fn synthesize_callback_edges(
 
     count += persist_pass(queries, field_channel_edges(queries, ctx)?, &mut seen)?;
     count += persist_pass(queries, closure_collection_edges(queries, ctx)?, &mut seen)?;
-    count += persist_pass(queries, event_emitter_edges(ctx), &mut seen)?;
+    count += persist_pass(queries, event_emitter_edges(ctx, &files), &mut seen)?;
     count += persist_pass(queries, react_render_edges(queries, ctx)?, &mut seen)?;
     count += persist_pass(queries, react_jsx_child_edges(ctx), &mut seen)?;
     if has(&["vue"]) {
@@ -133,7 +134,7 @@ pub fn synthesize_callback_edges(
         count += persist_pass(queries, go_grpc_stub_impl_edges(queries)?, &mut seen)?;
     }
     if has(&js_family) {
-        count += persist_pass(queries, rn_event_edges(ctx), &mut seen)?;
+        count += persist_pass(queries, rn_event_edges(ctx, &files), &mut seen)?;
         count += persist_pass(queries, rn_cross_platform_edges(queries)?, &mut seen)?;
     }
     // Expo Modules pairs native Swift/Kotlin implementations directly and
@@ -146,20 +147,20 @@ pub fn synthesize_callback_edges(
     if has(&["go"]) {
         count += persist_pass(
             queries,
-            gin_middleware_chain_edges(queries, ctx)?,
+            gin_middleware_chain_edges(queries, ctx, &files)?,
             &mut seen,
         )?;
     }
     if has(&js_family) {
         count += persist_pass(queries, redux_thunk_edges(queries, ctx)?, &mut seen)?;
     }
-    count += persist_pass(queries, object_registry_edges(ctx), &mut seen)?;
+    count += persist_pass(queries, object_registry_edges(ctx, &files), &mut seen)?;
     if has(&js_family) {
         count += persist_pass(queries, rtk_query_edges(queries, ctx)?, &mut seen)?;
     }
     if has(&["vue", "typescript", "javascript", "tsx", "jsx"]) {
         count += persist_pass(queries, pinia_store_edges(ctx), &mut seen)?;
-        count += persist_pass(queries, vuex_dispatch_edges(ctx), &mut seen)?;
+        count += persist_pass(queries, vuex_dispatch_edges(ctx, &files), &mut seen)?;
     }
     if has(&["ruby"]) {
         count += persist_pass(queries, sidekiq_dispatch_edges(ctx), &mut seen)?;

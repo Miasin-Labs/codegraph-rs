@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::edges::{edge_meta, synthesized_edge};
 use super::ordered::OrderedMap;
 use super::source::node_source;
+use super::targets::registered_target;
 use crate::db::QueryBuilder;
 use crate::error::Result;
 use crate::resolution::line_index::LineStarts;
@@ -120,6 +121,7 @@ pub(super) fn go_handler_ident(expr: &str) -> Option<String> {
 pub(super) fn gin_middleware_chain_edges(
     queries: &QueryBuilder,
     ctx: &dyn ResolutionContext,
+    files: &[(String, Language)],
 ) -> Result<Vec<Edge>> {
     // 1. Find the chain dispatcher(s): a Go method that invokes a `handlers` slice by index.
     let mut dispatchers: Vec<Node> = Vec::new();
@@ -141,12 +143,14 @@ pub(super) fn gin_middleware_chain_edges(
     // 2. Collect handler identifiers registered via gin registration calls
     //    (.Use / .GET / … / .Handle). String args (paths/methods) and inline
     //    closures are dropped by goHandlerIdent; the rest are HandlerFuncs.
-    let mut registered: OrderedMap<String> = OrderedMap::new(); // name → registeredAt (file:line)
-    for file in ctx.get_all_files() {
-        if !file.ends_with(".go") {
+    // name as written (`users.List`) → its node, with the first
+    // registration site (file:line).
+    let mut handlers: OrderedMap<(Node, String, String)> = OrderedMap::new();
+    for (file, language) in files {
+        if *language != Language::Go {
             continue;
         }
-        let Some(content) = ctx.read_file_arc(&file) else {
+        let Some(content) = ctx.read_file_arc(file) else {
             continue;
         };
         if content.is_empty() || !GIN_REG_RE.is_match(&content) {
@@ -161,15 +165,34 @@ pub(super) fn gin_middleware_chain_edges(
             };
             let line = line_starts.line_of(m.start());
             for arg in go_split_args(arg_str) {
-                if let Some(name) = go_handler_ident(&arg)
-                    && !registered.contains_key(&name)
-                {
-                    registered.set(&name, format!("{}:{}", file, line));
+                let Some(name) = go_handler_ident(&arg) else {
+                    continue;
+                };
+                // `pkg.Handler` keeps its package for the file's imports.
+                let written = arg
+                    .trim()
+                    .trim_end_matches("()")
+                    .rsplit_once('.')
+                    .map(|(qualifier, _)| qualifier.trim())
+                    .filter(|qualifier| {
+                        qualifier
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    })
+                    .map_or_else(|| name.clone(), |package| format!("{package}.{name}"));
+                let Some(handler) = registered_target(ctx, &written, file, Language::Go, |n| {
+                    n.kind == NodeKind::Function || n.kind == NodeKind::Method
+                }) else {
+                    continue;
+                };
+                if !handlers.contains_key(&handler.id) {
+                    let id = handler.id.clone();
+                    handlers.set(&id, (handler, name, format!("{}:{}", file, line)));
                 }
             }
         }
     }
-    if registered.is_empty() {
+    if handlers.is_empty() {
         return Ok(Vec::new());
     }
 
@@ -178,15 +201,10 @@ pub(super) fn gin_middleware_chain_edges(
     let mut seen: HashSet<String> = HashSet::new();
     for disp in &dispatchers {
         let mut added = 0usize;
-        for (name, registered_at) in registered.iter() {
+        for (_, (handler, name, registered_at)) in handlers.iter() {
             if added >= MAX_CALLBACKS_PER_CHANNEL {
                 break;
             }
-            let handler = ctx.get_nodes_by_name(name).into_iter().find(|n| {
-                (n.kind == NodeKind::Function || n.kind == NodeKind::Method)
-                    && n.language == Language::Go
-            });
-            let Some(handler) = handler else { continue };
             if handler.id == disp.id {
                 continue;
             }
@@ -200,7 +218,7 @@ pub(super) fn gin_middleware_chain_edges(
                 Some(disp.start_line),
                 edge_meta(vec![
                     ("synthesizedBy", Value::from("gin-middleware-chain")),
-                    ("via", Value::from(name)),
+                    ("via", Value::from(name.as_str())),
                     ("registeredAt", Value::from(registered_at.as_str())),
                 ]),
             ));
