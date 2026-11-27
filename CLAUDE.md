@@ -224,6 +224,11 @@ Detail: docs/architecture/resolution.md.
   pick and no guess for a standard-library method name (generated lists,
   `tests/library_method_names.rs`); `this.m()`/`self.m()` resolve on the class
   lineage (`receiver/own.rs`). Evidence: docs/evidence.md#name-guesses.
+- **A Python bare call `f()` resolves to a definition its file can reach**
+  (`python_scope.rs`, applied in `bare_call_reaches`): its own file, an import of
+  `f`, a wildcard import, through up to 3 re-importing modules; a namesake in a
+  file it never imports is no target however near it sits. Evidence:
+  docs/evidence.md#python-bare-calls.
 - **`new X(…).m()` resolves to `X::m`** (`name_matcher/constructed.rs`) or to
   nothing. Evidence: docs/evidence.md#constructed-receivers.
 - **Per-file facts are derived once per file** (`get_file_derived`, the

@@ -48,6 +48,8 @@ mod integration;
 mod jvm;
 #[path = "resolution_test/progress.rs"]
 mod progress;
+#[path = "resolution_test/python_scope.rs"]
+mod python_scope;
 #[path = "resolution_test/re_exports.rs"]
 mod re_exports;
 #[path = "resolution_test/receiver_parity/mod.rs"]

@@ -17,6 +17,7 @@ pub mod name_matcher;
 pub mod path_aliases;
 pub(crate) mod php_classes;
 pub(crate) mod php_functions;
+pub(crate) mod python_scope;
 mod python_super;
 pub mod resolver;
 pub mod rust_deps;
