@@ -59,7 +59,8 @@ pub struct InitOptions<'a> {
 pub struct IndexOptions<'a> {
     /// Progress callback
     pub on_progress: Option<&'a dyn Fn(&IndexProgress)>,
-    /// Abort flag for cancellation (`true` = aborted)
+    /// Abort flag for cancellation (`true` = aborted). A full index polls it per
+    /// batch; a sync polls it during its read-only scan, before any write.
     pub signal: Option<&'a AtomicBool>,
     /// Enable verbose logging (worker lifecycle, memory, timeouts)
     pub verbose: bool,
@@ -155,6 +156,7 @@ fn lock_failure_index_result() -> IndexResult {
 /// acquired: a real empty sync always has `files_checked > 0`.
 fn lock_failure_sync_result() -> SyncResult {
     SyncResult {
+        aborted: false,
         files_checked: 0,
         files_added: 0,
         files_modified: 0,
@@ -603,7 +605,12 @@ impl CodeGraph {
 
     async fn sync_locked(&self, options: &IndexOptions<'_>) -> Result<SyncResult> {
         let orchestrator = self.orchestrator();
-        let result = orchestrator.sync(options.on_progress).await?;
+        let result = orchestrator
+            .sync(options.on_progress, options.signal)
+            .await?;
+        if result.aborted {
+            return Ok(result);
+        }
 
         let touched =
             result.files_added > 0 || result.files_modified > 0 || result.files_removed > 0;

@@ -149,7 +149,11 @@ cargo test --workspace
   check of the SQL. Rows stop at `--limit` (`truncated`) or the deadline
   (`timedOut`, with the rows read so far); a watchdog interrupts the statement.
 - **The CLI syncs before it reads** (`index/query.rs::sync_first`) when the
-  checkout owns the index; `--no-sync` reads it as it is.
+  checkout owns the index, within `--timeout`. Only the read-only scan polls the
+  abort signal (`SyncResult.aborted`): a sync stopped there writes nothing and
+  the query reads the index as it is. Parse and store are not interruptible (a
+  stop between files would leave references unresolved). `--no-sync` reads it
+  as it is.
 - **Compiler rows say whether they are current**: the MIR and LLVM views
   compare the store's file hash with the file on disk (`current`); `flow()`
   answers a changed Rust or C/C++ file by recompiling it (CLI) or from the
