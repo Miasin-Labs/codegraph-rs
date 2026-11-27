@@ -761,3 +761,31 @@ async fn co_change_reads_the_files_that_change_together() {
         vec![vec![json!(0)]]
     );
 }
+
+/// `dependency_api` answers an empty array with no `Cargo.lock` (no locked
+/// version, no artifact) and NULL for a NULL crate; a bad arity is an error.
+#[tokio::test]
+async fn dependency_api_is_empty_without_a_lockfile() {
+    let dir = indexed_fixture().await;
+    let root = dir.path();
+    assert_eq!(
+        rows(root, "SELECT dependency_api('serde')"),
+        vec![vec![json!("[]")]]
+    );
+    assert_eq!(
+        rows(root, "SELECT dependency_api(NULL)"),
+        vec![vec![Value::Null]]
+    );
+    assert_eq!(
+        rows(
+            root,
+            "SELECT json_array_length(dependency_api('serde', 'as%'))"
+        ),
+        vec![vec![json!(0)]]
+    );
+    let arity = run(root, "SELECT dependency_api('a', 'b', 'c')").unwrap_err();
+    assert!(
+        arity.to_string().contains("dependency_api takes"),
+        "{arity}"
+    );
+}

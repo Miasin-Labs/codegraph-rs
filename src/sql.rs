@@ -27,6 +27,7 @@ use crate::mir::MirOptions;
 
 mod callgraph;
 mod co_change;
+mod dependency_api;
 
 /// The views every connection gets, over the tables of the index and the MIR
 /// store. `calls` names both ends of each call edge; `mir_bodies` and
@@ -423,6 +424,7 @@ fn open(
     register_functions(&conn, project_root, compile, deadline, in_function).map_err(setup)?;
     callgraph::register(&conn, &index, deadline, in_function).map_err(setup)?;
     co_change::register(&conn, project_root).map_err(setup)?;
+    dependency_api::register(&conn, project_root).map_err(setup)?;
     conn.execute_batch(VIEWS).map_err(setup)?;
     let mut attached = 0;
     let stores = [

@@ -98,6 +98,15 @@ impl Lock {
             .filter_map(|package| package.krate.as_ref())
             .find(|krate| krate.name == name && version.is_none_or(|v| krate.version == v))
     }
+
+    /// The locked packages called `name`, every version, in lock order.
+    pub(crate) fn packages_named(&self, name: &str) -> Vec<LockedCrate> {
+        self.packages
+            .iter()
+            .filter_map(|package| package.krate.clone())
+            .filter(|krate| krate.name == name)
+            .collect()
+    }
 }
 
 fn packages(lock: &str) -> Vec<Package> {
