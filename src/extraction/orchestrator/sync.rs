@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 use tokio_util::sync::CancellationToken;
 
@@ -12,7 +13,7 @@ use super::parse::{
     parse_batch,
 };
 use super::pipeline::ExtractionOrchestrator;
-use super::progress::{FileStats, IndexPhase, IndexProgress, SyncResult, emit};
+use super::progress::{FileStats, IndexPhase, IndexProgress, SyncResult, emit, is_aborted};
 use super::reconcile::{restore_unresolved_refs_for_removed_targets, restored_reference_names};
 use super::scan::scan_directory_with_config;
 use super::store::hash_content;
@@ -38,12 +39,18 @@ struct FileDiffResult {
 /// Compare the current filesystem against the DB's tracked file state.
 /// This is the freshness source of truth: git status is not enough because
 /// pull/checkout/merge can change files and leave a clean working tree.
+/// `None` when `signal` is raised during the walk: the diff is read-only, so
+/// nothing has been written and the caller returns with the index as it was.
 fn diff_filesystem_against_index(
     root_dir: &Path,
     queries: &QueryBuilder,
     project_config: &ProjectConfig,
-) -> Result<FileDiffResult> {
+    signal: Option<&AtomicBool>,
+) -> Result<Option<FileDiffResult>> {
     let current_files = scan_directory_with_config(root_dir, None, project_config);
+    if is_aborted(signal) {
+        return Ok(None);
+    }
     let current_set: HashSet<&str> = current_files.iter().map(|s| s.as_str()).collect();
     let tracked_files = queries.get_all_files()?;
     let tracked_map: HashMap<&str, &FileRecord> =
@@ -61,6 +68,9 @@ fn diff_filesystem_against_index(
     }
 
     for file_path in &current_files {
+        if is_aborted(signal) {
+            return Ok(None);
+        }
         let full_path = root_dir.join(file_path);
         let tracked = tracked_map.get(file_path.as_str()).copied();
         let mut current_stats: Option<FileStats> = None;
@@ -122,13 +132,13 @@ fn diff_filesystem_against_index(
         }
     }
 
-    Ok(FileDiffResult {
+    Ok(Some(FileDiffResult {
         files_checked: current_files.len(),
         added,
         modified,
         metadata_only,
         removed,
-    })
+    }))
 }
 
 impl<'a> ExtractionOrchestrator<'a> {
@@ -138,7 +148,15 @@ impl<'a> ExtractionOrchestrator<'a> {
     /// pre-filter skips unchanged files, then a content-hash compare confirms real
     /// changes. This works in non-git projects and catches committed changes from
     /// `git pull`/`checkout`/`merge`/`rebase` that `git status` cannot see.
-    pub async fn sync(&self, on_progress: Option<&dyn Fn(&IndexProgress)>) -> Result<SyncResult> {
+    ///
+    /// `signal` is polled during the read-only scan only: parse and store are
+    /// not interruptible, since a stop between files would leave references
+    /// unresolved.
+    pub async fn sync(
+        &self,
+        on_progress: Option<&dyn Fn(&IndexProgress)>,
+        signal: Option<&AtomicBool>,
+    ) -> Result<SyncResult> {
         let start_time = now_ms();
         let mut nodes_updated = 0usize;
         let mut changed_file_paths: Vec<String> = Vec::new();
@@ -156,8 +174,25 @@ impl<'a> ExtractionOrchestrator<'a> {
             },
         );
 
-        let diff =
-            diff_filesystem_against_index(&self.root_dir, self.queries, &self.project_config)?;
+        let Some(diff) = diff_filesystem_against_index(
+            &self.root_dir,
+            self.queries,
+            &self.project_config,
+            signal,
+        )?
+        else {
+            return Ok(SyncResult {
+                aborted: true,
+                files_checked: 0,
+                files_added: 0,
+                files_modified: 0,
+                files_removed: 0,
+                nodes_updated: 0,
+                duration_ms: now_ms() - start_time,
+                changed_file_paths: None,
+                changed_node_names: None,
+            });
+        };
         let files_checked = diff.files_checked;
         let files_added = diff.added.len();
         let files_modified = diff.modified.len();
@@ -259,6 +294,7 @@ impl<'a> ExtractionOrchestrator<'a> {
         }
 
         Ok(SyncResult {
+            aborted: false,
             files_checked,
             files_added,
             files_modified,

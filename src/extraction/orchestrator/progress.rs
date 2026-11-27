@@ -78,6 +78,10 @@ pub struct UnsupportedExtension {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncResult {
+    /// The abort signal stopped the read-only scan before anything was
+    /// written: the index is as it was and the counts are zero.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub aborted: bool,
     pub files_checked: usize,
     pub files_added: usize,
     pub files_modified: usize,

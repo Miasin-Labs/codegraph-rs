@@ -87,7 +87,7 @@ async fn full_indexing_tracks_file_hashes_for_incremental_updates() {
 
     fs::write(src_dir.join("main.ts"), "export const x = 2;").unwrap();
 
-    let result = orch.sync(None).await.expect("sync");
+    let result = orch.sync(None, None).await.expect("sync");
     assert_eq!(
         result.changed_file_paths,
         Some(vec!["src/main.ts".to_string()])
@@ -118,7 +118,7 @@ async fn full_indexing_syncs_and_detects_changes() {
     )
     .unwrap();
 
-    let sync_result = orch.sync(None).await.expect("sync");
+    let sync_result = orch.sync(None, None).await.expect("sync");
     assert_eq!(sync_result.files_modified, 1);
 
     let updated_nodes = queries.get_nodes_by_file("src/main.ts").unwrap();
@@ -159,7 +159,7 @@ async fn full_indexing_sync_refreshes_metadata_when_content_hash_is_unchanged() 
         "test setup failed to change mtime"
     );
 
-    let sync_result = orch.sync(None).await.expect("sync");
+    let sync_result = orch.sync(None, None).await.expect("sync");
 
     assert_eq!(sync_result.files_modified, 0);
     let after = queries
