@@ -71,13 +71,19 @@ SELECT json_extract(value, '$.a'), json_extract(value, '$.b'), json_extract(valu
 FROM json_each(co_change(5));
 -- a function's cyclomatic complexity, counted on its flow() graph
 SELECT json_extract(complexity('src/sql.rs', 'query'), '$.cyclomatic');
+-- does the pinned serde_json define a method named as_str? (names only)
+SELECT json_extract(value, '$.version'), json_extract(value, '$.cached')
+FROM json_each(dependency_api('serde_json', 'as_str'));
 ```
 
 `call_cycles()`, `call_rank([rows])`, `call_dominators(root_id[, node_id])` (one
 argument: every function the root reaches with its immediate `dominator`),
 `call_paths(from_id, to_id[, paths[, max_calls]])`, `co_change([min_together[,
 commits]])` (a commit touching more than 40 files is skipped) and
-`complexity(path, function_or_line)`.
+`complexity(path, function_or_line)`, and `dependency_api(crate[, name_pattern])`:
+the method names each locked version of a dependency defines (one row per name,
+`cached` false for a version whose artifact the dependency scan has not built;
+`%` and `_` match as in `LIKE`).
 
 Python: `codegraph_rs.query(path, sql)` runs the same queries in process
 (`python/`).

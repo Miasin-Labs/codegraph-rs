@@ -65,7 +65,7 @@ cargo test --workspace
 - **The SQL surface is the API** (`src/sql.rs`): table and column names,
   the views (`calls`, `mir_bodies`, `mir_calls`, `llvm_bodies`, `llvm_calls`,
   `llvm_units`) and the functions (`file_text`, `flow`, `mir_graph`, `complexity`,
-  `call_cycles`, `call_rank`, `call_dominators`, `call_paths`, `co_change`) are what
+  `call_cycles`, `call_rank`, `call_dominators`, `call_paths`, `co_change`, `dependency_api`) are what
   agents write queries against; renaming one breaks them. `--json` output
   (`SqlRows`) is camelCase.
 

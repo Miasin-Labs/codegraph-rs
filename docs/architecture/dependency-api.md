@@ -1,6 +1,6 @@
 # Dependency API lookup
 
-Status: design only (research item 10, first half). Nothing here is built.
+Status: the names-only step is built (`dependency_api(crate[, name_pattern])`, `src/sql/dependency_api.rs`). The typed index in the proposal below is not.
 
 ## What exists today (file:line)
 
@@ -76,3 +76,16 @@ Status: design only (research item 10, first half). Nothing here is built.
 - Macro-generated methods stay unseen (as now). Signatures are text, not types.
 - Size estimate: about 250 lines of code and tests across three modules. Over
   the budget that justified building it now, so it is left for its own change.
+
+## The names-only step (built)
+
+`dependency_api(crate[, name_pattern])` reads what the scan already stores and
+changes no format: it finds each locked version of `crate` in `Cargo.lock`
+(`Lock::packages_named`), loads its existing `codegraph-crate-api 1` artifact
+through `store::read` (`rust_deps::locked_methods`), and answers a JSON array of
+`{crate, version, name, cached}` rows. It never scans or writes: a version with no
+cached artifact is one row with a NULL name and `cached: false`. The pattern is a
+`LIKE` matcher without `ESCAPE` (`like()`, ASCII case folding), because the names
+are not in a table SQLite can match. Its limit is the one above: a name says a
+method exists at that version, not which type owns it or what it takes. The typed
+version (items 1-3) is the follow-up, and it needs the scanner bump.
