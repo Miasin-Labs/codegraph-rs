@@ -91,6 +91,16 @@ scip-python oracle, `super()` call edges: portage 0 correct / 50 wrong / 33 disp
 override) → 83 correct, 0 wrong; ipykernel 0 / 12 / 19 → 20 correct, 0 wrong; the rest stay unresolved and the
 oracle calls them external (`object`, library bases) (2026-10).
 
+### Python bare calls
+
+prime-agent's index had 92 `bash()` edges landing on a test helper in `test_bash_chmod_guard.py` and 59 on one in
+`test_bash_git_guard.py` (exact-match, 0.7: the nearest of 24 namesakes by directory), putting a test helper second
+in `call_rank()`. Every caller imports `bash` from `rlm`. With the reachability filter, on a copy of
+`prime-agent-runtime`, `skills` and `scripts` (226 Python files, 7,596 call edges, 2026-11-27): 88 edges moved
+to the right definition (`rlm/bash.py`), 9 were dropped (loop variables, parameters and a local lambda named `run`,
+`call`, `stage`, `normalize`: all wrong before), 0 right edges lost once re-imports are followed (two lost
+before: `from check_launch_env import verify_worker`, which re-imports it from `lifecycle_lib`).
+
 ### C callback synthesis
 
 nvkm `init`: the parallel resolve took about 10 s; `c_fnptr` synthesis about 17 s single-threaded, mostly a

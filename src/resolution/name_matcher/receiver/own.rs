@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 use crate::resolution::line_index::Lines;
+use crate::resolution::python_scope;
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::types::{EdgeKind, Language, Node, NodeKind, receiver_was_dropped};
 
@@ -73,6 +74,11 @@ pub(in crate::resolution::name_matcher) fn bare_call_reaches(
     context: &dyn ResolutionContext,
 ) -> bool {
     if node.kind == NodeKind::Method {
+        return false;
+    }
+    if reference.language == Language::Python
+        && !python_scope::file_reachable(node, reference, context)
+    {
         return false;
     }
     let outer = context
