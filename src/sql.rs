@@ -22,8 +22,11 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Error as SqlError, InterruptHandle};
 use serde_json::Value;
 
-use crate::flow::{FlowOptions, Level, Selector, flow};
+use crate::flow::{EXIT, FlowGraph, FlowOptions, Level, Selector, flow};
 use crate::mir::MirOptions;
+
+mod callgraph;
+mod co_change;
 
 /// The views every connection gets, over the tables of the index and the MIR
 /// store. `calls` names both ends of each call edge; `mir_bodies` and
@@ -411,6 +414,8 @@ fn open(
         |error: SqlError| SqlFailure::Sql(format!("opening the index: {}", message(&error)));
     let conn = crate::db::ro::open_read_only(&index, busy).map_err(setup)?;
     register_functions(&conn, project_root, compile, deadline, in_function).map_err(setup)?;
+    callgraph::register(&conn, &index, deadline).map_err(setup)?;
+    co_change::register(&conn, project_root).map_err(setup)?;
     conn.execute_batch(VIEWS).map_err(setup)?;
     let mut attached = 0;
     let stores = [
@@ -460,6 +465,15 @@ fn register_functions(
         let graph = flow_json(&root, compile, deadline, ctx);
         busy.store(false, Ordering::Relaxed);
         graph
+    })?;
+
+    let root = project_root.to_path_buf();
+    let busy = Arc::clone(in_function);
+    conn.create_scalar_function("complexity", 2, FunctionFlags::SQLITE_UTF8, move |ctx| {
+        busy.store(true, Ordering::Relaxed);
+        let measured = complexity_json(&root, compile, deadline, ctx);
+        busy.store(false, Ordering::Relaxed);
+        measured
     })?;
 
     // The hash of a project file as it is on disk now, in the hash the index
@@ -570,12 +584,74 @@ fn flow_json(
     if !(2..=3).contains(&ctx.len()) {
         return Err(user_error("flow(path, function_or_line[, level])".into()));
     }
+    let Some(graph) = flow_graph("flow", root, compile, deadline, ctx)? else {
+        return Ok(None);
+    };
+    serde_json::to_string(&graph)
+        .map(Some)
+        .map_err(|error| user_error(format!("flow: {error}")))
+}
+
+/// `complexity(path, function_or_line)`: the function's cyclomatic complexity
+/// (independent paths: one, plus one for every extra way out of a block)
+/// counted on the graph `flow()` answers, unwind paths left out, as JSON with
+/// the graph's `blocks`, `edges`, source `lines` and `source`. A count on
+/// rustc MIR or LLVM IR sees what the compiler branches on (a `?`, a `match`
+/// arm, a short-circuit), so it can be higher than a count of `if`s.
+fn complexity_json(
+    root: &Path,
+    compile: bool,
+    deadline: Option<Instant>,
+    ctx: &Context<'_>,
+) -> rusqlite::Result<Option<String>> {
+    let Some(graph) = flow_graph("complexity", root, compile, deadline, ctx)? else {
+        return Ok(None);
+    };
+    let blocks: Vec<_> = graph
+        .blocks
+        .iter()
+        .filter(|block| !block.cleanup && block.id != EXIT)
+        .collect();
+    let edges: usize = blocks.iter().map(|block| block.succ.len()).sum();
+    let branches: usize = blocks
+        .iter()
+        .map(|block| block.succ.len().saturating_sub(1))
+        .sum();
+    let first = blocks.iter().filter_map(|block| block.lines).map(|l| l[0]);
+    let last = blocks.iter().filter_map(|block| block.lines).map(|l| l[1]);
+    let lines = match (first.min(), last.max()) {
+        (Some(first), Some(last)) => serde_json::json!([first, last]),
+        _ => Value::Null,
+    };
+    let measured = serde_json::json!({
+        "function": graph.function,
+        "file": graph.file,
+        "line": graph.line,
+        "cyclomatic": branches + 1,
+        "blocks": blocks.len(),
+        "edges": edges,
+        "lines": lines,
+        "source": graph.source,
+    });
+    Ok(Some(measured.to_string()))
+}
+
+/// The graph `flow(path, function_or_line[, level])` names, its `file` the
+/// project-relative path; `None` for a NULL path or function. `function` is
+/// the SQL function asking, for its errors.
+fn flow_graph(
+    function: &str,
+    root: &Path,
+    compile: bool,
+    deadline: Option<Instant>,
+    ctx: &Context<'_>,
+) -> rusqlite::Result<Option<FlowGraph>> {
     let Some(relative) = ctx.get::<Option<String>>(0)? else {
         return Ok(None);
     };
     if project_file(root, &relative).is_none() {
         return Err(user_error(format!(
-            "flow: {relative} is not a path inside the project"
+            "{function}: {relative} is not a path inside the project"
         )));
     }
     let selector = match ctx.get_raw(1) {
@@ -583,9 +659,9 @@ fn flow_json(
         ValueRef::Integer(line) => line.to_string(),
         ValueRef::Text(text) => String::from_utf8_lossy(text).into_owned(),
         _ => {
-            return Err(user_error(
-                "flow: the second argument is a function name or a line number".into(),
-            ));
+            return Err(user_error(format!(
+                "{function}: the second argument is a function name or a line number"
+            )));
         }
     };
     let selector = Selector::parse(&selector);
@@ -593,8 +669,8 @@ fn flow_json(
         None | Some(ValueRef::Null) => Level::default(),
         Some(ValueRef::Text(text)) => String::from_utf8_lossy(text)
             .parse::<Level>()
-            .map_err(|error| user_error(format!("flow: {error}")))?,
-        Some(_) => return Err(user_error("flow: the level is a name".into())),
+            .map_err(|error| user_error(format!("{function}: {error}")))?,
+        Some(_) => return Err(user_error(format!("{function}: the level is a name"))),
     };
     let time_left = deadline.is_none_or(|deadline| Instant::now() < deadline);
     let mut mir = MirOptions::from_env();
@@ -607,9 +683,7 @@ fn flow_json(
     };
     // C/C++ answers from the LLVM store first; it compiles only with `refresh`.
     let mut graph = flow(root, &relative, &selector, &options)
-        .map_err(|error| user_error(format!("flow: {error}")))?;
+        .map_err(|error| user_error(format!("{function}: {error}")))?;
     graph.file = relative;
-    serde_json::to_string(&graph)
-        .map(Some)
-        .map_err(|error| user_error(format!("flow: {error}")))
+    Ok(Some(graph))
 }

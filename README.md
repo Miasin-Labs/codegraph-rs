@@ -44,9 +44,40 @@ for a call through a pointer or a virtual slot) and `llvm_units` (each
 translation unit, `ok` and its first error); `current = 0` marks a file
 changed since it was compiled. Functions: `file_text(path[, first, last])`,
 `flow(path, function_or_line[, level])` (a control-flow graph as JSON: rustc
-MIR for Rust, LLVM IR for C/C++, else the syntax graph) and `mir_graph(blob)`.
+MIR for Rust, LLVM IR for C/C++, else the syntax graph), `mir_graph(blob)`, and
+the whole-graph functions below.
 A statement stops at its row budget (`truncated`) or deadline (`timedOut`);
 nothing can be written or attached.
+
+Whole-graph functions answer what a recursive query cannot in bounded work.
+Each returns a JSON array, read with `json_each`; ids are `nodes.id`:
+
+```sql
+-- functions that call each other (cycle number, size, then the symbol)
+SELECT json_extract(value, '$.cycle'), json_extract(value, '$.name'), json_extract(value, '$.file')
+FROM json_each(call_cycles());
+-- the 20 functions most called into (PageRank over call edges)
+SELECT json_extract(value, '$.name'), json_extract(value, '$.rank') FROM json_each(call_rank(20));
+-- the 3 shortest call paths from main to resolve_all, at most 8 calls long
+SELECT json_extract(value, '$.path'), json_extract(value, '$.step'), json_extract(value, '$.name')
+FROM json_each(call_paths((SELECT id FROM nodes WHERE name = 'main'),
+                          (SELECT id FROM nodes WHERE name = 'resolve_all'), 3, 8));
+-- what every call path from main to resolve_all passes through, main first
+SELECT json_extract(value, '$.name')
+FROM json_each(call_dominators((SELECT id FROM nodes WHERE name = 'main'),
+                               (SELECT id FROM nodes WHERE name = 'resolve_all')));
+-- files that changed in the same commit at least 5 times (from git history)
+SELECT json_extract(value, '$.a'), json_extract(value, '$.b'), json_extract(value, '$.confidence')
+FROM json_each(co_change(5));
+-- a function's cyclomatic complexity, counted on its flow() graph
+SELECT json_extract(complexity('src/sql.rs', 'query'), '$.cyclomatic');
+```
+
+`call_cycles()`, `call_rank([rows])`, `call_dominators(root_id[, node_id])` (one
+argument: every function the root reaches with its immediate `dominator`),
+`call_paths(from_id, to_id[, paths[, max_calls]])`, `co_change([min_together[,
+commits]])` (a commit touching more than 40 files is skipped) and
+`complexity(path, function_or_line)`.
 
 Python: `codegraph_rs.query(path, sql)` runs the same queries in process
 (`python/`).

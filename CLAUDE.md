@@ -56,9 +56,16 @@ cargo test --workspace
 - **Build, then read.** `CodeGraph` (`src/codegraph.rs`) builds and syncs the
   index (`init`/`index_all`/`sync`); `crate::sql::query` reads it on its own
   read-only connection. Nothing reads through a `CodeGraph` instance.
+- **Whole-graph functions load the call edges once per statement** on their
+  own read-only connection (`src/sql/callgraph.rs`, `Loaded`), walk with
+  explicit stacks (a 200,000-call chain is a test), and answer a JSON array
+  for `json_each`; `call_paths` stops at its expansion budget or the
+  statement's deadline and says so (`searchStopped`). `co_change` reads `git
+  log` when it runs and stores nothing (`src/sql/co_change.rs`).
 - **The SQL surface is the API** (`src/sql.rs`): table and column names,
   the views (`calls`, `mir_bodies`, `mir_calls`, `llvm_bodies`, `llvm_calls`,
-  `llvm_units`) and the functions (`file_text`, `flow`, `mir_graph`) are what
+  `llvm_units`) and the functions (`file_text`, `flow`, `mir_graph`, `complexity`,
+  `call_cycles`, `call_rank`, `call_dominators`, `call_paths`, `co_change`) are what
   agents write queries against; renaming one breaks them. `--json` output
   (`SqlRows`) is camelCase.
 

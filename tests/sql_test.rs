@@ -471,3 +471,211 @@ async fn a_missing_layer_view_says_why() {
         "no such table: nope"
     );
 }
+
+/// The fixture plus two functions that call each other.
+async fn indexed_fixture_with_a_cycle() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write(
+        &root.join("src/util.ts"),
+        "export function helper() { return 1; }\nexport function compute() { return helper() + 2; }\n",
+    );
+    write(
+        &root.join("src/main.ts"),
+        "import { compute } from './util';\nexport function main() { return compute(); }\n",
+    );
+    write(
+        &root.join("src/loop.ts"),
+        "export function ping(n: number): number { return n ? pong(n - 1) : 0; }\nexport function pong(n: number): number { return ping(n); }\n",
+    );
+    write(
+        &root.join("src/lib.rs"),
+        "pub fn pick(x: bool) -> u32 {\n    if x { 1 } else { 2 }\n}\n",
+    );
+    let cg = CodeGraph::init_sync(root).expect("init");
+    cg.index_all(&IndexOptions::default())
+        .await
+        .expect("index_all");
+    cg.close();
+    dir
+}
+
+fn names(root: &Path, sql: &str) -> Vec<String> {
+    rows(root, sql)
+        .into_iter()
+        .map(|row| row[0].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn call_cycles_lists_the_functions_that_call_each_other() {
+    let dir = indexed_fixture_with_a_cycle().await;
+    let found = rows(
+        dir.path(),
+        "SELECT json_extract(value, '$.name'), json_extract(value, '$.cycle'), \
+         json_extract(value, '$.size'), json_extract(value, '$.file') \
+         FROM json_each(call_cycles()) ORDER BY 1",
+    );
+    assert_eq!(
+        found,
+        vec![
+            vec![json!("ping"), json!(1), json!(2), json!("src/loop.ts")],
+            vec![json!("pong"), json!(1), json!(2), json!("src/loop.ts")],
+        ]
+    );
+}
+
+#[tokio::test]
+async fn call_rank_puts_the_most_called_into_function_first() {
+    let dir = indexed_fixture().await;
+    let ranked = rows(
+        dir.path(),
+        "SELECT json_extract(value, '$.name'), json_extract(value, '$.callers'), \
+         json_extract(value, '$.rank') FROM json_each(call_rank())",
+    );
+    assert_eq!(ranked[0][0], json!("helper"));
+    assert_eq!(ranked[0][1], json!(1));
+    let total: f64 = ranked.iter().map(|row| row[2].as_f64().unwrap()).sum();
+    assert!((total - 1.0).abs() < 1e-6, "{total}");
+    let one = rows(dir.path(), "SELECT json_array_length(call_rank(1))");
+    assert_eq!(one, vec![vec![json!(1)]]);
+}
+
+#[tokio::test]
+async fn call_paths_and_call_dominators_walk_the_call_chain() {
+    let dir = indexed_fixture().await;
+    let id =
+        |name: &str| format!("(SELECT id FROM nodes WHERE name = '{name}' AND kind = 'function')");
+    let path = names(
+        dir.path(),
+        &format!(
+            "SELECT json_extract(value, '$.name') FROM json_each(call_paths({}, {})) \
+             ORDER BY json_extract(value, '$.path'), json_extract(value, '$.step')",
+            id("main"),
+            id("helper")
+        ),
+    );
+    assert_eq!(path, ["main", "compute", "helper"]);
+    let back = rows(
+        dir.path(),
+        &format!("SELECT call_paths({}, {})", id("helper"), id("main")),
+    );
+    assert_eq!(back, vec![vec![json!("[]")]]);
+    let chain = names(
+        dir.path(),
+        &format!(
+            "SELECT json_extract(value, '$.name') FROM json_each(call_dominators({}, {})) \
+             ORDER BY json_extract(value, '$.step')",
+            id("main"),
+            id("helper")
+        ),
+    );
+    assert_eq!(chain, ["main", "compute", "helper"]);
+    let tree = rows(
+        dir.path(),
+        &format!(
+            "SELECT json_extract(value, '$.name'), json_extract(value, '$.dominatorName') \
+             FROM json_each(call_dominators({})) ORDER BY 1",
+            id("main")
+        ),
+    );
+    assert_eq!(
+        tree,
+        vec![
+            vec![json!("compute"), json!("main")],
+            vec![json!("helper"), json!("compute")],
+            vec![json!("main"), Value::Null],
+        ]
+    );
+    let unknown = rows(
+        dir.path(),
+        "SELECT call_dominators('function:none'), call_paths(NULL, 'x')",
+    );
+    assert_eq!(unknown, vec![vec![json!("[]"), Value::Null]]);
+}
+
+#[tokio::test]
+async fn complexity_counts_the_branches_of_a_function() {
+    let dir = indexed_fixture().await;
+    let measured = rows(
+        dir.path(),
+        "SELECT json_extract(c, '$.cyclomatic'), json_extract(c, '$.file'), \
+         json_extract(c, '$.line') FROM (SELECT complexity('src/lib.rs', 'pick') AS c)",
+    );
+    assert_eq!(
+        measured,
+        vec![vec![json!(2), json!("src/lib.rs"), json!(1)]]
+    );
+    let outside = run(dir.path(), "SELECT complexity('../x.rs', 'pick')").unwrap_err();
+    assert!(outside.to_string().starts_with("complexity:"), "{outside}");
+}
+
+#[tokio::test]
+async fn co_change_reads_the_files_that_change_together() {
+    let dir = indexed_fixture().await;
+    let root = dir.path();
+    let git = |args: &[&str]| {
+        let output = codegraph::git_env::git()
+            .current_dir(root)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .output()
+            .expect("git");
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let no_repository = run(root, "SELECT co_change()").unwrap_err();
+    assert!(
+        no_repository.to_string().starts_with("co_change:"),
+        "{no_repository}"
+    );
+    git(&["init", "-q"]);
+    for round in 0..3 {
+        write(
+            &root.join("src/util.ts"),
+            &format!("export const a = {round};\n"),
+        );
+        write(
+            &root.join("src/main.ts"),
+            &format!("export const b = {round};\n"),
+        );
+        git(&["add", "src/util.ts", "src/main.ts"]);
+        git(&["commit", "-q", "-m", "both"]);
+    }
+    write(&root.join("src/lib.rs"), "pub fn other() {}\n");
+    git(&["add", "src/lib.rs"]);
+    git(&["commit", "-q", "-m", "one"]);
+    let pairs = rows(
+        root,
+        "SELECT json_extract(value, '$.a'), json_extract(value, '$.b'), \
+         json_extract(value, '$.together'), json_extract(value, '$.confidence') \
+         FROM json_each(co_change())",
+    );
+    assert_eq!(
+        pairs,
+        vec![vec![
+            json!("src/main.ts"),
+            json!("src/util.ts"),
+            json!(3),
+            json!(1.0)
+        ]]
+    );
+    assert_eq!(
+        rows(root, "SELECT json_array_length(co_change(4))"),
+        vec![vec![json!(0)]]
+    );
+}
