@@ -11,6 +11,7 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -380,6 +381,25 @@ impl Loaded {
     }
 }
 
+/// Marks the statement as inside a function for its body: the functions
+/// here do bounded work (or stop at the deadline themselves), so the
+/// statement's deadline waits for them to return and the row they produced
+/// is read, as with `flow()`.
+struct Held<'a>(&'a AtomicBool);
+
+impl<'a> Held<'a> {
+    fn new(flag: &'a AtomicBool) -> Self {
+        flag.store(true, Ordering::Relaxed);
+        Held(flag)
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
+
 /// An optional text argument: `Ok(None)` for NULL.
 fn text_arg(ctx: &Context<'_>, at: usize, what: &str) -> rusqlite::Result<Option<String>> {
     match ctx.get_raw(at) {
@@ -421,6 +441,7 @@ pub(super) fn register(
     conn: &Connection,
     index: &Path,
     deadline: Option<Instant>,
+    in_function: &Arc<AtomicBool>,
 ) -> rusqlite::Result<()> {
     let loaded = Arc::new(Loaded {
         index: index.to_path_buf(),
@@ -429,7 +450,9 @@ pub(super) fn register(
     let flags = FunctionFlags::SQLITE_UTF8;
 
     let source = Arc::clone(&loaded);
+    let busy = Arc::clone(in_function);
     conn.create_scalar_function("call_cycles", 0, flags, move |_| {
+        let _held = Held::new(&busy);
         let graph = source.graph()?;
         let mut rows = Vec::new();
         for (number, members) in graph.cycles().iter().enumerate() {
@@ -445,7 +468,9 @@ pub(super) fn register(
     })?;
 
     let source = Arc::clone(&loaded);
+    let busy = Arc::clone(in_function);
     conn.create_scalar_function("call_rank", -1, flags, move |ctx| {
+        let _held = Held::new(&busy);
         if ctx.len() > 1 {
             return Err(user_error("call_rank([rows])".into()));
         }
@@ -469,7 +494,9 @@ pub(super) fn register(
     })?;
 
     let source = Arc::clone(&loaded);
+    let busy = Arc::clone(in_function);
     conn.create_scalar_function("call_dominators", -1, flags, move |ctx| {
+        let _held = Held::new(&busy);
         if !(1..=2).contains(&ctx.len()) {
             return Err(user_error("call_dominators(root_id[, node_id])".into()));
         }
@@ -531,7 +558,9 @@ pub(super) fn register(
     })?;
 
     let source = loaded;
+    let busy = Arc::clone(in_function);
     conn.create_scalar_function("call_paths", -1, flags, move |ctx| {
+        let _held = Held::new(&busy);
         if !(2..=4).contains(&ctx.len()) {
             return Err(user_error(
                 "call_paths(from_id, to_id[, paths[, max_calls]])".into(),

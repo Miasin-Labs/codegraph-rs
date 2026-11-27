@@ -414,7 +414,7 @@ fn open(
         |error: SqlError| SqlFailure::Sql(format!("opening the index: {}", message(&error)));
     let conn = crate::db::ro::open_read_only(&index, busy).map_err(setup)?;
     register_functions(&conn, project_root, compile, deadline, in_function).map_err(setup)?;
-    callgraph::register(&conn, &index, deadline).map_err(setup)?;
+    callgraph::register(&conn, &index, deadline, in_function).map_err(setup)?;
     co_change::register(&conn, project_root).map_err(setup)?;
     conn.execute_batch(VIEWS).map_err(setup)?;
     let mut attached = 0;
