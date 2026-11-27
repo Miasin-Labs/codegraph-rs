@@ -64,7 +64,7 @@ cargo test --workspace
   log` when it runs and stores nothing (`src/sql/co_change.rs`).
 - **The SQL surface is the API** (`src/sql.rs`): table and column names,
   the views (`calls`, `mir_bodies`, `mir_calls`, `llvm_bodies`, `llvm_calls`,
-  `llvm_units`) and the functions (`file_text`, `flow`, `mir_graph`, `complexity`,
+  `llvm_units`, `stale_files`) and the functions (`file_text`, `file_lines`, `flow`, `mir_graph`, `complexity`,
   `call_cycles`, `call_rank`, `call_dominators`, `call_paths`, `co_change`) are what
   agents write queries against; renaming one breaks them. `--json` output
   (`SqlRows`) is camelCase.
@@ -403,7 +403,9 @@ Detail: docs/architecture/llvm.md#the-llvm-layer; evidence: docs/evidence.md#llv
   defines it (`unit_bodies`). A call's target is a join on that key, never a
   name guess: none is external (`target_path` NULL); a call through a register
   is `indirect`. Calls on cleanup (unwind) paths are not rows.
-- **Rows say whether they are current** (`files.hash` vs the disk, as the MIR
+- **`files.content_hash` and `disk_hash()` are one hash**: SHA-256 of the lossy UTF-8 bytes (`layer::hash_file`
+  and `extraction::orchestrator::store::hash_content` agree); `stale_files` compares them, so keep both on it.
+- **Rows say whether they are current** (`files.content_hash` vs the disk, as the MIR
   views); `flow()` answers a C/C++ function from the store while its file is
   current, without compiling, else compiles as above. Bump `STORE_VERSION`
   when a row's meaning changes.
