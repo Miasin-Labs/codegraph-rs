@@ -1,4 +1,10 @@
 use codegraph::SyncResult;
+use codegraph::directory::{
+    checkout_below_index_root,
+    find_nearest_codegraph_root,
+    has_local_index,
+    is_git_checkout_root,
+};
 use codegraph::utils::validate_project_path;
 
 use super::{
@@ -10,6 +16,7 @@ use super::{
     RefCell,
     UiIndexProgress,
     Write,
+    announce_seed,
     clack_intro,
     clack_log_error,
     clack_log_info,
@@ -31,6 +38,7 @@ use super::{
     resolve_index_path,
     resolve_writable_project_path,
     run_index_all,
+    seed_if_linked_worktree,
 };
 
 /// codegraph init [path]
@@ -43,7 +51,19 @@ pub(crate) async fn cmd_init(path_arg: Option<&str>, force: bool, verbose: bool)
         if !force && let Some(reason) = validate_project_path(&project_path) {
             return Err(format!("{reason}. Pass --force to override."));
         }
-        if is_initialized(&project_path) {
+        if !force
+            && !has_local_index(&project_path)
+            && let Some(ancestor) = enclosing_index(&project_path)
+        {
+            return Err(format!(
+                "{} is inside the index of {} (this checkout's own); `init` there would shadow it \
+                 for queries below it. Query from here, or run `codegraph init` at a checkout's \
+                 top level. Pass --force to create it anyway",
+                project_path.display(),
+                ancestor.display()
+            ));
+        }
+        if has_local_index(&project_path) {
             clack_log_warn(&format!(
                 "Already initialized in {}",
                 project_path.display()
@@ -74,12 +94,30 @@ pub(crate) async fn cmd_init(path_arg: Option<&str>, force: bool, verbose: bool)
     }
 }
 
+/// The index above `dir` in the same git checkout, when `dir` is not itself a checkout's top
+/// level (a main checkout, a linked worktree and a nested clone may always have their own).
+fn enclosing_index(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    if is_git_checkout_root(dir) {
+        return None;
+    }
+    let ancestor = find_nearest_codegraph_root(dir.parent()?)?;
+    if !is_initialized(&ancestor) || checkout_below_index_root(dir, &ancestor).is_some() {
+        return None;
+    }
+    Some(ancestor)
+}
+
 /// codegraph index [path]
 pub(crate) async fn cmd_index(path_arg: Option<&str>, force: bool, quiet: bool, verbose: bool) {
     // An explicit path is indexed where it is, never at an initialized
     // ancestor; a bare `index` resolves the nearest index of this checkout.
     let project_path =
         resolve_index_path(path_arg).unwrap_or_else(|m| refuse_foreign_index(&m, false));
+    // A linked worktree with no index yet is seeded from the main checkout's and synced,
+    // not indexed from scratch.
+    if path_arg.is_none_or(str::is_empty) && codegraph::sync::seed::needs_seed(&project_path) {
+        return cmd_sync(path_arg, quiet).await;
+    }
 
     let body = async {
         if !force && let Some(reason) = validate_project_path(&project_path) {
@@ -156,6 +194,9 @@ pub(crate) async fn cmd_index(path_arg: Option<&str>, force: bool, quiet: bool, 
     }
 }
 
+/// How long a command waits for another process that is seeding the same worktree.
+const SEED_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// codegraph sync [path]
 pub(crate) async fn cmd_sync(path_arg: Option<&str>, quiet: bool) {
     // A `codegraph sync` run in a nested worktree (e.g. by a git hook, which
@@ -165,6 +206,8 @@ pub(crate) async fn cmd_sync(path_arg: Option<&str>, quiet: bool) {
         resolve_writable_project_path(path_arg).unwrap_or_else(|m| refuse_foreign_index(&m, quiet));
 
     let body = async {
+        // A linked worktree with no index is seeded from the main checkout's first.
+        let seeded = seed_if_linked_worktree(&project_path, SEED_WAIT, quiet);
         if !is_initialized(&project_path) {
             if !quiet {
                 error_msg(&format!(
@@ -218,6 +261,12 @@ pub(crate) async fn cmd_sync(path_arg: Option<&str>, quiet: bool) {
         progress.into_inner().stop();
         let result = result.map_err(|e| e.to_string())?;
         report_sync(&result);
+        if let Some(main) = &seeded {
+            announce_seed(
+                main,
+                Some(result.files_added + result.files_modified + result.files_removed),
+            );
+        }
 
         super::super::layers::after_write(&project_path, changed(&result), false, false);
         cg.close();

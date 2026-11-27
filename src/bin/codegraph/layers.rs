@@ -78,6 +78,17 @@ pub(crate) fn begin_sync(
         }
         process::exit(1);
     }
+    if let Some(main) = codegraph::directory::borrowed_layer_root(&project_path) {
+        if !quiet {
+            clack_log_info(&format!(
+                "The {} layer reads the main checkout's store ({}); a worktree never compiles \
+                 (\"codegraph init\" here makes a full private index that does)",
+                layer.name,
+                main.display()
+            ));
+        }
+        return None;
+    }
     if !(layer.allowed)() {
         if !quiet {
             clack_log_info(&format!(

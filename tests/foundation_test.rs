@@ -40,10 +40,11 @@ fn should_create_gitignore_in_codegraph_directory() {
     assert!(gitignore_path.exists());
 
     let content = fs::read_to_string(&gitignore_path).unwrap();
-    // Ignore everything in .codegraph/ except this file itself, so transient
-    // files (db, locks, logs) never show up in git. (#492, #484)
-    assert!(content.contains('*'));
-    assert!(content.contains("!.gitignore"));
+    // The directory ignores everything in it, this file included, so transient
+    // files (db, locks, logs) never show up in git and an untracked
+    // `.gitignore` never blocks `git worktree remove`. (#492, #484)
+    assert!(content.lines().any(|line| line == "*"));
+    assert!(!content.contains("!.gitignore"));
 }
 
 // "should throw if already initialized"

@@ -124,7 +124,7 @@ fn build_error(error: &LookupError) -> String {
         }
     }
     match error {
-        LookupError::Off => message,
+        LookupError::Off | LookupError::Stale(_) => message,
         _ => "the crate does not build".to_string(),
     }
 }

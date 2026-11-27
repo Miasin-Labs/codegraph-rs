@@ -39,11 +39,13 @@ use output::{
     run_index_all,
 };
 use path::{
+    announce_seed,
     refuse_foreign_index,
     resolve_absolute,
     resolve_index_path,
     resolve_project_path,
     resolve_writable_project_path,
+    seed_if_linked_worktree,
 };
 
 /// Parse the command line, then run it on one multi-thread Tokio runtime.

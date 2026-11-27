@@ -148,25 +148,23 @@ mod worktree {
     }
 
     #[test]
-    fn writes_from_a_nested_worktree_never_resolve_the_main_checkout_index() {
+    fn a_nested_linked_worktree_is_its_own_project_root_for_reads_and_writes() {
         let (main_repo, worktree) = setup();
         fake_index(main_repo.path());
         let deep = worktree.join("src/deep");
         fs::create_dir_all(&deep).unwrap();
 
-        // Reads still find the main checkout's index (and warn)...
+        // The walk stops at the worktree's top level instead of finding the main
+        // checkout's index: the worktree is seeded from it (`sync::seed`), so neither
+        // reads nor writes borrow it.
         assert_eq!(
             find_nearest_codegraph_root(&deep).map(|root| real(&root)),
-            Some(real(main_repo.path()))
+            Some(real(&worktree))
         );
-        // ...writes refuse it, naming both checkouts.
-        let m = find_writable_codegraph_root(&deep).unwrap_err();
-        assert_eq!(m.worktree_root, real(&worktree));
-        assert_eq!(m.index_root, real(main_repo.path()));
-        let refusal = worktree_write_refusal(&m);
-        assert!(refusal.contains(&format!("codegraph init {}", real(&worktree).display())));
+        assert_eq!(writable(&deep), Some(real(&worktree)));
+        assert!(detect_worktree_index_mismatch(&deep, &worktree).is_none());
 
-        // Once the worktree has its own index, writes go there.
+        // An explicit index in the worktree is still its own.
         fake_index(&worktree);
         assert_eq!(writable(&deep), Some(real(&worktree)));
         // And the main checkout still resolves its own.
@@ -228,10 +226,11 @@ mod worktree {
         git(&clone, &["init", "-q"]);
         let m = find_writable_codegraph_root(&clone).unwrap_err();
         assert_eq!(m.worktree_root, real(&clone));
+        assert!(worktree_write_refusal(&m).contains("left untouched"));
     }
 
     #[test]
-    fn a_worktree_outside_the_repo_resolves_only_its_own_index() {
+    fn a_worktree_outside_the_repo_is_its_own_project_root() {
         let main_repo = committed_repo();
         fake_index(main_repo.path());
         let parent = TempDir::new().unwrap();
@@ -250,15 +249,18 @@ mod worktree {
         let src = outside.join("src");
         fs::create_dir_all(&src).unwrap();
 
-        // `git worktree add ../x`: nothing above it is the main checkout, so
-        // there is no index to borrow, for reads or writes.
-        assert_eq!(find_nearest_codegraph_root(&src), None);
-        assert_eq!(writable(&src), None);
+        // `git worktree add ../x`: nothing above it is the main checkout, and the
+        // worktree is its own project root (seeded from the main checkout's index).
+        assert_eq!(
+            find_nearest_codegraph_root(&src).map(|root| real(&root)),
+            Some(real(&outside))
+        );
+        assert_eq!(writable(&src), Some(real(&outside)));
 
-        // An index over the plain directory holding it is a workspace index
-        // that covers it (the workspace indexer walks its files too).
+        // An index over the plain directory holding it no longer covers it: a
+        // linked worktree stops the walk.
         fake_index(parent.path());
-        assert_eq!(writable(&src), Some(real(parent.path())));
+        assert_eq!(writable(&src), Some(real(&outside)));
 
         // Its own index always wins.
         fake_index(&outside);

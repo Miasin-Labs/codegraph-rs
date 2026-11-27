@@ -64,6 +64,16 @@ pub fn db_path(project_root: &Path) -> PathBuf {
     super::mir_dir(project_root).join("mir.db")
 }
 
+/// The store a read uses: the project's own, else (a seeded linked worktree) the main
+/// checkout's, which is only ever read.
+pub fn read_db_path(project_root: &Path) -> PathBuf {
+    let own = db_path(project_root);
+    if own.is_file() {
+        return own;
+    }
+    crate::directory::borrowed_layer_root(project_root).map_or(own, |main| db_path(&main))
+}
+
 /// Where a body is, without its graph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BodyRow {
@@ -142,6 +152,23 @@ impl Store {
         let root =
             std::fs::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
         Ok(Some(Store { conn, root }))
+    }
+
+    /// Open the store a read uses ([`read_db_path`]) read-only, creating and writing nothing;
+    /// `None` when there is none or an earlier version built it.
+    pub fn open_read_only(project_root: &Path) -> Option<Store> {
+        let path = read_db_path(project_root);
+        if !path.is_file() {
+            return None;
+        }
+        let conn = crate::db::ro::open_read_only(&path, std::time::Duration::from_secs(2)).ok()?;
+        let version = crate::layer::meta(&conn, "version").ok().flatten();
+        if version != Some(STORE_VERSION.to_string()) {
+            return None;
+        }
+        let root =
+            std::fs::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
+        Some(Store { conn, root })
     }
 
     pub fn meta(&self, key: &str) -> Result<Option<String>> {

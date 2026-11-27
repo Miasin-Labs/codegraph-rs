@@ -27,6 +27,13 @@ pub(super) fn flow(
         Err(candidates) => return Err(FlowError::Ambiguous(candidates)),
         Ok(None) => {}
     }
+    if crate::directory::borrowed_layer_root(project_root).is_some() {
+        let why = format!(
+            "{relative} changed in this worktree since the main checkout compiled it (a worktree \
+             never compiles)"
+        );
+        return syntax::flow(project_root, relative, selector, &why);
+    }
     if !options.refresh {
         let why = "no current graph of it in the LLVM layer (`codegraph llvm sync`), and this \
                    caller does not compile";

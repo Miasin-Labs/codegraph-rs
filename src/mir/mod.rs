@@ -62,9 +62,13 @@ pub fn off_marker(project_root: &Path) -> PathBuf {
 
 /// Whether the layer is on for the project: every project with Rust in a
 /// cargo package ([`has_cargo_manifest`]) unless `CODEGRAPH_MIR=0` or
-/// [`off_marker`] exists.
+/// [`off_marker`] exists. A linked worktree with a seeded index never builds its own store
+/// ([`crate::directory::borrowed_layer_root`]): it reads the main checkout's.
 pub fn layer_enabled(project_root: &Path) -> bool {
-    mir_layer_allowed() && !off_marker(project_root).exists() && has_cargo_manifest(project_root)
+    mir_layer_allowed()
+        && !off_marker(project_root).exists()
+        && crate::directory::borrowed_layer_root(project_root).is_none()
+        && has_cargo_manifest(project_root)
 }
 
 /// How deep below the project root [`has_cargo_manifest`] looks.

@@ -1,4 +1,8 @@
+use std::path::Path;
+use std::time::Duration;
+
 use codegraph::find_nearest_codegraph_root;
+use codegraph::sync::seed::{needs_seed, seed_worktree_index};
 use codegraph::sync::worktree::{
     WorktreeIndexMismatch,
     detect_worktree_index_mismatch,
@@ -8,6 +12,42 @@ use codegraph::sync::worktree::{
 };
 
 use super::{PathBuf, error_msg, lexical_resolve, process};
+
+/// Give a linked git worktree that has no index one, seeded from the main checkout's index
+/// ([`codegraph::sync::seed`]), waiting up to `wait` for another process that is seeding it.
+/// `Some(main)` when this call seeded it; the caller says so once its sync has run
+/// ([`announce_seed`]). Exits 1 (saying why, unless `quiet`) when the main checkout has no
+/// index to seed from. A project that is not a linked worktree, or already has an index, is
+/// left alone.
+pub(crate) fn seed_if_linked_worktree(root: &Path, wait: Duration, quiet: bool) -> Option<PathBuf> {
+    if !needs_seed(root) {
+        return None;
+    }
+    match seed_worktree_index(root, wait) {
+        Ok(main) => main,
+        Err(error) => {
+            if !quiet {
+                error_msg(&error.to_string());
+            }
+            process::exit(1);
+        }
+    }
+}
+
+/// The one stderr line a worktree's first command prints: where the index came from and how
+/// many files the sync re-read (`None`: the command did not sync).
+pub(crate) fn announce_seed(main: &Path, reread: Option<usize>) {
+    match reread {
+        Some(count) => eprintln!(
+            "codegraph: seeded this worktree's index from {} ({count} files re-read)",
+            main.display()
+        ),
+        None => eprintln!(
+            "codegraph: seeded this worktree's index from {} (not synced yet)",
+            main.display()
+        ),
+    }
+}
 
 /// Resolution for commands that READ the index: the nearest index at or above
 /// the path. One that belongs to a different git checkout (a worktree nested

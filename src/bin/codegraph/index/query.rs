@@ -10,11 +10,13 @@ use codegraph::sql::{SqlOptions, query};
 use super::{
     CodeGraph,
     IndexOptions,
+    announce_seed,
     error_msg,
     is_initialized,
     process,
     resolve_project_path,
     resolve_writable_project_path,
+    seed_if_linked_worktree,
 };
 
 /// The least time a statement gets once a sync has run, so a query that
@@ -31,6 +33,9 @@ pub(crate) async fn cmd_query(
     json: bool,
 ) {
     let project_path = resolve_project_path(path_arg);
+    let timeout = Duration::from_secs(timeout_secs);
+    // A linked worktree with no index is seeded from the main checkout's first.
+    let seeded = seed_if_linked_worktree(&project_path, timeout.max(Duration::from_secs(5)), false);
     if !is_initialized(&project_path) {
         error_msg(&format!(
             "CodeGraph not initialized in {} (run \"codegraph init\")",
@@ -38,10 +43,14 @@ pub(crate) async fn cmd_query(
         ));
         process::exit(1);
     }
-    let timeout = Duration::from_secs(timeout_secs);
     let statement_timeout = if sync {
-        sync_first(path_arg, timeout).await.unwrap_or(timeout)
+        sync_first(path_arg, timeout, seeded.as_deref())
+            .await
+            .unwrap_or(timeout)
     } else {
+        if let Some(main) = &seeded {
+            announce_seed(main, None);
+        }
         timeout
     };
     let options = SqlOptions {
@@ -73,13 +82,25 @@ pub(crate) async fn cmd_query(
 /// query reads the index as it is. A failed sync leaves the index as it was:
 /// the query still answers. Returns the statement's time when a sync or a
 /// rebuild ran, `None` when none did.
-async fn sync_first(path_arg: Option<&str>, timeout: Duration) -> Option<Duration> {
+async fn sync_first(
+    path_arg: Option<&str>,
+    timeout: Duration,
+    seeded: Option<&std::path::Path>,
+) -> Option<Duration> {
     let Ok(project_path) = resolve_writable_project_path(path_arg) else {
+        if let Some(main) = seeded {
+            announce_seed(main, None);
+        }
         return None;
     };
     let Ok(cg) = CodeGraph::open(&project_path) else {
+        if let Some(main) = seeded {
+            announce_seed(main, None);
+        }
         return None;
     };
+    // Files the sync re-read, once it has run: what the one-line seed notice counts.
+    let mut reread = None;
     let deadline = Instant::now().checked_add(timeout);
     // A sync re-reads only changed files, so an index an older extractor
     // built keeps its old rows for the rest: rebuild it from scratch. The
@@ -119,11 +140,17 @@ async fn sync_first(path_arg: Option<&str>, timeout: Duration) -> Option<Duratio
             Ok(result) if result.files_checked == 0 => {
                 eprintln!("codegraph: another process is still writing the index");
             }
-            Ok(result) => super::lifecycle::after_sync(&project_path, &result),
+            Ok(result) => {
+                reread = Some(result.files_added + result.files_modified + result.files_removed);
+                super::lifecycle::after_sync(&project_path, &result);
+            }
             Err(error) => eprintln!("codegraph: sync failed, reading the index as it is: {error}"),
         }
     }
     cg.close();
+    if let Some(main) = seeded {
+        announce_seed(main, reread);
+    }
     Some(deadline.map_or(timeout, |deadline| {
         time_after_sync(deadline, Instant::now())
     }))

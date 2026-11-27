@@ -4,6 +4,7 @@
 //! module.
 
 pub mod background;
+pub mod seed;
 pub mod worktree;
 
 pub use worktree::{

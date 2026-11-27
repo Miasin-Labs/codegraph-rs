@@ -24,6 +24,31 @@ pub(crate) fn open_read_only(db: &Path, busy: Duration) -> rusqlite::Result<Conn
     Ok(conn)
 }
 
+/// Open `db` for a snapshot, touching nothing beside it: `immutable` when no process writes
+/// it (`quiet`: the caller found no live writer) and its WAL has no frames, else as
+/// [`open_read_only`] (a live or crashed writer's WAL must be read, and reading it updates
+/// the `-shm` file's bookkeeping).
+pub(crate) fn open_read_only_quiet(
+    db: &Path,
+    busy: Duration,
+    no_live_writer: bool,
+) -> rusqlite::Result<Connection> {
+    let wal_empty = std::fs::metadata(side_file(db, "-wal")).is_ok_and(|meta| meta.len() == 0)
+        || !side_file(db, "-wal").exists();
+    if !(no_live_writer && wal_empty) {
+        return open_read_only(db, busy);
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+        | OpenFlags::SQLITE_OPEN_URI
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(
+        format!("file:{}?mode=ro&immutable=1", encode_path(db)),
+        flags,
+    )?;
+    conn.busy_timeout(busy)?;
+    Ok(conn)
+}
+
 /// Attach `db` to `conn` (opened by [`open_read_only`]) as `schema`, read
 /// the same way.
 pub(crate) fn attach_read_only(conn: &Connection, db: &Path, schema: &str) -> rusqlite::Result<()> {

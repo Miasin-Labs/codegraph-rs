@@ -428,9 +428,13 @@ fn open(
     conn.execute_batch(VIEWS).map_err(setup)?;
     let mut attached = 0;
     let stores = [
-        (crate::mir::store::db_path(project_root), "mir", MIR_VIEWS),
         (
-            crate::llvm::store::db_path(project_root),
+            crate::mir::store::read_db_path(project_root),
+            "mir",
+            MIR_VIEWS,
+        ),
+        (
+            crate::llvm::store::read_db_path(project_root),
             "llvm",
             LLVM_VIEWS,
         ),

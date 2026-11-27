@@ -53,7 +53,10 @@ pub fn off_marker(project_root: &Path) -> std::path::PathBuf {
 /// has C or C++ files and the project has a compile database or a CMake or
 /// Meson build at its root.
 pub fn layer_enabled(project_root: &Path) -> bool {
-    if !llvm_layer_allowed() || off_marker(project_root).exists() {
+    if !llvm_layer_allowed()
+        || off_marker(project_root).exists()
+        || crate::directory::borrowed_layer_root(project_root).is_some()
+    {
         return false;
     }
     if store::db_path(project_root).is_file() {

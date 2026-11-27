@@ -268,8 +268,9 @@ impl CodeGraph {
     ) -> Result<CodeGraph> {
         let resolved_root = resolve_root(project_root.as_ref());
 
-        // Check if already initialized
-        if is_initialized(&resolved_root) {
+        // Check if already initialized (this directory's own index: a linked
+        // worktree's seeded one does not count, `init` there makes a full private index)
+        if crate::directory::has_local_index(&resolved_root) {
             return Err(CodeGraphError::other(format!(
                 "CodeGraph already initialized in {}",
                 resolved_root.display()
@@ -300,8 +301,9 @@ impl CodeGraph {
     pub fn init_sync(project_root: impl AsRef<Path>) -> Result<CodeGraph> {
         let resolved_root = resolve_root(project_root.as_ref());
 
-        // Check if already initialized
-        if is_initialized(&resolved_root) {
+        // Check if already initialized (this directory's own index: a linked
+        // worktree's seeded one does not count, `init` there makes a full private index)
+        if crate::directory::has_local_index(&resolved_root) {
             return Err(CodeGraphError::other(format!(
                 "CodeGraph already initialized in {}",
                 resolved_root.display()
@@ -421,6 +423,7 @@ impl CodeGraph {
 
     /// The full index, with the file lock already held by the caller.
     async fn index_all_holding_lock(&self, options: &IndexOptions<'_>) -> Result<IndexResult> {
+        crate::directory::refresh_gitignore(&self.project_root);
         // Persist this before the first graph read/write. If the process is
         // killed during extraction, resolution, or maintenance, status can
         // distinguish the truncated database from a completed index.
@@ -604,6 +607,7 @@ impl CodeGraph {
     }
 
     async fn sync_locked(&self, options: &IndexOptions<'_>) -> Result<SyncResult> {
+        crate::directory::refresh_gitignore(&self.project_root);
         let orchestrator = self.orchestrator();
         let result = orchestrator
             .sync(options.on_progress, options.signal)

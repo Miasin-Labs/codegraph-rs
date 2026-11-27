@@ -504,8 +504,13 @@ fn combined_output(out: &Output) -> String {
     )
 }
 
+/// The directory a linked worktree's seeded index lives in: git's admin directory for it.
+fn worktree_admin_index(main: &Path, name: &str) -> PathBuf {
+    main.join(".git/worktrees").join(name).join("codegraph")
+}
+
 #[test]
-fn a_nested_worktree_never_writes_the_main_checkouts_index() {
+fn a_nested_worktree_is_seeded_and_never_writes_the_main_checkouts_index() {
     let (_dir, main) = temp_project_without_parent_index();
     write_smoke_fixture(&main);
     run_git(&main, &["init", "-q"]);
@@ -539,35 +544,37 @@ fn a_nested_worktree_never_writes_the_main_checkouts_index() {
     let contents_before = index_contents(&main);
     let listing_before = index_dir_listing(&main);
 
-    // Every write command refuses, from the worktree root and from inside it.
-    let write_commands: [(PathBuf, &[&str]); 4] = [
-        (worktree.clone(), &["index", "--force"]),
-        (worktree.clone(), &["index"]),
-        (worktree.join("src"), &["sync"]),
-        (worktree.clone(), &["sync", "src"]),
-    ];
-    for (cwd, args) in write_commands {
+    // A linked worktree is its own project: the first write command seeds its index
+    // (kept in git's admin dir) from the main checkout's and syncs it; the main
+    // checkout's index is never written. From the root and from inside it.
+    let first = run_cli(&worktree, &["index"]);
+    assert!(first.status.success(), "{}", combined_output(&first));
+    assert!(
+        String::from_utf8_lossy(&first.stderr).contains("seeded this worktree's index from")
+            && String::from_utf8_lossy(&first.stderr).contains("(1 files re-read)"),
+        "{}",
+        combined_output(&first)
+    );
+    for (cwd, args) in [
+        (worktree.join("src"), &["sync"][..]),
+        (worktree.clone(), &["sync", "src"][..]),
+        (worktree.clone(), &["sync", "--quiet"][..]),
+    ] {
         let out = run_cli(&cwd, args);
         let output = combined_output(&out);
-        assert!(!out.status.success(), "{args:?} must refuse: {output}");
+        assert!(out.status.success(), "{args:?}: {output}");
+        assert!(!output.contains("seeded"), "{args:?}: {output}");
         assert!(
-            output.contains("belongs to a different git checkout"),
-            "{args:?}: {output}"
-        );
-        assert!(
-            output.contains(&format!("codegraph init {}", worktree.display())),
+            !output.contains("different git checkout"),
             "{args:?}: {output}"
         );
     }
-    // A git hook's quiet sync refuses silently.
-    let quiet = run_cli(&worktree, &["sync", "--quiet"]);
-    assert!(!quiet.status.success());
+    let admin = worktree_admin_index(&main, "agent-x");
+    assert!(admin.join("codegraph.db").is_file());
     assert!(
-        combined_output(&quiet).is_empty(),
-        "{}",
-        combined_output(&quiet)
+        !worktree.join(".codegraph").exists(),
+        "a seeded index creates nothing in the working tree"
     );
-
     assert_eq!(
         index_dir_listing(&main),
         listing_before,
@@ -575,25 +582,21 @@ fn a_nested_worktree_never_writes_the_main_checkouts_index() {
     );
     assert_eq!(index_contents(&main), contents_before);
 
-    // Reads still work from the worktree, and say whose index they used.
+    // Reads see the worktree's own symbols and print no borrowed-index notice.
     let query = run_cli(
         &worktree,
         &[
             "query",
-            "SELECT name FROM nodes WHERE name = 'add'",
+            "SELECT name FROM nodes WHERE name = 'worktreeOnly'",
             "--json",
         ],
     );
     assert!(query.status.success(), "{}", combined_output(&query));
     let results: serde_json::Value = serde_json::from_str(stdout_str(&query).trim())
-        .expect("the notice stays off stdout, so --json still parses");
+        .expect("notices stay off stdout, so --json still parses");
+    assert_eq!(results["rows"].as_array().map(Vec::len), Some(1));
     assert!(
-        results["rows"]
-            .as_array()
-            .is_some_and(|rows| !rows.is_empty())
-    );
-    assert!(
-        String::from_utf8_lossy(&query.stderr).contains("different git checkout"),
+        !String::from_utf8_lossy(&query.stderr).contains("different git checkout"),
         "{}",
         combined_output(&query)
     );
@@ -602,7 +605,8 @@ fn a_nested_worktree_never_writes_the_main_checkouts_index() {
     let sync = run_cli(&main.join("src"), &["sync"]);
     assert!(sync.status.success(), "{}", combined_output(&sync));
 
-    // `codegraph init` gives the worktree its own index; writes then go there.
+    // `codegraph init` in the worktree still makes a full private index in its own
+    // `.codegraph/`; it is used from then on.
     let init = run_cli(&worktree, &["init"]);
     assert!(init.status.success(), "{}", combined_output(&init));
     let index = run_cli(&worktree.join("src"), &["index", "--force"]);

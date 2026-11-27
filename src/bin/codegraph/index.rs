@@ -9,6 +9,7 @@ use super::{
     RefCell,
     UiIndexProgress,
     Write,
+    announce_seed,
     clack_intro,
     clack_log_error,
     clack_log_info,
@@ -31,6 +32,7 @@ use super::{
     resolve_project_path,
     resolve_writable_project_path,
     run_index_all,
+    seed_if_linked_worktree,
 };
 
 mod lifecycle;

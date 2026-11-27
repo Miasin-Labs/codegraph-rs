@@ -72,6 +72,16 @@ pub fn db_path(project_root: &Path) -> PathBuf {
     super::llvm_dir(project_root).join("llvm.db")
 }
 
+/// The store a read uses: the project's own, else (a seeded linked worktree) the main
+/// checkout's, which is only ever read.
+pub fn read_db_path(project_root: &Path) -> PathBuf {
+    let own = db_path(project_root);
+    if own.is_file() {
+        return own;
+    }
+    crate::directory::borrowed_layer_root(project_root).map_or(own, |main| db_path(&main))
+}
+
 fn db_error(error: rusqlite::Error) -> CodeGraphError {
     CodeGraphError::other(format!("llvm store: {error}"))
 }
@@ -157,7 +167,7 @@ impl Store {
 
     /// Open the project's store for reading, creating nothing; `None` when it does not exist.
     pub fn open_read_only(project_root: &Path) -> Option<Store> {
-        let path = db_path(project_root);
+        let path = read_db_path(project_root);
         if !path.is_file() {
             return None;
         }

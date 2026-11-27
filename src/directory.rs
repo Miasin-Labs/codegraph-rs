@@ -65,14 +65,99 @@ pub fn is_codegraph_data_dir(name: &str) -> bool {
 }
 
 const GITIGNORE_CONTENT: &str = "# CodeGraph data files — local to each machine, not for committing.\n\
+# This directory ignores everything in it, itself included, so the database,\n\
+# locks and logs never show up in git and never block `git worktree remove`.\n\
+*\n";
+
+/// The template an earlier version wrote. It ended in `!.gitignore`, which left the
+/// file itself untracked (and `git worktree remove` refusing the worktree).
+const OLD_GITIGNORE_CONTENT: &str = "# CodeGraph data files — local to each machine, not for committing.\n\
 # Ignore everything in .codegraph/ except this file itself, so transient\n\
 # files (the database, locks, logs) never show up in git.\n\
 *\n\
 !.gitignore\n";
 
-/// Get the `.codegraph` directory path for a project.
-pub fn get_codegraph_dir(project_root: &Path) -> PathBuf {
+/// Name of the directory a linked worktree's index lives in, inside git's per-worktree
+/// admin directory.
+const WORKTREE_INDEX_DIR: &str = "codegraph";
+
+/// The project's own `.codegraph/` (`root/.codegraph`), wherever the index really is.
+pub fn local_codegraph_dir(project_root: &Path) -> PathBuf {
     project_root.join(codegraph_dir_name())
+}
+
+/// The directory that holds the project's index.
+///
+/// `root/.codegraph` when it has a `codegraph.db` (an explicit `codegraph init`, also in a
+/// worktree). Otherwise, for a LINKED git worktree, git's per-worktree admin directory
+/// (`<common .git>/worktrees/<name>/codegraph/`): git deletes it with the worktree, it never
+/// shows in `git status`, and it works the same for a worktree inside or outside the main
+/// checkout. A linked worktree that has a `root/.codegraph` directory without an index there
+/// (an `init` that did not finish) keeps using it. Any other project: `root/.codegraph`.
+pub fn get_codegraph_dir(project_root: &Path) -> PathBuf {
+    let local = local_codegraph_dir(project_root);
+    if local.join("codegraph.db").exists() {
+        return local;
+    }
+    match linked_worktree_admin_dir(project_root) {
+        Some(admin) if !is_real_dir(&local) => admin.join(WORKTREE_INDEX_DIR),
+        _ => local,
+    }
+}
+
+fn is_real_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_dir())
+}
+
+/// The git admin directory of `dir` when `dir` is the top level of a LINKED worktree
+/// (`git worktree add`): its `.git` is a file `gitdir: <admin dir>` and the admin directory
+/// holds a `commondir` file. Filesystem checks only, never a `git` process. A submodule, a
+/// clone with a separate git dir, and a worktree whose admin directory is gone are not linked
+/// worktrees.
+pub fn linked_worktree_admin_dir(dir: &Path) -> Option<PathBuf> {
+    let dot_git = dir.join(".git");
+    if !fs::metadata(&dot_git).ok()?.is_file() {
+        return None;
+    }
+    let admin = git_file_target(dir, &dot_git)?;
+    admin.join("commondir").is_file().then_some(admin)
+}
+
+/// The repository's common git directory, read from a linked worktree's admin directory's
+/// `commondir` file (a path relative to the admin directory, or absolute).
+pub fn common_dir_of(admin_dir: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(admin_dir.join("commondir")).ok()?;
+    let target = text.lines().next()?.trim();
+    (!target.is_empty()).then(|| crate::utils::lexical_resolve(admin_dir, target))
+}
+
+/// The main checkout of the repository a linked worktree belongs to: the parent of the common
+/// directory when that is a `.git` directory. `None` for a bare repository.
+pub fn main_checkout_of(admin_dir: &Path) -> Option<PathBuf> {
+    let common = common_dir_of(admin_dir)?;
+    if common.file_name()? != ".git" {
+        return None;
+    }
+    common.parent().map(Path::to_path_buf)
+}
+
+/// The main checkout whose compiler stores (MIR, LLVM) a project reads: `Some` when
+/// `project_root` is a linked worktree using an index kept in git's admin directory (a seeded
+/// index), which never builds stores of its own. `None` for every other project, an explicit
+/// `.codegraph/` in a worktree included.
+pub fn borrowed_layer_root(project_root: &Path) -> Option<PathBuf> {
+    let admin = linked_worktree_admin_dir(project_root)?;
+    if get_codegraph_dir(project_root) != admin.join(WORKTREE_INDEX_DIR) {
+        return None;
+    }
+    main_checkout_of(&admin)
+}
+
+/// Whether `project_root/.codegraph` itself holds an index (not git's admin directory).
+pub fn has_local_index(project_root: &Path) -> bool {
+    local_codegraph_dir(project_root)
+        .join("codegraph.db")
+        .exists()
 }
 
 /// Check if a project has been initialized with CodeGraph.
@@ -90,10 +175,12 @@ pub fn is_initialized(project_root: &Path) -> bool {
 /// Walks up from the given path to find a CodeGraph-initialized project,
 /// similar to how git finds `.git/` directories.
 ///
-/// The walk crosses git checkout boundaries, so from a worktree nested inside
-/// the main checkout it finds the MAIN checkout's index. That is fine for
-/// reading (with the worktree notice), never for writing: commands that write
-/// an index resolve it through
+/// The walk stops at a linked git worktree's top level (initialized or not): a
+/// linked worktree is its own project root, and its index is seeded from the
+/// main checkout's. It still crosses other checkout boundaries (a clone or a
+/// submodule nested in an indexed project), so there it finds the outer
+/// checkout's index. That is fine for reading (with the worktree notice),
+/// never for writing: commands that write an index resolve it through
 /// [`crate::sync::worktree::find_writable_codegraph_root`], which refuses an
 /// index that [`checkout_below_index_root`] says belongs to another checkout.
 pub fn find_nearest_codegraph_root(start_path: &Path) -> Option<PathBuf> {
@@ -103,6 +190,11 @@ pub fn find_nearest_codegraph_root(start_path: &Path) -> Option<PathBuf> {
     );
     loop {
         if is_initialized(&current) {
+            return Some(current);
+        }
+        // A linked worktree is its own project root: it never reads the main
+        // checkout's index, it is seeded from it (`crate::sync::seed`).
+        if linked_worktree_admin_dir(&current).is_some() {
             return Some(current);
         }
         {
@@ -227,32 +319,56 @@ pub(crate) fn real_path_lenient(path: &Path) -> PathBuf {
 
 /// Create the `.codegraph` directory structure.
 /// Note: only errors if `codegraph.db` already exists, not just if `.codegraph/` exists.
+///
+/// This always makes the project's own `.codegraph/`, also in a linked worktree
+/// (an explicit `init` there is a full private index, not a seeded one).
 pub fn create_directory(project_root: &Path) -> Result<()> {
-    let dir = get_codegraph_dir(project_root);
-    let db_path = dir.join("codegraph.db");
-
-    // Only throw if CodeGraph is actually initialized (db exists)
-    if db_path.exists() {
+    // Only throw if CodeGraph is actually initialized here (db exists)
+    if has_local_index(project_root) {
         return Err(CodeGraphError::other(format!(
             "CodeGraph already initialized in {}",
             project_root.display()
         )));
     }
 
-    ensure_data_dir(project_root)?;
+    write_data_dir(&local_codegraph_dir(project_root))?;
     Ok(())
 }
 
-/// The project's `.codegraph/`, created with its `.gitignore` (which keeps
-/// everything in it out of git) when missing.
+/// The project's index directory (`.codegraph/`, or a linked worktree's directory in git's
+/// admin directory), created when missing. A `.codegraph/` gets its `.gitignore` (which
+/// keeps everything in it out of git).
 pub fn ensure_data_dir(project_root: &Path) -> Result<PathBuf> {
     let dir = get_codegraph_dir(project_root);
-    fs::create_dir_all(&dir)?;
+    if dir == local_codegraph_dir(project_root) {
+        write_data_dir(&dir)?;
+    } else {
+        fs::create_dir_all(&dir)?;
+    }
+    Ok(dir)
+}
+
+fn write_data_dir(dir: &Path) -> Result<()> {
+    fs::create_dir_all(dir)?;
     let gitignore = dir.join(".gitignore");
     if !gitignore.exists() {
         fs::write(&gitignore, GITIGNORE_CONTENT)?;
     }
-    Ok(dir)
+    Ok(())
+}
+
+/// Rewrite a `.gitignore` that still has the template an earlier version wrote (the one that
+/// left the file itself untracked) with the current one. A file anyone edited is left alone.
+/// Called by the writes of an index (`index_all`, `sync`), never by a read.
+pub fn refresh_gitignore(project_root: &Path) {
+    let dir = get_codegraph_dir(project_root);
+    if dir != local_codegraph_dir(project_root) {
+        return;
+    }
+    let gitignore = dir.join(".gitignore");
+    if fs::read_to_string(&gitignore).is_ok_and(|text| text == OLD_GITIGNORE_CONTENT) {
+        let _ = fs::write(&gitignore, GITIGNORE_CONTENT);
+    }
 }
 
 /// Result of validating the `.codegraph` directory structure.
@@ -287,7 +403,10 @@ pub fn validate_directory(project_root: &Path) -> DirectoryValidation {
 
     // Auto-repair missing .gitignore (non-critical file)
     let gitignore = dir.join(".gitignore");
-    if !gitignore.exists() && fs::write(&gitignore, GITIGNORE_CONTENT).is_err() {
+    if dir == local_codegraph_dir(project_root)
+        && !gitignore.exists()
+        && fs::write(&gitignore, GITIGNORE_CONTENT).is_err()
+    {
         errors.push(
             ".gitignore missing in .codegraph directory and could not be created".to_string(),
         );

@@ -100,8 +100,15 @@ pub fn lookup(
 ) -> Result<BodyLookup, LookupError> {
     // A file that is recompiled on demand needs no earlier sync: its refresh
     // creates the store.
+    // A seeded linked worktree reads the main checkout's store and never compiles (no
+    // per-worktree cargo build): a file it changed answers from the syntax graph.
+    let borrowed = crate::directory::borrowed_layer_root(project_root).is_some();
+    let refresh = refresh && !borrowed;
     let create = refresh && file.is_some();
     let open = || -> Result<Store, LookupError> {
+        if borrowed {
+            return Store::open_read_only(project_root).ok_or(LookupError::Off);
+        }
         Store::open(project_root, create)
             .map_err(|error| LookupError::NotFound(error.to_string()))?
             .ok_or(LookupError::Off)
@@ -128,6 +135,11 @@ pub fn lookup(
     for path in &files {
         if is_current(&store, project_root, path) {
             continue;
+        }
+        if borrowed {
+            return Err(LookupError::Stale(format!(
+                "{path} changed in this worktree since the main checkout compiled it"
+            )));
         }
         if !refresh {
             return Err(LookupError::Stale(format!(
