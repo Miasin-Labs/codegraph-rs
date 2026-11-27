@@ -42,7 +42,11 @@ every C/C++ function the project defines, headers included), `llvm_calls`
 function it lands on, NULL for libc or a dependency, `dispatch = 'indirect'`
 for a call through a pointer or a virtual slot) and `llvm_units` (each
 translation unit, `ok` and its first error); `current = 0` marks a file
-changed since it was compiled. Functions: `file_text(path[, first, last])`,
+changed since it was compiled. `stale_files` (`path`, `reason`: `changed` when the
+disk no longer hashes to the index's `files.content_hash`, `missing` when the file
+cannot be read; `SELECT * FROM stale_files WHERE path = ?` asks whether a view is out of
+date). Functions: `file_text(path[, first, last])`, `file_lines(path[, first, last])`
+(the same lines as `N<TAB>text`, numbered as an agent's read tool prints them),
 `flow(path, function_or_line[, level])` (a control-flow graph as JSON: rustc
 MIR for Rust, LLVM IR for C/C++, else the syntax graph), `mir_graph(blob)`, and
 the whole-graph functions below.

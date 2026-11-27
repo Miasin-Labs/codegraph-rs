@@ -84,8 +84,8 @@ pub(crate) struct SyncArgs {
 pub(crate) struct QueryArgs {
     /// One read-only SQL statement (SQLite): tables nodes, edges, files,
     /// unresolved_refs; views calls, mir_bodies, mir_calls (Rust, rustc),
-    /// llvm_bodies, llvm_calls, llvm_units (C/C++, clang); functions
-    /// file_text(), flow(), mir_graph()
+    /// llvm_bodies, llvm_calls, llvm_units (C/C++, clang), stale_files; functions
+    /// file_text(), file_lines(), flow(), mir_graph()
     #[arg(value_name = "sql", allow_hyphen_values = true)]
     pub(crate) sql: String,
     /// Project path

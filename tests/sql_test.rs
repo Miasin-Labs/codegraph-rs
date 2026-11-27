@@ -167,6 +167,87 @@ async fn file_text_reads_lines_of_project_files_only() {
 }
 
 #[tokio::test]
+async fn file_lines_numbers_the_lines_of_project_files() {
+    let dir = indexed_fixture().await;
+    let root = dir.path();
+    let util = "1\texport function helper() { return 1; }\n2\texport function compute() { return helper() + 2; }";
+    assert_eq!(
+        rows(root, "SELECT file_lines('src/util.ts')"),
+        vec![vec![json!(util)]]
+    );
+    assert_eq!(
+        rows(root, "SELECT file_lines('src/util.ts', 2, 2)"),
+        vec![vec![json!(
+            "2\texport function compute() { return helper() + 2; }"
+        )]]
+    );
+    assert_eq!(
+        rows(root, "SELECT file_lines('src/util.ts', NULL, 1)"),
+        vec![vec![json!("1\texport function helper() { return 1; }")]]
+    );
+    assert_eq!(
+        rows(root, "SELECT file_lines('src/util.ts', 2, NULL)"),
+        vec![vec![json!(
+            "2\texport function compute() { return helper() + 2; }"
+        )]]
+    );
+    // A range past the last line is empty, not an error.
+    assert_eq!(
+        rows(root, "SELECT file_lines('src/util.ts', 9, 12)"),
+        vec![vec![json!("")]]
+    );
+    let refused = run(root, "SELECT file_lines('../outside.txt')")
+        .unwrap_err()
+        .to_string();
+    assert!(refused.starts_with("file_lines:"), "{refused}");
+    let refused = run(root, "SELECT file_lines('/etc/hostname')")
+        .unwrap_err()
+        .to_string();
+    assert!(refused.starts_with("file_lines:"), "{refused}");
+}
+
+#[tokio::test]
+async fn stale_files_lists_indexed_files_the_disk_no_longer_matches() {
+    let dir = indexed_fixture().await;
+    let root = dir.path();
+    // Unchanged files hash to the value the index stored: no rows.
+    assert_eq!(
+        rows(root, "SELECT path, reason FROM stale_files"),
+        Vec::<Vec<Value>>::new()
+    );
+    let original = "export function helper() { return 1; }\nexport function compute() { return helper() + 2; }\n";
+    write(
+        &root.join("src/util.ts"),
+        "export function helper() { return 2; }\n",
+    );
+    fs::remove_file(root.join("src/main.ts")).unwrap();
+    assert_eq!(
+        rows(root, "SELECT path, reason FROM stale_files ORDER BY path"),
+        vec![
+            vec![json!("src/main.ts"), json!("missing")],
+            vec![json!("src/util.ts"), json!("changed")],
+        ]
+    );
+    assert_eq!(
+        rows(
+            root,
+            "SELECT reason FROM stale_files WHERE path = 'src/util.ts'"
+        ),
+        vec![vec![json!("changed")]]
+    );
+    assert_eq!(
+        rows(root, "SELECT * FROM stale_files WHERE path = 'src/lib.rs'"),
+        Vec::<Vec<Value>>::new()
+    );
+    // Restoring the indexed bytes clears the row again.
+    write(&root.join("src/util.ts"), original);
+    assert_eq!(
+        rows(root, "SELECT path, reason FROM stale_files"),
+        vec![vec![json!("src/main.ts"), json!("missing")]]
+    );
+}
+
+#[tokio::test]
 async fn reading_creates_no_file() {
     let dir = indexed_fixture().await;
     let entries = || {
@@ -323,6 +404,7 @@ async fn file_text_and_flow_refuse_links_that_lead_out_of_the_project() {
     for sql in [
         "SELECT file_text('src/secret.txt')",
         "SELECT file_text('src/outside/secret.txt')",
+        "SELECT file_lines('src/secret.txt')",
         "SELECT flow('src/outside/lib.rs', 'leak')",
     ] {
         let refused = run(root, sql).unwrap_err();

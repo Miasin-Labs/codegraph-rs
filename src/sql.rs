@@ -4,7 +4,7 @@
 //! ([`crate::db::ro`]: it creates no file), with the MIR store attached as
 //! `mir` and the LLVM store as `llvm` when the project has them. Temporary views name what agents ask for
 //! most ([`VIEWS`]); SQL functions read what the tables only point at
-//! (`file_text`, `flow`, `mir_graph`). A statement must be one read-only
+//! (`file_text`, `file_lines`, `flow`, `mir_graph`). A statement must be one read-only
 //! statement; it stops at a row budget (`truncated`) or at its deadline
 //! (`timedOut`, with the rows read so far), and no further database can be
 //! attached. It waits for another process's write to the index (an index or
@@ -31,8 +31,15 @@ mod co_change;
 /// The views every connection gets, over the tables of the index and the MIR
 /// store. `calls` names both ends of each call edge; `mir_bodies` and
 /// `mir_calls` say whether the file on disk is unchanged since rustc
-/// compiled it (read from disk, so an index read without a sync still says).
+/// compiled it (read from disk, so an index read without a sync still says). `stale_files` lists
+/// the indexed files whose content on disk is no longer the one the index stored
+/// (`changed`), or that cannot be read (`missing`).
 const VIEWS: &str = "
+CREATE TEMP VIEW stale_files AS
+SELECT f.path,
+       CASE WHEN disk_hash(f.path) IS NULL THEN 'missing' ELSE 'changed' END AS reason
+FROM main.files f
+WHERE disk_hash(f.path) IS NOT f.content_hash;
 CREATE TEMP VIEW calls AS
 SELECT e.source AS caller_id, s.name AS caller, s.file_path AS caller_file,
        e.target AS callee_id, t.name AS callee, t.qualified_name AS callee_qualified,
@@ -459,6 +466,11 @@ fn register_functions(
     })?;
 
     let root = project_root.to_path_buf();
+    conn.create_scalar_function("file_lines", -1, FunctionFlags::SQLITE_UTF8, move |ctx| {
+        file_lines(&root, ctx)
+    })?;
+
+    let root = project_root.to_path_buf();
     let busy = Arc::clone(in_function);
     conn.create_scalar_function("flow", -1, FunctionFlags::SQLITE_UTF8, move |ctx| {
         busy.store(true, Ordering::Relaxed);
@@ -505,22 +517,72 @@ fn user_error(message: String) -> SqlError {
 /// `file_text(path[, first_line[, last_line]])`: a project file's text, the
 /// whole file or 1-based inclusive lines.
 fn file_text(root: &Path, ctx: &Context<'_>) -> rusqlite::Result<Option<String>> {
+    let Some((text, bounds)) = project_text(root, ctx, "file_text")? else {
+        return Ok(None);
+    };
+    Ok(Some(match bounds {
+        // The whole file as it is, its line endings and last newline included.
+        None => text,
+        Some(_) => selected_lines(&text, bounds)
+            .map(|(_, line)| line)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }))
+}
+
+/// `file_lines(path[, first_line[, last_line]])`: the lines `file_text` selects,
+/// each as `N<TAB>text` (the format the agents' own read tools print).
+fn file_lines(root: &Path, ctx: &Context<'_>) -> rusqlite::Result<Option<String>> {
+    let Some((text, bounds)) = project_text(root, ctx, "file_lines")? else {
+        return Ok(None);
+    };
+    Ok(Some(
+        selected_lines(&text, bounds)
+            .map(|(number, line)| format!("{number}\t{line}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    ))
+}
+
+/// The lines of `text` that `bounds` selects, numbered from 1 (every line when
+/// `bounds` is `None`).
+fn selected_lines(
+    text: &str,
+    bounds: Option<(usize, usize)>,
+) -> impl Iterator<Item = (usize, &str)> {
+    let (first, last) = bounds.unwrap_or((1, usize::MAX));
+    text.lines()
+        .enumerate()
+        .map(|(index, line)| (index + 1, line))
+        .filter(move |(number, _)| (first..=last).contains(number))
+}
+
+/// A project file's text and the inclusive line range its bounds select.
+type ProjectText = (String, Option<(usize, usize)>);
+
+/// The text of the project file `function`'s first argument names, and the
+/// inclusive line range its optional bounds select (`None` when both are NULL
+/// or absent: the whole file). A NULL bound is no bound.
+fn project_text(
+    root: &Path,
+    ctx: &Context<'_>,
+    function: &str,
+) -> rusqlite::Result<Option<ProjectText>> {
     if !(1..=3).contains(&ctx.len()) {
-        return Err(user_error(
-            "file_text(path[, first_line[, last_line]])".into(),
-        ));
+        return Err(user_error(format!(
+            "{function}(path[, first_line[, last_line]])"
+        )));
     }
     let Some(relative) = ctx.get::<Option<String>>(0)? else {
         return Ok(None);
     };
     let path = project_file(root, &relative).ok_or_else(|| {
         user_error(format!(
-            "file_text: {relative} is not a path inside the project"
+            "{function}: {relative} is not a path inside the project"
         ))
     })?;
     let text = std::fs::read_to_string(&path)
-        .map_err(|error| user_error(format!("file_text: {relative}: {error}")))?;
-    // A NULL bound is no bound: the file's first or last line.
+        .map_err(|error| user_error(format!("{function}: {relative}: {error}")))?;
     let bound = |index: usize| -> rusqlite::Result<Option<i64>> {
         if index >= ctx.len() {
             return Ok(None);
@@ -528,21 +590,16 @@ fn file_text(root: &Path, ctx: &Context<'_>) -> rusqlite::Result<Option<String>>
         match ctx.get_raw(index) {
             ValueRef::Null => Ok(None),
             ValueRef::Integer(line) => Ok(Some(line)),
-            _ => Err(user_error("file_text: line numbers are integers".into())),
+            _ => Err(user_error(format!("{function}: line numbers are integers"))),
         }
     };
     let (first, last) = (bound(1)?, bound(2)?);
     if first.is_none() && last.is_none() {
-        return Ok(Some(text));
+        return Ok(Some((text, None)));
     }
     let first = first.unwrap_or(1).max(1) as usize;
     let last = last.map_or(usize::MAX, |last| last.max(0) as usize);
-    let lines: Vec<&str> = text
-        .lines()
-        .skip(first - 1)
-        .take(last.saturating_sub(first - 1))
-        .collect();
-    Ok(Some(lines.join("\n")))
+    Ok(Some((text, Some((first, last)))))
 }
 
 /// `relative` under `root`, when it names a path inside it: no `..`, no
