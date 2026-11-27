@@ -18,6 +18,23 @@ codegraph query "<SQL>"      # one read-only statement; syncs the index first
                              # (--json, --limit N, --timeout S, --no-sync, -p PATH)
 ```
 
+### Git worktrees
+
+A linked git worktree (`git worktree add`, nested in the checkout or not) needs no
+`codegraph init`. Its first `query`, `sync` or bare `index` seeds an index from the main
+checkout's (SQLite's online backup, so the main index is only read), then syncs: only the
+files whose content differs are re-read (a worktree of a 120,000-line repository with three
+changed files: a copy and three files, not a full index). The index lives in git's
+per-worktree admin directory (`<repo>/.git/worktrees/<name>/codegraph/`), so nothing appears
+in `git status` and `git worktree remove` deletes it with the worktree. Results describe the
+worktree's own files: a function added there is found at its real line, a deleted file has no
+symbols, `file_text` reads the worktree. A worktree never compiles: the MIR and LLVM views
+read the main checkout's stores (`current = 0` for a file the worktree changed), and
+`flow()` of a changed file answers the syntax graph, its `source` saying so. If the main
+checkout has no index there is nothing to seed from: run `codegraph init` there. `codegraph
+init` in a worktree still builds a full private `.codegraph/` (with its own compiler
+layers) that is used instead.
+
 ```sql
 -- who calls resolve_all
 SELECT caller, caller_file, line FROM calls WHERE callee = 'resolve_all';

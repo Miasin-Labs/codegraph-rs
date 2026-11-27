@@ -19,7 +19,10 @@ pub(crate) struct Cli {
 
 #[derive(Subcommand)]
 pub(crate) enum Commands {
-    /// Initialize CodeGraph in a project directory and build the initial index
+    /// Initialize CodeGraph in a project directory and build the initial index.
+    /// A linked git worktree needs no init (its first command seeds an index
+    /// from the main checkout's); init there builds a full private
+    /// .codegraph/ instead
     Init(InitArgs),
     /// Index all files in the project
     Index(IndexArgs),

@@ -138,9 +138,14 @@ cargo test --workspace
   `src/db/migrations.rs`). A schema change must bump `schema_versions`, add an
   idempotent migration, treat new columns as nullable (backfill on re-index),
   and update the count/size pin tests (`tests/db_test.rs`).
-- **Never write another checkout's `.codegraph/`.** A nested worktree finds
-  the main checkout's index walking up; `sync` and a bare `index` refuse it
-  (`path::resolve_writable_project_path`), `query` reads it without syncing.
+- **Never write another checkout's `.codegraph/`.** A linked git worktree is its
+  own project: its index is seeded from the main checkout's by an online backup
+  (read-only on the main index) into git's admin dir for the worktree
+  (`directory::get_codegraph_dir`, `sync::seed`; `init` there still makes a private
+  `.codegraph/`), and only a clone or directory nested in an indexed checkout still
+  borrows one: `sync`/bare `index` refuse it (`path::resolve_writable_project_path`),
+  `query` reads it without syncing. A seeded index never builds compiler stores: it
+  attaches the main checkout's read-only. Detail: docs/architecture/sync.md.
 
 ## Query (`codegraph query`)
 
@@ -157,7 +162,8 @@ cargo test --workspace
 - **Compiler rows say whether they are current**: the MIR and LLVM views
   compare the store's file hash with the file on disk (`current`); `flow()`
   answers a changed Rust or C/C++ file by recompiling it (CLI) or from the
-  syntax graph (`compile: false`, the Python binding).
+  syntax graph (`compile: false`, the Python binding; a seeded worktree never
+  compiles, a changed file answers the syntax graph saying why).
 
 ## Indexing and sync
 
@@ -355,7 +361,8 @@ Detail: docs/architecture/mir-layer.md; evidence: docs/evidence.md#mir-layer.
   `librustc_driver` file, not `rustc -vV`).
 - **On for every cargo project**: `init`/`index`/`sync` (and the sync before a
   `query`) start a detached hidden `codegraph mir sync` (`mir::layer_enabled`).
-  A `.codegraph/mir.off` file or `CODEGRAPH_MIR=0` turns it off.
+  A `.codegraph/mir.off` file or `CODEGRAPH_MIR=0` turns it off. A seeded linked
+  worktree never starts it (`directory::borrowed_layer_root`).
 
 - **The driver states what the source view needs** (`mir-driver/main.rs`,
   `facts: 1`): drop-flag switches, desugarings (`?`, `for`, `.await`), a

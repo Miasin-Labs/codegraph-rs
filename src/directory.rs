@@ -555,10 +555,10 @@ mod tests {
         )
         .unwrap();
 
-        // The read walk still finds the main checkout's index...
+        // The walk stops at the linked worktree (its index is seeded from the main
+        // checkout's), but the worktree is still the checkout that sits between.
         let found = find_nearest_codegraph_root(&worktree.join("src/deep")).unwrap();
-        assert_eq!(real(&found), real(&main));
-        // ...but it is the worktree's checkout that sits between.
+        assert_eq!(real(&found), real(&worktree));
         for start in [
             worktree.clone(),
             worktree.join("src/deep"),
@@ -644,5 +644,95 @@ mod tests {
             checkout_below_index_root(&repo.join("src"), &workspace),
             None
         );
+    }
+
+    #[test]
+    fn a_linked_worktree_resolves_its_admin_dir_and_main_checkout_through_a_relative_commondir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = tmp.path().join("main");
+        // git writes a RELATIVE commondir ("../..") and, for a worktree made with relative
+        // paths, a relative gitdir too.
+        fake_repo(&main, &["wt"]);
+        let admin = main.join(".git/worktrees/wt");
+        let nested = main.join(".claude/worktrees/wt");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join(".git"), "gitdir: ../../../.git/worktrees/wt\n").unwrap();
+        let outside = tmp.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(
+            outside.join(".git"),
+            format!("gitdir: {}\n", admin.display()),
+        )
+        .unwrap();
+
+        for worktree in [&nested, &outside] {
+            let found = linked_worktree_admin_dir(worktree).unwrap();
+            assert_eq!(real(&found), real(&admin), "{}", worktree.display());
+            assert_eq!(
+                real(&common_dir_of(&found).unwrap()),
+                real(&main.join(".git"))
+            );
+            assert_eq!(real(&main_checkout_of(&found).unwrap()), real(&main));
+            // No index anywhere: the index directory is git's admin dir for the worktree.
+            assert_eq!(get_codegraph_dir(worktree), found.join("codegraph"));
+            assert_eq!(
+                borrowed_layer_root(worktree).map(|root| real(&root)),
+                Some(real(&main))
+            );
+            // An explicit index (or a started init) in the worktree wins and borrows nothing.
+            let local = worktree.join(".codegraph");
+            fs::create_dir_all(&local).unwrap();
+            assert_eq!(get_codegraph_dir(worktree), local);
+            assert!(borrowed_layer_root(worktree).is_none());
+            fs::remove_dir_all(&local).unwrap();
+        }
+
+        // The main checkout, a submodule and a plain directory are not linked worktrees.
+        assert_eq!(linked_worktree_admin_dir(&main), None);
+        assert_eq!(get_codegraph_dir(&main), main.join(".codegraph"));
+        assert_eq!(linked_worktree_admin_dir(tmp.path()), None);
+        let submodule = main.join("vendor/lib");
+        fs::create_dir_all(main.join(".git/modules/lib")).unwrap();
+        fs::create_dir_all(&submodule).unwrap();
+        fs::write(submodule.join(".git"), "gitdir: ../../.git/modules/lib\n").unwrap();
+        assert_eq!(linked_worktree_admin_dir(&submodule), None);
+        // A bare repository has no main checkout.
+        let bare_admin = tmp.path().join("bare.git/worktrees/w");
+        fs::create_dir_all(&bare_admin).unwrap();
+        fs::write(bare_admin.join("commondir"), "../..\n").unwrap();
+        assert_eq!(main_checkout_of(&bare_admin), None);
+    }
+
+    #[test]
+    fn the_walk_up_stops_at_a_linked_worktree_even_without_an_index() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = tmp.path().join("main");
+        fake_repo(&main, &["wt"]);
+        fake_index(&main);
+        let worktree = main.join(".claude/worktrees/wt");
+        fs::create_dir_all(worktree.join("src/deep")).unwrap();
+        fs::write(
+            worktree.join(".git"),
+            "gitdir: ../../../.git/worktrees/wt\n",
+        )
+        .unwrap();
+        let found = find_nearest_codegraph_root(&worktree.join("src/deep")).unwrap();
+        assert_eq!(real(&found), real(&worktree));
+        assert!(!is_initialized(&worktree));
+    }
+
+    #[test]
+    fn an_old_gitignore_template_is_replaced_and_an_edited_one_is_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        create_directory(tmp.path()).unwrap();
+        let gitignore = get_codegraph_dir(tmp.path()).join(".gitignore");
+        assert_eq!(fs::read_to_string(&gitignore).unwrap(), GITIGNORE_CONTENT);
+        assert!(!GITIGNORE_CONTENT.contains("!.gitignore"));
+        fs::write(&gitignore, OLD_GITIGNORE_CONTENT).unwrap();
+        refresh_gitignore(tmp.path());
+        assert_eq!(fs::read_to_string(&gitignore).unwrap(), GITIGNORE_CONTENT);
+        fs::write(&gitignore, "*\n!keep\n").unwrap();
+        refresh_gitignore(tmp.path());
+        assert_eq!(fs::read_to_string(&gitignore).unwrap(), "*\n!keep\n");
     }
 }
