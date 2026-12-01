@@ -43,7 +43,7 @@ cargo build --workspace
 cargo test --workspace
 ```
 
-- Format with **rustc-master**: `cargo +rustc-master fmt --all` (shaped by repo
+- Format with the default toolchain (`rustc-rdr-main`): `cargo fmt --all` (shaped by repo
   `rustfmt.toml` + global `~/.rustfmt.toml`).
 - For fast local iteration: `cargo test -p codegraph-rs --lib`,
   `cargo test --test <file>`, `cargo build --bin codegraph`.

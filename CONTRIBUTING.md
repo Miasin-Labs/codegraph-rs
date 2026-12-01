@@ -29,7 +29,7 @@ cargo build --workspace
 cargo test --workspace
 ```
 
-- Format with rustc-master: `cargo +rustc-master fmt --all`.
+- Format with the default toolchain: `cargo fmt --all`.
 - Faster local loops: `cargo test -p codegraph-rs --lib`,
   `cargo test --test <file>`, `cargo build --bin codegraph`.
 - Tests use real files (`tempfile`), real SQLite and spawned binaries. Do not
