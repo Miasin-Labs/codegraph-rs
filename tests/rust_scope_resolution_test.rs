@@ -1268,3 +1268,40 @@ async fn rust_paths_and_calls_stay_out_of_other_crates_and_c() {
         "{edges:#?}"
     );
 }
+
+/// rustc's `use rustc_hir as hir;` then `hir::…`: a crate of the workspace under another name.
+#[tokio::test(flavor = "current_thread")]
+async fn a_crate_used_under_another_name_resolves_its_paths() {
+    let (_dir, edges) = index_crate(&[
+        ("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n"),
+        (
+            "a/Cargo.toml",
+            "[package]\nname = \"a\"\nversion = \"0.0.0\"\nedition = \"2021\"\n",
+        ),
+        (
+            "a/src/lib.rs",
+            "mod hir;\npub use hir::*;\n\
+             pub mod ty {\n    pub struct Instance;\n    impl Instance {\n        \
+             pub fn new() -> Instance { Instance }\n    }\n    pub fn helper() {}\n}\n",
+        ),
+        ("a/src/hir.rs", "pub enum ExprKind {\n    Block(u8),\n}\n"),
+        (
+            "b/Cargo.toml",
+            "[package]\nname = \"b\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\na = { path = \"../a\" }\n",
+        ),
+        (
+            "b/src/lib.rs",
+            "use a as aa;\n\npub fn go() {\n    aa::ty::Instance::new();\n    aa::ty::helper();\n    \
+             aa::ExprKind::Block(1);\n}\n",
+        ),
+    ])
+    .await;
+    for expected in [
+        "go -calls-> Instance::new @a/src/lib.rs",
+        "go -calls-> ty::helper @a/src/lib.rs",
+        "go -calls-> ExprKind::Block @a/src/hir.rs",
+    ] {
+        assert!(has(&edges, expected), "missing {expected}: {edges:#?}");
+    }
+}

@@ -204,6 +204,25 @@ impl SnapshotContext {
         &self,
         reference: &UnresolvedRef,
     ) -> bool {
+        // A Rust path whose first segment a `use` binds (`use rustc_hir as hir;` then
+        // `hir::…`), at file or fn level: the module tree decides what it names.
+        if reference.language == Language::Rust
+            && let Some((head, _)) = reference.reference_name.split_once("::")
+        {
+            let binds =
+                |leaf: &crate::resolution::name_matcher::UseLeaf| leaf.bound_name() == Some(head);
+            if self
+                .get_rust_use_leaves(&reference.file_path)
+                .iter()
+                .any(|entry| binds(&entry.leaf))
+                || self
+                    .get_rust_fn_local_uses(&reference.file_path)
+                    .iter()
+                    .any(|local| binds(&local.leaf))
+            {
+                return true;
+            }
+        }
         let imports = self.get_import_mappings(&reference.file_path, reference.language);
         if imports.is_empty() {
             return false;

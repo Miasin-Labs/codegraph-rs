@@ -146,7 +146,17 @@ pub(super) fn match_resolved_type_path(
         return None;
     }
     let ty = resolve_type(owner, &reference.file_path, reference, context);
-    // (`Kind::Leaf(..)` constructs a variant: no method of the type.)
+    // `Kind::Leaf(..)` constructs a variant: the enum's, where the path placed it.
+    if method.starts_with(|c: char| c.is_ascii_uppercase())
+        && let Some(variant) = ty.variant(method, context)
+    {
+        return Some(Some(ResolvedRef {
+            original: reference.clone(),
+            target_node_id: variant.id,
+            confidence: 0.95,
+            resolved_by: ResolvedBy::QualifiedName,
+        }));
+    }
     let associated_fn = reference.reference_kind == EdgeKind::Calls
         && method.starts_with(|c: char| c.is_ascii_lowercase() || c == '_');
     let confidence = if ty.external_crate().is_some() {

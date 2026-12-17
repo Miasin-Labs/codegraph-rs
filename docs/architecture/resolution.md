@@ -198,7 +198,11 @@ as in Cargo, a `path = ".."` dependency inside the project is a member (rust-lan
 `compiler/rustc`), followed transitively, mapped by package and `[lib]` name. **A `use` path may
 end at an enum** (`module_tree.rs::enum_variant`): `pub(super) use crate::x::Policy::{Allow,
 Error}` binds the variants, through globs too (`use super::prelude::*`), and a variant the module
-tree bound is in scope for a bare call.
+tree bound is in scope for a bare call. **A crate `use`d under another name binds its root** (`use rustc_hir as hir;`
+then `hir::def::DefKind`, `module_tree.rs`); the resolver's prefilter lets a Rust path through
+when a `use` of its file binds the first segment (`snapshot/policy.rs::matches_any_import`). A variant reached through a type path
+(`hir::ExprKind::Block(..)`) is the variant of the enum the path resolves to
+(`rust_method::match_resolved_type_path`, `RustType::variant`).
 
 **Rust module paths resolve by walking the module tree**
 (`name_matcher/rust_path/`): `crate::`/`self::`/`super::` from the caller's

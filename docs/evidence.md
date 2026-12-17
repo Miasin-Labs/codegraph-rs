@@ -339,6 +339,14 @@ edges right. monica `User::is_account_administrator`: all 9 app-code sites (4 re
   differs in 3 edges, all corrections. rust-lang/rust: `compiler/` calls into `tests/` 146 →
   27, `compiler/` calls 116,440 → 116,561, full index 829 s.
 
+- Then (`EXTRACTION_VERSION` 52): a crate `use`d under another name (`use rustc_hir as hir;`)
+  binds its root module, the prefilter lets such paths through (it had dropped them as naming
+  nothing), and a variant reached through a type path is the enum's (`hir::ExprKind::Block`
+  through `pub use hir::*;`). rust-lang/rust: `compiler/` calls 116,561 → 118,824, unresolved
+  `hir::…` calls 353 → 24 (left: `ItemLocalId` and other macro-generated items), fixture edges
+  still 27. The full index time of that run (1,175 s) was taken beside other compiles at load
+  24 and is not a measurement.
+
 ## SCIP layer
 
 - codegraph-rs (2026-12-17, rust-analyzer 1.102.0-dev): `rust-analyzer scip .` 37.8 s,
@@ -358,6 +366,11 @@ edges right. monica `User::is_account_administrator`: all 9 app-code sites (4 re
   recursions over nested syntax or text without `ensure_sufficient_stack`, now guarded.
   The driver's callee names cut a generic argument that is itself an impl item
   (`starts_with::<{char::<impl char>::is_uppercase}>` read `char::is_uppercase}>`).
+  `rustc-rdr-dev` was repaired the same day: rebuilt in `rust-rdr` with
+  `--set rust.omit-git-hash=false` so stage 1 and stage 2 both report `(fa8582100 2026-12-07)`;
+  `x install` stopped at `generate-copyright` (a stage-0 tool using nightly-only features), so
+  `x dist rustc-dev`/`rust-std` and the staged `rustc`/`llvm-tools` images were installed by
+  copy, after building the driver against a copy linked as a separate toolchain.
 
 - rustc's calls into the index (2026-12-17, codegraph-rs, its MIR store from an earlier
   toolchain, files unchanged since still current): of rustc's static calls from `src/` into

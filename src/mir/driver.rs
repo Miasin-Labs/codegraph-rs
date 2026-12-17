@@ -137,6 +137,25 @@ pub fn stamp(toolchain: &Toolchain) -> String {
                 .collect()
         })
         .unwrap_or_default();
+    // The `rustc-dev` crates the driver links: a toolchain repaired by reinstalling only them
+    // keeps its `librustc_driver`, and must not keep a failed build.
+    if let Ok(hosts) = std::fs::read_dir(toolchain.sysroot.join("lib/rustlib")) {
+        for host in hosts.filter_map(Result::ok) {
+            if let Ok(files) = std::fs::read_dir(host.path().join("lib")) {
+                libraries.extend(
+                    files
+                        .filter_map(Result::ok)
+                        .map(|f| f.path())
+                        .filter(|path| {
+                            path.file_name().is_some_and(|name| {
+                                let name = name.to_string_lossy();
+                                name.starts_with("librustc_public-") && name.ends_with(".rlib")
+                            })
+                        }),
+                );
+            }
+        }
+    }
     libraries.sort();
     for library in &libraries {
         let meta = std::fs::metadata(library).ok();

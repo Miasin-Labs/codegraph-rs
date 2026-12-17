@@ -196,6 +196,24 @@ impl ModuleTree<'_> {
                 }
                 continue;
             }
+            // `use rustc_hir as hir;`: a crate of the project under another name, whose root
+            // module the name now binds.
+            if path.is_empty()
+                && self.namespace == Namespace::Module
+                && !is_local_module(self.context, module, original)
+                && let Some(root) = project_crate_dir(original, self.context).and_then(|dir| {
+                    module_file(
+                        self.context,
+                        &ModuleLocation {
+                            crate_key: dir.trim_end_matches('/').to_string(),
+                            module: Vec::new(),
+                        },
+                    )
+                })
+            {
+                targets.add(root, build);
+                continue;
+            }
             let Some(source) = use_source(self.context, module, path) else {
                 if let Some(variant) = self.enum_variant(module, path, original, depth) {
                     targets.add(variant, build);

@@ -20,7 +20,9 @@ elaboration and method resolution. `flow()` builds Rust graphs from it.
   covers the source, the toolchain's name and its `librustc_driver-*.so`
   (name, size, mtime). A toolchain rebuilt from the same commit keeps
   `rustc -vV` but ships a new library, and a driver linked against the old
-  one fails to load (`undefined symbol`).
+  one fails to load (`undefined symbol`). The stamp also covers the `rustc-dev` crates
+  (`librustc_public-*.rlib`): a toolchain repaired by reinstalling only them is a new stamp,
+  so a recorded build failure is not replayed.
 - **The toolchain** (`driver::toolchain_with_driver`). `CODEGRAPH_MIR_TOOLCHAIN`, else the
   first of `rustc-rdr-dev`, `rustc-master` and `nightly` that has the
   `rustc-dev` component (`lib/rustlib/<host>/lib/librustc_public-*.rlib`) and whose driver

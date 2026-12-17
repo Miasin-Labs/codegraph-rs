@@ -225,6 +225,23 @@ impl RustType {
         self.trait_node(context).is_some()
     }
 
+    /// The variant `variant` of this type, when the module tree placed it on a project enum
+    /// (`hir::ExprKind::Block` through `use rustc_hir as hir;` and `pub use hir::*;`).
+    pub(in crate::resolution::name_matcher) fn variant(
+        &self,
+        variant: &str,
+        context: &dyn ResolutionContext,
+    ) -> Option<Node> {
+        let Home::Defined { file, qualified } = &self.home else {
+            return None;
+        };
+        let wanted = format!("{qualified}::{variant}");
+        context
+            .get_nodes_in_file_named(file, variant)
+            .into_iter()
+            .find(|node| node.kind == NodeKind::EnumMember && node.qualified_name == wanted)
+    }
+
     /// The project trait the module tree placed this type on.
     fn trait_node(&self, context: &dyn ResolutionContext) -> Option<Node> {
         match &self.home {
