@@ -64,7 +64,7 @@ cargo test --workspace
   log` when it runs and stores nothing (`src/sql/co_change.rs`).
 - **The SQL surface is the API** (`src/sql.rs`): table and column names,
   the views (`calls`, `mir_bodies`, `mir_calls`, `llvm_bodies`, `llvm_calls`,
- `llvm_units`, `stale_files`) and the functions (`file_text`, `file_lines`, `flow`, `flow_text`,
+ `llvm_units`, `scip_refs`, `stale_files`) and the functions (`file_text`, `file_lines`, `flow`, `flow_text`,
  `flow_dominators`, `flow_paths`, `flow_defs`, `mir_graph`, `complexity`, `call_cycles`,
  `call_rank`, `call_dominators`, `call_paths`, `unguarded_cycles`, `co_change`,
  `dependency_api`) are what
@@ -165,6 +165,19 @@ cargo test --workspace
   answers a changed Rust or C/C++ file by recompiling it (CLI) or from the
   syntax graph (`compile: false`, the Python binding; a seeded worktree never
   compiles, a changed file answers the syntax graph saying why).
+
+## SCIP layer (semantic indexers)
+
+Detail: docs/architecture/scip.md; evidence: docs/evidence.md#scip-layer.
+
+- **An installed indexer's references settle calls by name** (`src/scip/`, the hidden `codegraph
+  scip sync`, started like `mir sync`): `rust-analyzer scip`, `scip-typescript`, `scip-python`,
+  `scip-go`, each when its program is on `PATH` and its marker file at the root, bounded
+  (`CODEGRAPH_SCIP_BUDGET_MS`); references to callable symbols and their definitions are stored
+  with file hashes (`.codegraph/scip/scip.db`, view `scip_refs`). `CodeGraph::apply_scip_calls`
+  settles a call the index recorded by that name on that line (`resolvedBy: "scip"`), never
+  one rustc settled. A sync with unchanged inputs returns at once. `CODEGRAPH_SCIP=0` or
+  `.codegraph/scip.off` turns it off.
 
 ## Indexing and sync
 
@@ -324,7 +337,8 @@ Detail: docs/architecture/resolution.md#rust-bare-names and following.
   be a module of several crates. Evidence: docs/evidence.md#rust-module-paths.
 - **Call syntax decides what a call can run** (`name_matcher/rust_call.rs`):
   bare `f()` is never a method; locals shadow items; prelude names stay std's
-  unless imported. `STD_METHOD_NAMES` is generated from rust-src: regenerate
+  unless imported, as values and as types or traits a receiver or path names
+  (`PRELUDE_TYPES`/`PRELUDE_TRAITS`, `lookup.rs::resolve_path`). `STD_METHOD_NAMES` is generated from rust-src: regenerate
   with `CODEGRAPH_REGENERATE_STD_METHODS=1 cargo test --test std_method_names
   -- --ignored` after a toolchain bump.
 - **Trait objects and bounded generics resolve to the trait declaration**
@@ -397,6 +411,11 @@ Detail: docs/architecture/mir-layer.md; evidence: docs/evidence.md#mir-layer.
   the `mir_calls` view): a dispatched call counts for every implementation,
   marked `dyn`/`generic`; rows of a changed file carry `current = 0`. Bump
   `STORE_VERSION` when a row's meaning changes.
+- **rustc's static calls settle the index's Rust calls** (`CodeGraph::apply_mir_calls`, run by
+  every `mir sync`, cached or not, under the file lock): on a line rustc resolved, with caller
+  and target files current, the edges are rustc's (`resolvedBy: "rustc"`, provenance
+  `compiler`) and contradicting name-rule edges go. Dispatched calls, edited files and lines
+  rustc says nothing about keep the name rules. Evidence: docs/evidence.md#mir-layer.
 
 ## Control-flow graphs (`flow()`)
 

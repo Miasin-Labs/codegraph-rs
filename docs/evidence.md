@@ -296,8 +296,23 @@ PHP `field` nodes 615 → 1,871 and 1,496 → 4,112 (787 / 1,977 migration colum
 edges right. monica `User::is_account_administrator`: all 9 app-code sites (4 reads, 5 writes); foundations2
 `User::role`: 112 of 126 textual `->role` sites.
 
+## SCIP layer
+
+- codegraph-rs (2026-12-17, rust-analyzer 1.102.0-dev): `rust-analyzer scip .` 37.8 s,
+  2.2 GB RSS; 561 files, 85,368 references to callable symbols. Of rustc's static calls with
+  both files current (7,804), SCIP names the same target for 7,584 (97.2%). Applied after
+  rustc's: 4,359 call lines settled, 3,823 edges `scip` (lines rustc left: dispatched calls,
+  files rustc compiled before they changed), 7 added, none replaced.
+
 ## MIR layer
 
+- rustc's calls into the index (2026-12-17, codegraph-rs, its MIR store from an earlier
+  toolchain, files unchanged since still current): of rustc's static calls from `src/` into
+  functions the index holds, both files current (7,824), the name rules found 82% before
+  (93% of their edges on those lines agreed with rustc, measured over all current callers);
+  after `apply_mir_calls` (7,971 lines settled) 7,822 are found and 7,822 of 7,850 edges on
+  those lines agree. Skipped: calls into `#[derive]` impls and closures (no fn node), and
+  rows whose target file changed since (their lines moved).
 - kuna (2026-11-24, `rustc-rdr-dev`, 78bb7ad): no root `Cargo.toml`; 13
   workspaces (`decompiler/` + 12 verifier crates under `docs/`), 233 units,
   91,601 bodies in 2,547 of 2,754 indexed `.rs` files, 65.5 s, 4.6 GB RSS.

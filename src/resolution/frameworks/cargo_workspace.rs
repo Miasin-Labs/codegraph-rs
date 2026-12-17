@@ -293,11 +293,53 @@ fn expand_members(members: &[String], context: &dyn ResolutionContext) -> Vec<St
     expanded
 }
 
+/// The `path = "…"` of every dependency a manifest declares (`[dependencies]`,
+/// `[dev-dependencies]`, `[build-dependencies]`, `[target.….dependencies]`,
+/// `[workspace.dependencies]`, and their `[dependencies.name]` forms), as written.
+fn path_dependencies(cargo_toml: &str) -> Vec<String> {
+    static PATH_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r#"\bpath\s*=\s*["']([^"'\n]+)["']"#).expect("valid path regex")
+    });
+    let mut in_dependencies = false;
+    let mut paths = Vec::new();
+    for line in cargo_toml.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_dependencies = trimmed.contains("dependencies");
+            continue;
+        }
+        if in_dependencies && !trimmed.starts_with('#') {
+            paths.extend(PATH_RE.captures_iter(trimmed).map(|c| c[1].to_string()));
+        }
+    }
+    paths
+}
+
+/// `base/relative` with `.` and `..` folded; `None` when it leaves the project.
+fn join_relative(base: &str, relative: &str) -> Option<String> {
+    let mut parts: Vec<&str> = base
+        .split('/')
+        .filter(|p| !p.is_empty() && *p != ".")
+        .collect();
+    for part in relative.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            _ => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
 /// Build a map from crate-name aliases to workspace member directory paths.
 /// Example: "mytool-core" and "mytool_core" -> "crates/mytool-core"
 ///
 /// Supports glob members (e.g. `members = ["crates/*"]`) via globset
-/// when the context's `list_directories` yields entries.
+/// when the context's `list_directories` yields entries. As in Cargo, a path
+/// dependency of a member inside the project is a member too (rust-lang/rust lists
+/// only `compiler/rustc`; its `rustc_*` crates are its path dependencies).
 pub fn get_cargo_workspace_crate_map(context: &dyn ResolutionContext) -> HashMap<String, String> {
     let mut result: HashMap<String, String> = HashMap::new();
     let root_cargo_toml = match context.read_file("Cargo.toml") {
@@ -306,20 +348,44 @@ pub fn get_cargo_workspace_crate_map(context: &dyn ResolutionContext) -> HashMap
     };
 
     let raw_members = parse_workspace_members(&root_cargo_toml);
-    let members = expand_members(&raw_members, context);
+    let mut pending = expand_members(&raw_members, context);
+    pending.extend(
+        path_dependencies(&root_cargo_toml)
+            .iter()
+            .filter_map(|path| join_relative("", path)),
+    );
+    let mut seen: HashSet<String> = HashSet::new();
 
-    for member_path in members {
-        let member_cargo_path = format!("{member_path}/Cargo.toml");
+    while let Some(member_path) = pending.pop() {
+        if !seen.insert(member_path.clone()) {
+            continue;
+        }
+        let member_cargo_path = if member_path.is_empty() {
+            "Cargo.toml".to_string()
+        } else {
+            format!("{member_path}/Cargo.toml")
+        };
         let member_cargo_toml = match context.read_file(&member_cargo_path) {
             Some(s) if !s.is_empty() => s,
             _ => continue,
         };
+        pending.extend(
+            path_dependencies(&member_cargo_toml)
+                .iter()
+                .filter_map(|path| join_relative(&member_path, path)),
+        );
+        if member_path.is_empty() {
+            continue;
+        }
 
         let Some(package_name) = parse_package_name(&member_cargo_toml) else {
             continue;
         };
 
         add_crate_alias(&mut result, &package_name, &member_path);
+        if let Some(lib_name) = parse_section_name(&member_cargo_toml, "lib") {
+            add_crate_alias(&mut result, &lib_name, &member_path);
+        }
     }
 
     result

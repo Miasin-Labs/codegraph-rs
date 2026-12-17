@@ -71,7 +71,8 @@ fn get_root_module_inner(scoped_node: SyntaxNode<'_>, source: &str) -> String {
 }
 
 /// Base name of an impl's self type: `OrderedMap<V>` -> `OrderedMap`,
-/// `cache::Fingerprint` -> `Fingerprint`, `&'a Foo` -> `Foo`, `u32` -> `u32`.
+/// `cache::Fingerprint` -> `Fingerprint`, `&'a Foo` -> `Foo`, `u32` -> `u32`,
+/// `dyn HirTyLowerer<'tcx> + '_` -> `HirTyLowerer`.
 /// Iterative, so arbitrarily nested `&&&Foo<T>` cannot grow the stack.
 fn impl_self_type_name(mut node: SyntaxNode<'_>, source: &str) -> Option<String> {
     loop {
@@ -82,6 +83,8 @@ fn impl_self_type_name(mut node: SyntaxNode<'_>, source: &str) -> Option<String>
             "generic_type" | "reference_type" | "pointer_type" => {
                 node = node.child_by_field_name("type")?;
             }
+            "dynamic_type" => node = node.child_by_field_name("trait")?,
+            "bounded_type" => node = node.named_child(0)?,
             "scoped_type_identifier" => node = node.child_by_field_name("name")?,
             _ => return None,
         }

@@ -415,7 +415,34 @@ fn arm_pattern(line: &str) -> Option<(usize, &str)> {
                 .map(|brace| position + brace + 1)
         })
         .unwrap_or(0);
+    let arm_start = arm_start.max(inside_open_delimiter(&pattern[arm_start..]) + arm_start);
     Some((arrow, &pattern[arm_start..]))
+}
+
+/// Where an arm written inside a still-open delimiter starts: `find_attr!(tcx, d, A(s) =>`
+/// is a macro's arm `A(s)`, not a pattern binding `tcx`. 0 when every delimiter is closed.
+fn inside_open_delimiter(text: &str) -> usize {
+    let mut open: Vec<usize> = Vec::new();
+    let mut separator: Vec<usize> = Vec::new();
+    for (at, c) in text.char_indices() {
+        match c {
+            '(' | '[' | '{' => {
+                open.push(at);
+                separator.push(at + 1);
+            }
+            ')' | ']' | '}' => {
+                open.pop();
+                separator.pop();
+            }
+            ',' => {
+                if let Some(last) = separator.last_mut() {
+                    *last = at + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    separator.last().copied().unwrap_or(0)
 }
 
 /// `name` occurs in `pattern` as a binding: not a path segment, a field
@@ -436,6 +463,17 @@ mod tests {
 
     fn binding<'a>(line: &'a str, name: &str) -> Option<Binding<'a>> {
         binding_in_line(line, std::iter::empty(), name)
+    }
+
+    #[test]
+    fn a_macro_arm_binds_only_its_own_pattern() {
+        let line = "    if let Some(a) = find_attr!(tcx, id, TrackCaller(span) => *span) {";
+        assert_eq!(binding(line, "tcx"), None);
+        assert!(binding(line, "span").is_some());
+        assert_eq!(
+            binding("        Some(x) => x.len(),", "x"),
+            Some(Binding::Opaque)
+        );
     }
 
     #[test]

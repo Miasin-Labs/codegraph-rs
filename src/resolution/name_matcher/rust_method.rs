@@ -28,7 +28,14 @@ use serde_json::Value;
 
 use super::dependency_names::match_dependency_method;
 use super::exact::pick_exact;
-use super::receiver::{Dispatch, RustType, generic_param, infer_rust_receiver_type, resolve_type};
+use super::receiver::{
+    Dispatch,
+    MAX_AUTODEREF,
+    RustType,
+    generic_param,
+    infer_rust_receiver_type,
+    resolve_type,
+};
 use super::rust_call::TYPED_CONFIDENCE;
 use super::rust_generics::is_generic_param;
 use super::std_methods::{is_common_std_method_name, is_std_method_name};
@@ -183,6 +190,18 @@ fn decide_on_type(
     confidence: f64,
     resolved_by: ResolvedBy,
 ) -> Option<Option<ResolvedRef>> {
+    decide_on_type_deref(ty, method, reference, context, confidence, resolved_by, 0)
+}
+
+fn decide_on_type_deref(
+    ty: &RustType,
+    method: &str,
+    reference: &UnresolvedRef,
+    context: &dyn ResolutionContext,
+    confidence: f64,
+    resolved_by: ResolvedBy,
+    derefs: u8,
+) -> Option<Option<ResolvedRef>> {
     let candidates = context.get_nodes_by_name(method);
     let methods = ty.methods(method, &candidates, reference, context);
     if let Some(dispatch) = ty.dispatch() {
@@ -215,6 +234,21 @@ fn decide_on_type(
             confidence,
             resolved_by,
         }));
+    }
+    // Method lookup auto-derefs: a project type without `m` runs its `Deref` target's.
+    if derefs < MAX_AUTODEREF
+        && let Some(target) = ty.deref_target(reference, context)
+        && let Some(Some(found)) = decide_on_type_deref(
+            &target,
+            method,
+            reference,
+            context,
+            confidence,
+            resolved_by,
+            derefs + 1,
+        )
+    {
+        return Some(Some(found));
     }
     if !ty.is_project_type(context) || is_common_std_method_name(method) {
         return Some(None);

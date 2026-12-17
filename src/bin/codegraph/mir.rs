@@ -41,6 +41,23 @@ pub(crate) fn cmd_mir(command: LayerCommands) {
         }
     }
     let outcome = codegraph::mir::sync::sync(&project_path, &files, &options);
+    // Whatever this run compiled (or an earlier one, still current) settles the index's Rust
+    // calls: rustc's targets over the name rules'.
+    let applied = codegraph::CodeGraph::open(&project_path)
+        .and_then(|cg| cg.apply_mir_calls())
+        .map_err(|error| error.to_string());
+    if !quiet && !json {
+        match &applied {
+            Ok(applied) if applied.lines > 0 => clack_log_info(&format!(
+                "MIR: {} call lines take rustc's targets ({} edges added, {} replaced)",
+                format_number(applied.lines as u64),
+                format_number(applied.edges_added as u64),
+                format_number(applied.edges_removed as u64)
+            )),
+            Ok(_) => {}
+            Err(why) => clack_log_warn(&format!("MIR: calls not applied to the index: {why}")),
+        }
+    }
     if json {
         print_pretty(&outcome);
     } else if !quiet {

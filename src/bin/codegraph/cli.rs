@@ -46,6 +46,13 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: LayerCommands,
     },
+    /// What the installed SCIP indexers (rust-analyzer, scip-typescript, scip-python,
+    /// scip-go) resolved (`index`/`sync` start `scip sync` in the background)
+    #[command(hide = true)]
+    Scip {
+        #[command(subcommand)]
+        command: LayerCommands,
+    },
 }
 
 #[derive(Args)]

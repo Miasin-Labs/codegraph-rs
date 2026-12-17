@@ -20,4 +20,12 @@ pub use connection::{
     wal_heal_threshold_bytes,
 };
 pub use migrations::{CURRENT_SCHEMA_VERSION, Migration, get_current_version, run_migrations};
-pub use queries::{NodeEdgeCount, QueryBuilder, ResolvedRefKey, UnresolvedBatch};
+pub use queries::{
+    CallSource,
+    CompilerCall,
+    CompilerCallsApplied,
+    NodeEdgeCount,
+    QueryBuilder,
+    ResolvedRefKey,
+    UnresolvedBatch,
+};

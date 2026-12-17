@@ -1000,3 +1000,125 @@ async fn values_of_another_crates_type_run_no_project_method() {
         "{edges:#?}"
     );
 }
+
+/// rust-lang/rust's shape: the workspace lists one crate, the rest are its path
+/// dependencies; `tcx.dcx().emit_err(..)` crosses three crates, `sess.dcx()` runs through
+/// `impl Deref for Session`, `self` in `impl dyn Lowerer` is the trait object, and a macro
+/// arm (`find_attr!(tcx, .., A(s) => *s)`) rebinds nothing.
+#[tokio::test(flavor = "current_thread")]
+async fn path_dependency_crates_deref_and_dyn_impls_resolve_chains() {
+    let errors = "pub struct ErrorGuaranteed;\n\
+        pub struct DiagCtxtHandle<'a> { inner: &'a u8 }\n\
+        impl<'a> DiagCtxtHandle<'a> {\n    pub fn emit_err(self) -> ErrorGuaranteed { ErrorGuaranteed }\n}\n";
+    let middle = "use errors::DiagCtxtHandle;\n\
+        pub struct TyCtxt<'tcx> { gcx: &'tcx u8 }\n\
+        impl<'tcx> TyCtxt<'tcx> {\n    pub fn dcx(self) -> DiagCtxtHandle<'tcx> { todo!() }\n}\n\
+        pub struct EarlySession;\n\
+        impl EarlySession {\n    pub fn dcx(&self) -> DiagCtxtHandle<'_> { todo!() }\n}\n\
+        pub struct Session { early: EarlySession }\n\
+        impl std::ops::Deref for Session {\n    type Target = EarlySession;\n    fn deref(&self) -> &EarlySession { &self.early }\n}\n";
+    let analysis = "use errors::DiagCtxtHandle;\nuse middle::{Session, TyCtxt};\n\
+        pub fn check(tcx: TyCtxt<'_>, sess: &Session) {\n\
+            if let Some(a) = find_attr!(tcx, 0, TrackCaller(s) => *s) {}\n\
+            tcx.dcx().emit_err();\n    sess.dcx().emit_err();\n}\n\
+        pub trait Lowerer<'tcx> {\n    fn dcx(&self) -> DiagCtxtHandle<'_>;\n}\n\
+        impl<'tcx> dyn Lowerer<'tcx> + '_ {\n    pub fn lower(&self) {\n        self.dcx().emit_err();\n    }\n}\n";
+    let (_dir, edges) = index_crate(&[
+        ("Cargo.toml", "[workspace]\nmembers = [\"compiler/analysis\"]\n"),
+        (
+            "compiler/errors/Cargo.toml",
+            "[package]\nname = \"errors\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+        ),
+        ("compiler/errors/src/lib.rs", errors),
+        (
+            "compiler/middle/Cargo.toml",
+            "[package]\nname = \"middle\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n\
+             [dependencies]\nerrors = { path = \"../errors\" }\n",
+        ),
+        ("compiler/middle/src/lib.rs", middle),
+        (
+            "compiler/analysis/Cargo.toml",
+            "[package]\nname = \"analysis\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n\
+             [dependencies]\nerrors = { path = \"../errors\" }\nmiddle = { path = \"../middle\" }\n",
+        ),
+        ("compiler/analysis/src/lib.rs", analysis),
+    ])
+    .await;
+    let emit = "DiagCtxtHandle::emit_err @compiler/errors/src/lib.rs";
+    for expected in [
+        "check -calls-> TyCtxt::dcx @compiler/middle/src/lib.rs".to_string(),
+        "check -calls-> EarlySession::dcx @compiler/middle/src/lib.rs".to_string(),
+        format!("check -calls-> {emit}"),
+        format!("Lowerer::lower -calls-> {emit}"),
+    ] {
+        assert!(has(&edges, &expected), "missing {expected}: {edges:#?}");
+    }
+    let from_check = edges
+        .iter()
+        .filter(|edge| *edge == &format!("check -calls-> {emit}"))
+        .count();
+    assert_eq!(from_check, 2, "{edges:#?}");
+}
+
+/// `Allow(..)` reached through `use super::prelude::*`, whose `pub(super) use
+/// crate::target_checking::Policy::{Allow, Error}` re-exports enum variants, is that
+/// enum's variant even beside another enum's `Allow`.
+#[tokio::test(flavor = "current_thread")]
+async fn enum_variants_reexported_through_a_glob_resolve() {
+    let (_dir, edges) = index_crate(&[
+        ("src/lib.rs", "mod attributes;\nmod other;\nmod target_checking;\n"),
+        (
+            "src/target_checking.rs",
+            "pub(crate) enum Target { Enum }\npub(crate) enum Policy { Allow(Target), Error(Target) }\n",
+        ),
+        ("src/other.rs", "pub(crate) enum Other { Allow }\n"),
+        ("src/attributes/mod.rs", "mod prelude;\nmod must_not_suspend;\n"),
+        (
+            "src/attributes/prelude.rs",
+            "pub(super) use crate::target_checking::Policy::{Allow, Error};\n\
+             pub(super) use crate::target_checking::Target;\n",
+        ),
+        (
+            "src/attributes/must_not_suspend.rs",
+            "use super::prelude::*;\n\n\
+             pub(crate) fn targets() -> [crate::target_checking::Policy; 2] {\n\
+                 [Allow(Target::Enum), Error(Target::Enum)]\n}\n",
+        ),
+    ])
+    .await;
+    for expected in [
+        "targets -calls-> Policy::Allow @src/target_checking.rs",
+        "targets -calls-> Policy::Error @src/target_checking.rs",
+    ] {
+        assert!(has(&edges, expected), "missing {expected}: {edges:#?}");
+    }
+}
+
+/// rust-lang/rust's `#![no_core]` test fixtures define `Vec`, `Option` and `Default`: the
+/// prelude's names in library code stay std's, never a fixture's namesake.
+#[tokio::test(flavor = "current_thread")]
+async fn prelude_types_never_land_on_another_crates_namesake() {
+    let (_dir, edges) = index_crate(&[
+        (
+            "src/lib.rs",
+            "pub struct Bag {\n    items: Vec<u8>,\n}\n\
+             impl Bag {\n    pub fn add(&mut self) {\n        self.items.push(1);\n    }\n}\n\
+             pub fn build() -> Vec<u8> {\n    let mut v = Vec::new();\n    v.push(1);\n    \
+             let mut w: Vec<u8> = vec![];\n    w.push(2);\n    \
+             let mut c = Vec::with_capacity(2);\n    c.push(3);\n    \
+             let o: Option<u8> = Default::default();\n    o.map(|x| x);\n    v\n}\n",
+        ),
+        (
+            "tests/ui/no_core.rs",
+            "#![no_core]\npub struct Vec;\nimpl Vec {\n    pub fn new() -> Vec { Vec }\n    \
+             pub fn push(&mut self, _: u8) {}\n}\npub enum Option { None }\nimpl Option {\n    \
+             pub fn map(self) {}\n}\npub trait Default {\n    fn default() -> Self;\n}\n",
+        ),
+    ])
+    .await;
+    let into_fixture: Vec<&String> = edges
+        .iter()
+        .filter(|edge| edge.ends_with("@tests/ui/no_core.rs") && !edge.starts_with("Vec::"))
+        .collect();
+    assert!(into_fixture.is_empty(), "{into_fixture:#?}");
+}

@@ -112,6 +112,14 @@ unresolved, `tile.window()` next to `Tile` still resolves.
 
 ## Rust receiver inference
 
+**Method lookup auto-derefs through project `Deref` impls** (`lookup.rs::deref_target`,
+`rust_method.rs`, `links.rs`): a project type without the method runs its `impl Deref for T {
+type Target = U; }` target's, up to `MAX_AUTODEREF` (3) steps, read once per file from the
+type's own file (`sess.dcx()` on rustc's `Session` is `EarlySession::dcx`). Methods of `impl
+dyn Trait + '_ { .. }` belong to `Trait` (extraction, `impl_self_type_name`). A line's `=>` inside
+a still-open bracket is a macro arm (`find_attr!(tcx, id, A(s) => *s)`), which binds only its own
+pattern (`bindings.rs::arm_pattern`).
+
 **Rust `recv.m()` resolves on the receiver's inferred type, `Type::m()` only
 on a project type named `Type`** (`name_matcher/rust_method.rs`, inference in
 `name_matcher/receiver/rust/`). A type the project doesn't define runs no
@@ -184,6 +192,13 @@ Inference runs per reference, so anything it reads per file must be cached:
 `line_index.rs`.
 
 ## Rust module paths
+
+**A workspace's crates include its members' path dependencies** (`frameworks/cargo_workspace.rs`):
+as in Cargo, a `path = ".."` dependency inside the project is a member (rust-lang/rust lists only
+`compiler/rustc`), followed transitively, mapped by package and `[lib]` name. **A `use` path may
+end at an enum** (`module_tree.rs::enum_variant`): `pub(super) use crate::x::Policy::{Allow,
+Error}` binds the variants, through globs too (`use super::prelude::*`), and a variant the module
+tree bound is in scope for a bare call.
 
 **Rust module paths resolve by walking the module tree**
 (`name_matcher/rust_path/`): `crate::`/`self::`/`super::` from the caller's

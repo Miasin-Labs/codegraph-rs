@@ -105,6 +105,16 @@ elaboration and method resolution. `flow()` builds Rust graphs from it.
   turns the layer off everywhere. A project without a toolchain that has
   `rustc-dev` gets a `noToolchain` sync and syntax graphs.
 
+- **rustc's calls become the index's.** After every sync, cached or failed (an older store
+  still answers for the files it compiled), `CodeGraph::apply_mir_calls` reads the store's
+  static calls (`dispatch` NULL) whose calling and called files both still hash as compiled,
+  and per call line: the caller is the innermost Rust fn node holding the line, each target the
+  fn node named like the call's last path segment within 3 lines of rustc's definition line.
+  The line's call edges become exactly those targets (`resolvedBy: "rustc"`, confidence 1,
+  provenance `compiler`), other non-synthesized edges there go, and its unresolved references
+  to those names are settled. Calls into `#[derive]` impls and closures have no fn node and are
+  skipped. An edited file is re-resolved by the name rules on sync and settled again by the
+  next MIR sync that compiles it.
 - **Bounded.** Sync and probe run under `utils::run_bounded`
   (`CODEGRAPH_MIR_BUDGET_MS`, default 30 min; `CODEGRAPH_MIR_PROBE_BUDGET_MS`,
   default 10 min). At the deadline the whole process group is killed, and a

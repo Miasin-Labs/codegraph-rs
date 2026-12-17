@@ -97,6 +97,23 @@ pub(super) fn resolve_in_module(
     .resolve(module, name, None, 0)
 }
 
+/// The enum variant a `use` of `path::variant` written in `module` binds, when `path` ends at
+/// a project enum.
+pub(super) fn use_enum_variant<S: AsRef<str>>(
+    context: &dyn ResolutionContext,
+    module: &ModuleLocation,
+    path: &[S],
+    variant: &str,
+) -> Option<Node> {
+    ModuleTree {
+        context,
+        namespace: Namespace::Any,
+        lookups: HashMap::new(),
+        named: HashMap::new(),
+    }
+    .enum_variant(module, path, variant, 0)
+}
+
 /// One lookup: `name` in `module`, as seen by a glob importer (if any).
 type LookupKey = (ModuleLocation, String, Option<ModuleLocation>);
 
@@ -180,6 +197,9 @@ impl ModuleTree<'_> {
                 continue;
             }
             let Some(source) = use_source(self.context, module, path) else {
+                if let Some(variant) = self.enum_variant(module, path, original, depth) {
+                    targets.add(variant, build);
+                }
                 continue;
             };
             match self.resolve(&source, original, None, depth + 1) {
@@ -192,7 +212,11 @@ impl ModuleTree<'_> {
                 // an import the host never compiles binds nothing.
                 Resolution::External if build.host == Some(false) => {}
                 Resolution::External => external.push(build),
-                Resolution::NotFound => {}
+                Resolution::NotFound => {
+                    if let Some(variant) = self.enum_variant(module, path, original, depth) {
+                        targets.add(variant, build);
+                    }
+                }
             }
         }
         if !targets.is_empty() {
@@ -229,6 +253,34 @@ impl ModuleTree<'_> {
             Resolution::NotFound if !external.is_empty() => Resolution::External,
             resolution => resolution,
         }
+    }
+
+    /// `use a::Policy::Allow`: a path ending at an enum, not a module, binds that enum's
+    /// variant (`Policy::Allow`).
+    fn enum_variant<S: AsRef<str>>(
+        &mut self,
+        module: &ModuleLocation,
+        path: &[S],
+        variant: &str,
+        depth: usize,
+    ) -> Option<Node> {
+        let (enum_name, enum_path) = path.split_last()?;
+        let source = use_source(self.context, module, enum_path)?;
+        let Resolution::Found(owner) = self.resolve(&source, enum_name.as_ref(), None, depth + 1)
+        else {
+            return None;
+        };
+        let qualified = format!("{}::{variant}", owner.qualified_name);
+        (owner.kind == NodeKind::Enum)
+            .then(|| {
+                self.context
+                    .get_nodes_in_file_named(&owner.file_path, variant)
+                    .into_iter()
+                    .find(|node| {
+                        node.kind == NodeKind::EnumMember && node.qualified_name == qualified
+                    })
+            })
+            .flatten()
     }
 
     /// Free items named `name` defined directly in `module` — in one of its

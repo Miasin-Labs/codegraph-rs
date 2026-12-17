@@ -453,6 +453,9 @@ pub enum Provenance {
     TreeSitter,
     #[serde(rename = "heuristic")]
     Heuristic,
+    /// A call rustc resolved (the MIR store's), written over the name rules' edges.
+    #[serde(rename = "compiler")]
+    Compiler,
 }
 
 impl Provenance {
@@ -460,6 +463,7 @@ impl Provenance {
         match self {
             Provenance::TreeSitter => "tree-sitter",
             Provenance::Heuristic => "heuristic",
+            Provenance::Compiler => "compiler",
         }
     }
 }
@@ -470,6 +474,7 @@ impl FromStr for Provenance {
         match s {
             "tree-sitter" => Ok(Provenance::TreeSitter),
             "heuristic" => Ok(Provenance::Heuristic),
+            "compiler" => Ok(Provenance::Compiler),
             other => Err(format!("unknown provenance: {other}")),
         }
     }

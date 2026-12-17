@@ -1,6 +1,6 @@
 //! What the compiler layers share in the CLI: `init`/`index`/`sync` (and the sync before a
-//! `query`) start each enabled layer's sync detached, and the hidden `mir sync` and `llvm sync`
-//! commands do the same steps before they compile.
+//! `query`) start each enabled layer's sync detached, and the hidden `mir sync`, `llvm sync` and
+//! `scip sync` commands do the same steps before they compile.
 
 use std::path::{Path, PathBuf};
 
@@ -48,6 +48,16 @@ pub(crate) const LLVM: Layer = Layer {
     enabled: codegraph::llvm::layer_enabled,
     spawn: codegraph::llvm::spawn_background_llvm_sync,
     files: CodeGraph::c_family_files,
+};
+
+pub(crate) const SCIP: Layer = Layer {
+    name: "SCIP",
+    variable: "CODEGRAPH_SCIP",
+    allowed: codegraph::scip::scip_layer_allowed,
+    off_marker: codegraph::scip::off_marker,
+    enabled: codegraph::scip::layer_enabled,
+    spawn: codegraph::scip::spawn_background_scip_sync,
+    files: CodeGraph::scip_files,
 };
 
 pub(crate) fn print_pretty<T: serde::Serialize>(value: &T) {
@@ -140,7 +150,7 @@ pub(crate) fn after_write(project_path: &Path, changed: bool, quiet: bool, verbo
     if !changed {
         return;
     }
-    for layer in [&MIR, &LLVM] {
+    for layer in [&MIR, &LLVM, &SCIP] {
         if !(layer.enabled)(project_path) {
             continue;
         }

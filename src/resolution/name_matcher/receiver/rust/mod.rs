@@ -55,6 +55,7 @@ pub(in crate::resolution::name_matcher) use locals::is_local_at_call;
 use lookup::resolve_named;
 pub(in crate::resolution::name_matcher) use lookup::{
     Dispatch,
+    MAX_AUTODEREF,
     RustType,
     external_path,
     file_is_module,

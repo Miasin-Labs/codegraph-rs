@@ -692,6 +692,18 @@ impl CodeGraph {
             .collect())
     }
 
+    /// The project's files a SCIP indexer reads (Rust, TypeScript/JavaScript, Python, Go), as
+    /// the index lists them.
+    pub fn scip_files(&self) -> Result<Vec<String>> {
+        Ok(self
+            .queries
+            .get_all_files()?
+            .into_iter()
+            .filter(|file| crate::scip::indexed_language(file.language))
+            .map(|file| file.path)
+            .collect())
+    }
+
     /// The project's C and C++ files as the index lists them (project-relative).
     pub fn c_family_files(&self) -> Result<Vec<String>> {
         Ok(self
@@ -811,6 +823,43 @@ impl CodeGraph {
     // =========================================================================
     // Database Management
     // =========================================================================
+
+    /// Rust call edges from rustc: each static call the MIR store holds for a file still as it
+    /// was compiled replaces the name rules' edges of its line (`resolvedBy: "rustc"`). Under the
+    /// file lock; a project without a MIR store changes nothing.
+    pub fn apply_mir_calls(&self) -> Result<crate::db::CompilerCallsApplied> {
+        let Some(store) = crate::mir::store::Store::open_read_only(&self.project_root) else {
+            return Ok(Default::default());
+        };
+        let calls = store.current_static_calls()?;
+        drop(store);
+        self.apply_calls(&calls, crate::db::CallSource::Rustc)
+    }
+
+    /// Calls a SCIP indexer resolved (`rust-analyzer scip`, `scip-typescript`, …), for files
+    /// still as indexed: each settles a call the index recorded by that name on that line
+    /// (`resolvedBy: "scip"`), never one rustc settled. Under the file lock.
+    pub fn apply_scip_calls(&self) -> Result<crate::db::CompilerCallsApplied> {
+        let calls = crate::scip::store::current_calls(&self.project_root)?;
+        self.apply_calls(&calls, crate::db::CallSource::Scip)
+    }
+
+    fn apply_calls(
+        &self,
+        calls: &[crate::db::CompilerCall],
+        source: crate::db::CallSource,
+    ) -> Result<crate::db::CompilerCallsApplied> {
+        if calls.is_empty() {
+            return Ok(Default::default());
+        }
+        if self.file_lock.borrow().is_held() {
+            return self.queries.apply_compiler_calls(calls, source);
+        }
+        self.file_lock.borrow_mut().acquire()?;
+        let result = self.queries.apply_compiler_calls(calls, source);
+        self.file_lock.borrow_mut().release();
+        result
+    }
 
     /// Clear all data from the graph.
     /// Delete every row of the graph, under the file lock: never beside

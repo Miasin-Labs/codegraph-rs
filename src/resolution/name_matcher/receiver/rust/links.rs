@@ -15,7 +15,7 @@ use super::adaptors::{Adapted, adapt, guarded, indexed, item};
 use super::calls::CELLS;
 use super::expr::Tail;
 use super::fields::declared_type;
-use super::lookup::{RustType, assoc_fn_return};
+use super::lookup::{MAX_AUTODEREF, RustType, assoc_fn_return};
 use super::types::{
     Named,
     is_deref_wrapper,
@@ -63,12 +63,21 @@ impl Inference<'_> {
     fn method_value(&self, value: Value, method: &str, guards: u8) -> Option<Value> {
         let ty = self.resolve(value.clone())?;
         if ty.is_project_type(self.context) {
-            let (text, file) = assoc_fn_return(&ty, method, self.reference, self.context)?;
-            return Some(Value::Written {
-                text,
-                self_ty: Some(ty),
-                file,
-            });
+            // Method lookup auto-derefs: `sess.dcx()` on a `Session` is its `EarlySession`'s.
+            let mut owner = ty;
+            for _ in 0..MAX_AUTODEREF {
+                if let Some((text, file)) =
+                    assoc_fn_return(&owner, method, self.reference, self.context)
+                {
+                    return Some(Value::Written {
+                        text,
+                        self_ty: Some(owner),
+                        file,
+                    });
+                }
+                owner = owner.deref_target(self.reference, self.context)?;
+            }
+            return None;
         }
         let adapted = match &value {
             Value::Written { text, .. } => adapt(text, method),

@@ -101,6 +101,18 @@ FROM llvm.units u
 LEFT JOIN llvm.files f ON f.path = u.path;
 ";
 
+/// The view over the SCIP store: every reference a semantic indexer (rust-analyzer,
+/// scip-typescript, …) recorded to a function or method, with where that symbol is defined in the
+/// project (`target_*` NULL for one outside it). `current` as in the MIR views.
+const SCIP_VIEWS: &str = "
+CREATE TEMP VIEW scip_refs AS
+SELECT r.path, r.line, r.symbol, d.path AS target_path, d.line AS target_line,
+       f.language, (f.hash IS disk_hash(r.path)) AS current
+FROM scip.refs r
+JOIN scip.files f ON f.path = r.path
+LEFT JOIN scip.defs d ON d.symbol = r.symbol;
+";
+
 /// Limits of one statement.
 #[derive(Debug, Clone)]
 pub struct SqlOptions {
@@ -302,6 +314,12 @@ fn explain_missing_layer(project_root: &Path, text: String) -> String {
             crate::llvm::sync::lock_path(project_root),
             "C/C++ files in a compile database or a CMake/Meson project",
         )
+    } else if table.starts_with("scip_") || table.starts_with("scip.") {
+        (
+            "SCIP",
+            crate::scip::sync::lock_path(project_root),
+            "an installed indexer: rust-analyzer, scip-typescript, scip-python or scip-go",
+        )
     } else {
         return text;
     };
@@ -441,6 +459,11 @@ fn open(
             crate::llvm::store::read_db_path(project_root),
             "llvm",
             LLVM_VIEWS,
+        ),
+        (
+            crate::scip::store::read_db_path(project_root),
+            "scip",
+            SCIP_VIEWS,
         ),
     ];
     for (store, schema, views) in stores {

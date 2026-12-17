@@ -132,6 +132,30 @@ pub struct Store {
     root: PathBuf,
 }
 
+/// A rustc path's own name: `query` of `codegraph::sql::query`, `languages` of `<A as
+/// B>::languages`, `new` of `Vec::<T>::new`.
+fn own_name(path: &str) -> &str {
+    let mut depth = 0usize;
+    let mut start = 0;
+    let bytes = path.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'<' => depth += 1,
+            b'>' => depth = depth.saturating_sub(1),
+            b':' if depth == 0 && bytes.get(at + 1) == Some(&b':') => {
+                if bytes.get(at + 2) != Some(&b'<') {
+                    start = at + 2;
+                }
+                at += 1;
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    path[start..].trim_end_matches(|c: char| !(c.is_alphanumeric() || c == '_'))
+}
+
 fn db_error(error: rusqlite::Error) -> CodeGraphError {
     CodeGraphError::other(format!("mir store: {error}"))
 }
@@ -275,6 +299,45 @@ impl Store {
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
             .map_err(db_error)?;
         rows.collect::<rusqlite::Result<_>>().map_err(db_error)
+    }
+
+    /// The static calls (no `dyn`/generic dispatch) rustc resolved in files still as it
+    /// compiled them, into targets whose files are too: what the index can take as given.
+    pub fn current_static_calls(&self) -> Result<Vec<crate::db::CompilerCall>> {
+        let current: std::collections::HashSet<String> = self
+            .files()?
+            .into_iter()
+            .filter(|(path, hash)| {
+                crate::layer::hash_file(&self.root.join(path)).as_deref() == Some(hash.as_str())
+            })
+            .map(|(path, _)| path)
+            .collect();
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT path, line, target, target_path, target_line FROM calls
+                 WHERE dispatch IS NULL",
+            )
+            .map_err(db_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(crate::db::CompilerCall {
+                    path: row.get(0)?,
+                    line: row.get(1)?,
+                    target: own_name(&row.get::<_, String>(2)?).to_string(),
+                    target_path: row.get(3)?,
+                    target_line: row.get(4)?,
+                })
+            })
+            .map_err(db_error)?;
+        let mut calls = Vec::new();
+        for call in rows {
+            let call = call.map_err(db_error)?;
+            if current.contains(&call.path) && current.contains(&call.target_path) {
+                calls.push(call);
+            }
+        }
+        Ok(calls)
     }
 
     /// The hash a file's bodies were compiled from.
@@ -471,4 +534,24 @@ fn escape_like(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace('%', "\\%")
         .replace('_', "\\_")
+}
+
+#[cfg(test)]
+mod own_name_tests {
+    use super::own_name;
+
+    #[test]
+    fn a_rustc_path_names_its_last_segment() {
+        assert_eq!(own_name("codegraph::sql::query"), "query");
+        assert_eq!(
+            own_name("<a::Cics as b::FrameworkResolver>::languages"),
+            "languages"
+        );
+        assert_eq!(own_name("Vec::<T>::new"), "new");
+        assert_eq!(
+            own_name("x::<impl x::Extractor<'a>>::create_node"),
+            "create_node"
+        );
+        assert_eq!(own_name("main"), "main");
+    }
 }

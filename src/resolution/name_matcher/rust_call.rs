@@ -84,7 +84,41 @@ pub(super) const TYPED_CONFIDENCE: f64 = 0.9;
 /// Types the std prelude brings into every module: a bare reference to one
 /// names std's unless the file defines or imports a project namesake (as
 /// `crate::error::Result` is).
-const PRELUDE_TYPES: &[&str] = &["Box", "Option", "Result", "String", "Vec"];
+pub(in crate::resolution::name_matcher) const PRELUDE_TYPES: &[&str] =
+    &["Box", "Option", "Result", "String", "Vec"];
+
+/// The traits the std prelude (2021/2024 editions) brings into every module.
+pub(in crate::resolution::name_matcher) const PRELUDE_TRAITS: &[&str] = &[
+    "AsMut",
+    "AsRef",
+    "Clone",
+    "Copy",
+    "Default",
+    "DoubleEndedIterator",
+    "Drop",
+    "Eq",
+    "ExactSizeIterator",
+    "Extend",
+    "Fn",
+    "FnMut",
+    "FnOnce",
+    "From",
+    "FromIterator",
+    "Into",
+    "IntoIterator",
+    "Iterator",
+    "Ord",
+    "PartialEq",
+    "PartialOrd",
+    "Send",
+    "Sized",
+    "Sync",
+    "ToOwned",
+    "ToString",
+    "TryFrom",
+    "TryInto",
+    "Unpin",
+];
 
 /// Crates whose `use` paths never name a project item.
 const STD_CRATES: &[&str] = &["alloc", "core", "std"];
@@ -135,8 +169,12 @@ pub(super) fn match_rust_call(
     if syntax == Syntax::Bare {
         match bare_binding(reference, context) {
             BareBinding::Item { node, imported } => {
-                let runs =
-                    syntax.admits(&node, &mut scope) && !syntax.names_local(reference, context);
+                // The module tree bound the name to this variant: it is in scope, through
+                // however many globs (`use super::prelude::*` re-exporting `Policy::Allow`).
+                let bound_variant =
+                    node.kind == NodeKind::EnumMember && node.language == Language::Rust;
+                let runs = (bound_variant || syntax.admits(&node, &mut scope))
+                    && !syntax.names_local(reference, context);
                 return Some(runs.then(|| bound_to(reference, context, &node, imported)));
             }
             // `cfg` alternatives: one of them, as the name rules pick.

@@ -20,6 +20,7 @@ use super::module_tree::{
     macro_level_uses,
     module_file,
     resolve_in_module,
+    use_enum_variant,
     use_source,
 };
 use super::use_tree::{LocalUse, UseBinding, UseLeaf};
@@ -266,6 +267,11 @@ fn leaves_binding(
             continue;
         };
         let Some(source) = use_source(context, caller, path) else {
+            if let Some(variant) = use_enum_variant(context, caller, path, original)
+                && !found.iter().any(|known| known.id == variant.id)
+            {
+                found.push(variant);
+            }
             continue;
         };
         // (Not a one-file crate's: the layout cannot see `#[path]`
@@ -286,7 +292,13 @@ fn leaves_binding(
             }
             Resolution::Ambiguous(nodes) => found.extend(nodes),
             Resolution::External => return BareBinding::External,
-            Resolution::NotFound => {}
+            Resolution::NotFound => {
+                if let Some(variant) = use_enum_variant(context, caller, path, original)
+                    && !found.iter().any(|known| known.id == variant.id)
+                {
+                    found.push(variant);
+                }
+            }
         }
     }
     match found.len() {

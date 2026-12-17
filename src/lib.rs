@@ -16,6 +16,7 @@ pub mod llvm;
 pub mod mir;
 pub mod project_config;
 pub mod resolution;
+pub mod scip;
 pub mod sql;
 pub mod sync;
 pub mod types;

@@ -10,7 +10,7 @@ codegraph sql "SELECT * FROM json_each(flow('src/flow/mod.rs', 'flow'), '$.block
 
 - Tables `nodes`, `edges`, `files`, `unresolved_refs`; views `calls`, `mir_calls` (rustc's call targets),
   `mir_bodies`, `llvm_calls` (clang's call targets for C/C++: `target_path` NULL = outside the project,
-  `dispatch = 'indirect'` = through a pointer or vtable), `llvm_bodies`, `llvm_units`; functions `file_text()`,
+  `dispatch = 'indirect'` = through a pointer or vtable), `llvm_bodies`, `llvm_units`, `scip_refs` (what an installed SCIP indexer such as rust-analyzer resolved); functions `file_text()`,
   `flow()`, `mir_graph()`. `PRAGMA table_info(<table>)` lists columns.
 - One function's graph: `flow_text(path, fn)` reads like the code (`B3 :120 if …`, `↺` loops, `← B1, B2` joins);
   `flow_paths(path, fn, 'B0', 'exit')`, `flow_dominators(path, fn)`, `flow_defs(path, fn, 'var')` (where a Rust

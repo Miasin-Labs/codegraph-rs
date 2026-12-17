@@ -2,13 +2,16 @@
 //! what a callee's signature returns, and which of several same-named
 //! definitions a file means.
 
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, LazyLock};
+
+use regex::Regex;
 
 use super::bindings::assignment;
 use super::crates::project_crate_dir;
 use super::types::{Named, named_type, signature_return};
 use crate::resolution::line_index::Lines;
+use crate::resolution::name_matcher::rust_call::{PRELUDE_TRAITS, PRELUDE_TYPES};
 use crate::resolution::name_matcher::rust_generics::{
     generic_bounds,
     impl_block_at,
@@ -27,6 +30,45 @@ use crate::types::{Language, Node, NodeKind, Visibility};
 
 /// How many `use`/alias hops a type path is followed through.
 const MAX_HOPS: u8 = 6;
+
+/// How many `Deref` targets a method call is followed through (`Session` → `EarlySession`).
+pub(in crate::resolution::name_matcher) const MAX_AUTODEREF: u8 = 3;
+
+/// A type or trait the std prelude brings into every module: std's wherever nothing in scope
+/// shadows it, never a namesake another crate defines (rust-lang/rust's `#![no_core]` test
+/// fixtures declare `Vec`, `Option`, `Default`).
+fn is_prelude_name(name: &str) -> bool {
+    PRELUDE_TYPES.contains(&name) || PRELUDE_TRAITS.contains(&name)
+}
+
+/// `impl Deref for Name<..> { type Target = Written; }` in a file: each type's target as
+/// written.
+fn deref_targets(file: &str, context: &dyn ResolutionContext) -> HashMap<String, String> {
+    static IMPL_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\bimpl\b[^{;]*?\bDeref\s+for\s+&?([A-Za-z_][A-Za-z0-9_]*)[^{;]*\{")
+            .expect("valid deref impl regex")
+    });
+    static TARGET_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\btype\s+Target\s*=\s*([^;]+);").expect("valid deref target regex")
+    });
+    let Some(source) = context.read_file_arc(file) else {
+        return HashMap::new();
+    };
+    let mut targets = HashMap::new();
+    for captures in IMPL_RE.captures_iter(&source) {
+        let (Some(name), Some(whole)) = (captures.get(1), captures.get(0)) else {
+            continue;
+        };
+        let body = &source[whole.end()..];
+        let body = &body[..body.find("\nimpl").unwrap_or(body.len())];
+        if let Some(target) = TARGET_RE.captures(body).and_then(|c| c.get(1)) {
+            targets
+                .entry(name.as_str().to_string())
+                .or_insert_with(|| target.as_str().trim().to_string());
+        }
+    }
+    targets
+}
 /// How many supertrait levels a trait method is looked up through.
 const MAX_SUPERTRAIT_DEPTH: u8 = 4;
 
@@ -117,10 +159,19 @@ struct Rank {
 }
 
 impl RustType {
+    /// A type known by name alone; a prelude type or trait is std's.
     fn anywhere(name: &str) -> Self {
+        let home = if is_prelude_name(name) {
+            Home::External {
+                krate: Some("std".to_string()),
+                path: vec![name.to_string()],
+            }
+        } else {
+            Home::Anywhere { globs: Vec::new() }
+        };
         RustType {
             name: name.to_string(),
-            home: Home::Anywhere { globs: Vec::new() },
+            home,
             dispatch: None,
         }
     }
@@ -440,6 +491,31 @@ impl RustType {
         fields.first().copied()
     }
 
+    /// What `*value` is for a value of this project type: the `Target` of an `impl Deref for`
+    /// it written in the file declaring it (`Session` → `EarlySession`), resolved there.
+    pub(in crate::resolution::name_matcher) fn deref_target(
+        &self,
+        reference: &UnresolvedRef,
+        context: &dyn ResolutionContext,
+    ) -> Option<RustType> {
+        if self.dispatch.is_some() || !self.is_project_type(context) {
+            return None;
+        }
+        let nodes = context.get_nodes_by_name(&self.name);
+        let declaration = self.struct_declaration(&nodes, reference, context)?;
+        let file = declaration.file_path.clone();
+        let targets = context.get_file_derived(&file, "rust-deref-targets", &mut || {
+            Arc::new(deref_targets(&file, context))
+        });
+        let written = targets
+            .downcast_ref::<HashMap<String, String>>()?
+            .get(&self.name)?
+            .clone();
+        let path = written.split('<').next().unwrap_or(&written).trim();
+        let target = resolve_type(path, &file, reference, context);
+        (target.is_project_type(context) && target.name != self.name).then_some(target)
+    }
+
     /// The project's `struct` declaration of this type: the one nearest the
     /// reference, `None` when none is or two tie.
     pub(super) fn struct_declaration<'a>(
@@ -679,6 +755,10 @@ fn resolve_path(path: &str, file: &str, context: &dyn ResolutionContext) -> Reso
             Some(node) => Home::Defined {
                 file: node.file_path,
                 qualified: node.qualified_name,
+            },
+            None if is_prelude_name(name) => Home::External {
+                krate: Some("std".to_string()),
+                path: vec![name.to_string()],
             },
             None => Home::Anywhere {
                 globs: glob_modules(file, context),

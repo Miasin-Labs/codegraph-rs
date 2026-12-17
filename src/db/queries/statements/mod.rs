@@ -5,6 +5,7 @@
 //! Generated-file detection comes from `crate::extraction::generated_detection`.
 
 mod cache;
+mod compiler_calls;
 mod edges;
 mod files;
 mod models;
@@ -16,6 +17,7 @@ mod unresolved;
 use std::cell::RefCell;
 
 use cache::NodeLru;
+pub use compiler_calls::{CallSource, CompilerCall, CompilerCallsApplied};
 pub use models::*;
 
 use crate::db::connection::Db;

@@ -24,6 +24,7 @@ pub(crate) use php::match_access as match_php_access;
 pub(super) use php::match_instance_call as match_php_instance_call;
 pub(super) use rust::{
     Dispatch,
+    MAX_AUTODEREF,
     RustType,
     external_path,
     file_is_module,
