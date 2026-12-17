@@ -216,7 +216,7 @@ pub fn stored_cfg(
 }
 
 /// `budget`, cut to the time left before `deadline`.
-fn within(budget: Duration, deadline: Option<std::time::Instant>) -> Duration {
+pub(crate) fn within(budget: Duration, deadline: Option<std::time::Instant>) -> Duration {
     deadline.map_or(budget, |deadline| {
         budget.min(deadline.saturating_duration_since(std::time::Instant::now()))
     })
@@ -228,16 +228,16 @@ const CLANG_BUDGET: Duration = Duration::from_secs(600);
 const DEMANGLE_BUDGET: Duration = Duration::from_secs(120);
 
 /// What a bounded subprocess left: `status` is `None` when it ran out of time.
-struct Captured {
-    success: Option<bool>,
-    stdout: String,
-    stderr: String,
+pub(crate) struct Captured {
+    pub(crate) success: Option<bool>,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
 }
 
 /// Run `command` with `stdin` as its input, its output collected in
 /// anonymous files (a pipe nobody reads would stall it), killed with its
 /// process group after `budget`.
-fn run_captured(
+pub(crate) fn run_captured(
     command: &mut Command,
     stdin: Option<&str>,
     budget: Duration,

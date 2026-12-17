@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use super::tidy::tidy;
-use super::{FlowError, FlowGraph, FlowOptions, Selector, syntax};
+use super::{FlowError, FlowGraph, FlowOptions, Selector, gcc, syntax};
 use crate::llvm::{self, LlvmError};
 
 pub(super) fn flow(
@@ -39,7 +39,7 @@ pub(super) fn flow(
                    caller does not compile";
         return syntax::flow(project_root, relative, selector, why);
     }
-    let reason = match llvm::llvm_cfg_by(&project_root.join(relative), &target, options.mir.deadline) {
+    let mut reason = match llvm::llvm_cfg_by(&project_root.join(relative), &target, options.mir.deadline) {
         Ok(Some(raw)) => return Ok(tidy(raw, options.cleanup, options.level)),
         Ok(None) => "no compile_commands.json (CMake: -DCMAKE_EXPORT_COMPILE_COMMANDS=ON; Meson writes one; \
                      otherwise `intercept-build make`)"
@@ -48,5 +48,17 @@ pub(super) fn flow(
             why.lines().next().unwrap_or_default().chars().take(240).collect()
         }
     };
+    if let Some(command) = llvm::compile_command(&project_root.join(relative)) {
+        match gcc::cfg(
+            &project_root.join(relative),
+            &command,
+            &target,
+            options.mir.deadline,
+        ) {
+            Ok(Some(raw)) => return Ok(tidy(raw, options.cleanup, options.level)),
+            Ok(None) => {}
+            Err(why) => reason = format!("{reason}; gcc: {why}"),
+        }
+    }
     syntax::flow(project_root, relative, selector, &reason)
 }

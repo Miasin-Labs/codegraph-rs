@@ -4,6 +4,7 @@
 //! Detail: docs/architecture/flow.md.
 
 mod c;
+mod gcc;
 pub mod graph;
 mod rust;
 mod syntax;
