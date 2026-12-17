@@ -114,6 +114,16 @@ impl<'a> TreeSitterExtractor<'a> {
             });
         }
 
+        let values = ext.extract_value_arguments(node, self.source);
+        if !values.is_empty()
+            && let Some(scope_id) = self.node_stack.last()
+        {
+            let references = values
+                .into_iter()
+                .map(|value| value.into_reference(scope_id.clone()));
+            self.unresolved_references.extend(references);
+        }
+
         // Nested NAMED functions inside a body — function declarations and named
         // function expressions like `.on('mount', function onmount(){})` — become
         // their own nodes so the graph can link to them (callback handlers, local

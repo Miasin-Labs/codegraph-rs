@@ -49,6 +49,7 @@ use crate::extraction::tree_sitter_types::{
     NodeExtra,
     SyntaxNode,
     TokenCall,
+    ValueArgument,
 };
 use crate::types::{EdgeKind, NodeKind, UnresolvedReference, Visibility};
 
@@ -376,6 +377,32 @@ impl LanguageExtractor for RustExtractor {
             .next()
             .is_some_and(|c| c.is_uppercase())
             .then(|| last.to_string())
+    }
+
+    /// `map_err(db_error)`, `iter().map(crate::utils::now_ms)`: a lowercase path passed as an
+    /// argument may be a function handed over to be called. Locals look the same here;
+    /// resolution tells them apart (a local shadows an item) and drops them.
+    fn extract_value_arguments(&self, node: SyntaxNode<'_>, source: &str) -> Vec<ValueArgument> {
+        if node.kind() != "arguments" {
+            return Vec::new();
+        }
+        named_children(node)
+            .into_iter()
+            .filter(|argument| matches!(argument.kind(), "identifier" | "scoped_identifier"))
+            .filter_map(|argument| {
+                let path = get_node_text(argument, source);
+                let last = path.rsplit("::").next().unwrap_or(path);
+                let lowercase = last.starts_with(|c: char| c.is_lowercase() || c == '_');
+                (lowercase && path != "self").then(|| {
+                    let at = argument.start_position();
+                    ValueArgument {
+                        name: path.to_string(),
+                        line: at.row as u32 + 1,
+                        column: at.column as u32,
+                    }
+                })
+            })
+            .collect()
     }
 
     fn extract_import(&self, node: SyntaxNode<'_>, source: &str) -> ImportOutcome {

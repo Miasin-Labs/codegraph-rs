@@ -679,6 +679,24 @@ pub fn is_php_function_call(metadata: Option<&Metadata>) -> bool {
         .unwrap_or(false)
 }
 
+/// Reference metadata key set on a Rust path passed as a value (`map_err(db_error)`): it
+/// resolves as a bare call's name would (locals shadow items), and one that names nothing in
+/// the project (a local) is dropped, not kept unresolved.
+pub const FN_VALUE: &str = "fnValue";
+
+/// Metadata marking a Rust path passed as a value.
+pub fn fn_value_metadata() -> Metadata {
+    Metadata::from_iter([(FN_VALUE.to_string(), serde_json::Value::Bool(true))])
+}
+
+/// Whether `metadata` marks a Rust path passed as a value.
+pub fn is_fn_value(metadata: Option<&Metadata>) -> bool {
+    metadata
+        .and_then(|metadata| metadata.get(FN_VALUE))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+}
+
 /// An edge representing a relationship between two nodes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -35,6 +35,24 @@ Resolution types that chain link by link (`infer_rust_chain_type`) instead of
 re-reading the file; a chain it cannot type falls back to the name rules
 below.
 
+## Rust functions passed by name, and attributes
+
+**A lowercase path passed as a call argument** (`map_err(db_error)`, `map(crate::util::trim)`)
+is a `References` reference marked `fnValue` at the path's own position
+(`LanguageExtractor::extract_value_arguments`, `ValueArgument`). Extraction cannot tell a fn
+from a local; resolution does: a marked bare name resolves by the bare-call rules
+(`rust_call::Syntax::Bare`: locals shadow items, the name must be bound in scope by a module
+item, `use`, glob or enclosing-body item, never a same-named fn elsewhere in the crate), the
+framework and import strategies are skipped, the target must be a function or method, and a
+marked reference that resolves to nothing (a local passed on) leaves `unresolved_refs`
+(`resolver/persist.rs::settled_keys`). Local-binding detection is `is_local_at_call`'s: a
+closure parameter used inside a multi-line struct literal can still be taken for an item.
+
+**A Rust declaration's outer attributes are its `decorators`**: the `#[..]` items right
+before it (doc comments between skipped) as written inside the brackets, whitespace collapsed:
+`["test"]`, `["cfg(test)"]`, `["tokio::test(flavor = \"current_thread\")"]`, read from the
+per-file sibling index (`siblings.rs::preceding_attributes`).
+
 ## Rust item names
 
 **Rust extraction keeps what names a Rust item**: a path type is one reference

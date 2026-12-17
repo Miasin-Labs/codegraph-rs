@@ -205,6 +205,11 @@ Detail: docs/architecture/extraction.md.
   generates are never extracted (only the def and the call site; rustc's MIR in `mir_bodies` has the
   expanded code).
 - **Language additions pin sizes with count tests** (nodes/edges a fixture yields).
+- **A Rust fn passed by name is a `references` edge or nothing** (`fnValue`,
+ `extract_value_arguments`): resolved only by the bare-call rules, bound in scope, to a function
+ or method; one that names nothing (a local) is dropped, not kept unresolved
+ (`resolver/persist.rs::settled_keys`). Rust outer attributes are `decorators` (`["test"]`).
+ Detail: docs/architecture/extraction.md; evidence: docs/evidence.md#rust-extraction.
 - **Changing what extraction records bumps `EXTRACTION_VERSION`**
   (`src/extraction/extraction_version.rs`), e.g. Rust's compact `receiver`
   text (`extraction/languages/rust/receiver_text.rs`). What Rust extraction

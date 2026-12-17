@@ -2,7 +2,7 @@ use super::context::named_children;
 use super::extractor::TreeSitterExtractor;
 use crate::extraction::tree_sitter_helpers::generate_node_id;
 use crate::extraction::tree_sitter_types::{NodeExtra, SyntaxNode};
-use crate::types::{Edge, EdgeKind, Node, NodeKind};
+use crate::types::{Edge, EdgeKind, Language, Node, NodeKind};
 use crate::utils::now_ms;
 
 impl<'a> TreeSitterExtractor<'a> {
@@ -47,6 +47,17 @@ impl<'a> TreeSitterExtractor<'a> {
         let qualified_name = extra
             .qualified_name
             .unwrap_or_else(|| self.build_qualified_name(name));
+        let decorators = extra
+            .decorators
+            .or_else(|| {
+                self.extractor
+                    .and_then(|ext| ext.extract_modifiers(node, self.source))
+            })
+            .or_else(|| {
+                (self.language == Language::Rust)
+                    .then(|| self.preceding_attributes(node))
+                    .flatten()
+            });
 
         let new_node = Node {
             id: id.clone(),
@@ -71,10 +82,7 @@ impl<'a> TreeSitterExtractor<'a> {
             is_async: extra.is_async,
             is_static: extra.is_static,
             is_abstract: extra.is_abstract,
-            decorators: extra.decorators.or_else(|| {
-                self.extractor
-                    .and_then(|ext| ext.extract_modifiers(node, self.source))
-            }),
+            decorators,
             type_parameters: None,
             updated_at: now_ms(),
         };

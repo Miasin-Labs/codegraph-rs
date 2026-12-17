@@ -18,6 +18,8 @@ use crate::extraction::tree_sitter_types::SyntaxNode;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SiblingKind {
     Decorator,
+    /// A Rust outer attribute (`#[test]`).
+    Attribute,
     Comment,
     Other,
 }
@@ -26,6 +28,8 @@ impl SiblingKind {
     fn of(kind: &str) -> Self {
         if is_decorator_kind(kind) {
             Self::Decorator
+        } else if kind == "attribute_item" {
+            Self::Attribute
         } else if matches!(
             kind,
             "comment" | "line_comment" | "block_comment" | "documentation_comment"
@@ -109,5 +113,27 @@ impl TreeSitterExtractor<'_> {
             .map(|s| self.source.get(s.start..s.end).unwrap_or(""))
             .collect();
         docstring_from_comments(&comments)
+    }
+
+    /// The Rust outer attributes right before `node` (doc comments between them skipped), as
+    /// written inside `#[..]` with whitespace runs collapsed: `test`, `tokio::test(flavor =
+    /// "current_thread")`, `cfg(test)`. `None` when there are none.
+    pub(super) fn preceding_attributes(&mut self, node: SyntaxNode<'_>) -> Option<Vec<String>> {
+        let parent = node.parent()?;
+        let siblings = self.siblings.of(parent);
+        let idx = position_of(siblings, node)?;
+        let mut attributes: Vec<String> = siblings[..idx]
+            .iter()
+            .rev()
+            .take_while(|s| matches!(s.kind, SiblingKind::Attribute | SiblingKind::Comment))
+            .filter(|s| s.kind == SiblingKind::Attribute)
+            .filter_map(|s| {
+                let text = self.source.get(s.start..s.end)?;
+                let inner = text.strip_prefix("#[")?.strip_suffix(']')?;
+                Some(inner.split_whitespace().collect::<Vec<_>>().join(" "))
+            })
+            .collect();
+        attributes.reverse();
+        (!attributes.is_empty()).then_some(attributes)
     }
 }

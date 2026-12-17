@@ -17,5 +17,7 @@ codegraph sql "SELECT * FROM json_each(flow('src/flow/mod.rs', 'flow'), '$.block
   variable's value comes from at each read). Recursion no stack guard bounds:
   `unguarded_cycles('ensure_sufficient_stack')`.
 - `query` syncs the index before it reads, so answers match the files on disk.
+- Real callers only: `calls WHERE synthesized_by IS NULL` (synthesized rows include trait → impl edges). A Rust fn
+  passed by name (`map_err(db_error)`) is a `references` edge. Rust tests: `nodes.decorators LIKE '%"test"%'`.
 - Use it instead of grep for definitions, callers, callees, call chains (`WITH RECURSIVE`) and control flow;
   grep is for strings, log messages and config keys.

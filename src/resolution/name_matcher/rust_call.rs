@@ -60,6 +60,7 @@ use crate::types::{
     Node,
     NodeKind,
     dropped_receiver_text,
+    is_fn_value,
     receiver_was_dropped,
 };
 
@@ -150,6 +151,11 @@ pub(super) fn match_rust_call(
                 return Some(pick_alternative(reference, &admitted, context));
             }
             BareBinding::External | BareBinding::Unindexed => return Some(None),
+            // A name passed as a value is in scope or names nothing: rustc binds it as it
+            // binds any path, so no same-named fn elsewhere in the crate is a candidate.
+            BareBinding::Unbound if is_fn_value(reference.metadata.as_ref()) => {
+                return Some(None);
+            }
             BareBinding::Unbound => {}
         }
     }
@@ -523,10 +529,15 @@ enum Syntax {
 }
 
 impl Syntax {
-    /// The syntax of a Rust call recorded under a plain name; `None` for
-    /// anything else, or when the call site cannot be read.
+    /// The syntax of a Rust call recorded under a plain name, or of a name passed as a value
+    /// (`map_err(db_error)`, read like a bare call's name); `None` for anything else, or when
+    /// the call site cannot be read.
     fn of(reference: &UnresolvedRef, context: &dyn ResolutionContext) -> Option<Syntax> {
-        if reference.language != Language::Rust || reference.reference_kind != EdgeKind::Calls {
+        let value = reference.reference_kind == EdgeKind::References
+            && is_fn_value(reference.metadata.as_ref());
+        if reference.language != Language::Rust
+            || !(reference.reference_kind == EdgeKind::Calls || value)
+        {
             return None;
         }
         if receiver_was_dropped(reference.metadata.as_ref()) {

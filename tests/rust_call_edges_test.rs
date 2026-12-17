@@ -551,6 +551,65 @@ async fn dependency_method_names_are_not_resolved_by_name_alone() {
     );
 }
 
+/// One SQL statement's text column over the index, in order.
+fn strings(root: &Path, sql: &str) -> Vec<String> {
+    let conn = DatabaseConnection::open(get_database_path(root)).unwrap();
+    let db = conn.get_db().unwrap();
+    let mut stmt = db.conn().prepare(sql).unwrap();
+    stmt.query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+/// A function passed by name (`map_err(wrap)`, `map(crate::util::trim)`) is a `references`
+/// edge to it; a local passed on resolves to nothing and is not kept unresolved, and a
+/// same-named fn the file never brings into scope is no target.
+#[tokio::test(flavor = "current_thread")]
+async fn a_function_passed_by_name_is_a_reference_to_it() {
+    let (dir, _) = index_crate(&[
+        ("src/lib.rs", "mod util;\nmod other;\nmod app;\n"),
+        ("src/util.rs", "pub fn trim(s: &str) -> &str { s.trim() }\n"),
+        (
+            "src/other.rs",
+            "pub fn input(s: &str) -> usize { s.len() }\n",
+        ),
+        (
+            "src/app.rs",
+            "fn wrap(e: std::io::Error) -> String { e.to_string() }\n\
+             pub fn run(lines: Vec<&str>, input: &str) -> Result<usize, String> {\n\
+             \x20   let trimmed: Vec<&str> = lines.into_iter().map(crate::util::trim).collect();\n\
+             \x20   let n = std::fs::read_to_string(input).map_err(wrap)?;\n\
+             \x20   Ok(trimmed.len() + n.len() + Some(input).map(str::len).unwrap_or(0))\n\
+             }\n\
+             #[cfg(test)]\nmod tests {\n    #[test]\n    fn runs() {}\n}\n",
+        ),
+    ])
+    .await;
+    let root = dir.path();
+    let references = strings(
+        root,
+        "SELECT s.name || ' -> ' || t.file_path || ': ' || t.name
+         FROM edges e JOIN nodes s ON s.id = e.source JOIN nodes t ON t.id = e.target
+         WHERE e.kind = 'references' AND json_extract(e.metadata, '$.fnValue') ORDER BY 1",
+    );
+    assert_eq!(
+        references,
+        ["run -> src/app.rs: wrap", "run -> src/util.rs: trim"],
+        "the parameter `input` is no reference to other::input"
+    );
+    let left = strings(
+        root,
+        "SELECT reference_name FROM unresolved_refs WHERE json_extract(metadata, '$.fnValue')",
+    );
+    assert!(left.is_empty(), "{left:?}");
+    let decorators = strings(
+        root,
+        "SELECT name || ' ' || decorators FROM nodes WHERE name IN ('runs', 'tests') ORDER BY 1",
+    );
+    assert_eq!(decorators, [r#"runs ["test"]"#, r#"tests ["cfg(test)"]"#]);
+}
+
 /// Every `calls` edge as `source -> target file: target qualified name`.
 fn call_targets(root: &Path) -> Vec<String> {
     let conn = DatabaseConnection::open(get_database_path(root)).unwrap();

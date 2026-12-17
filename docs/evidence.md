@@ -36,6 +36,21 @@ path+line, linked to the section it discusses), it reached 93k / 102k.
 Rust extraction of item names (a path type as one reference, impl-qualified
 associated items) arrived with `EXTRACTION_VERSION` 35.
 
+Functions passed by name and attributes as `decorators` arrived with `EXTRACTION_VERSION` 41
+(2026-12-16, codegraph-rs indexed on itself). Before: private fns with no caller in the index
+and none in rustc's `mir_calls` were 25, yet rustc's dead-code lint passed on all of them;
+`db_error` (`.map_err(db_error)` 50+ times) had no incoming edge. After: `db_error` has 70
+`references` edges, 167 `fnValue` edges in all (128 exact-match, 30 import, 9
+qualified-name; every target a function or method), none left in `unresolved_refs`, and 4
+uncalled fns remain (`is_zero`/`yes` are named only in `#[serde(..)]` strings). A first cut
+that let the framework and import strategies and the crate-wide name fallback answer made 299
+edges, with `error` → the file `error.rs`, `sql` → a module, and a `for` binding `line` → a
+same-named fn in an unrelated module; skipping them and requiring the name to be bound in
+scope removed those. Known miss: `Some(block)` with `block` a closure parameter inside a
+multi-line struct literal resolves to a same-file fn `block` (`is_local_at_call` ends a
+closure's scope at its first comma). `#[test]` functions now carry `decorators = ["test"]`,
+so a query can leave tests out without matching names.
+
 ## Resolution (all languages)
 
 ### Call confidence

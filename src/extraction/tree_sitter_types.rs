@@ -170,6 +170,36 @@ impl TokenCall {
     }
 }
 
+/// A path passed as a value (`map_err(db_error)`, `iter().map(Some)`), recorded as a
+/// `References` reference marked [`FN_VALUE`](crate::types::FN_VALUE). Returned by
+/// [`LanguageExtractor::extract_value_arguments`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValueArgument {
+    /// The path as written: `db_error`, `crate::utils::now_ms`, `Self::helper`.
+    pub name: String,
+    /// 1-based line of the path.
+    pub line: u32,
+    /// 0-based column of the path.
+    pub column: u32,
+}
+
+impl ValueArgument {
+    /// The marked `References` reference this argument contributes from `from_node_id`.
+    pub fn into_reference(self, from_node_id: String) -> UnresolvedReference {
+        UnresolvedReference {
+            from_node_id,
+            reference_name: self.name,
+            reference_kind: EdgeKind::References,
+            line: self.line,
+            column: self.column,
+            file_path: None,
+            language: None,
+            candidates: None,
+            metadata: Some(crate::types::fn_value_metadata()),
+        }
+    }
+}
+
 /// A member read or written (`$user->is_admin = true` writes `is_admin` of
 /// `$user`), recorded as a `Reads`/`Writes` reference from the enclosing
 /// scope. Returned by [`LanguageExtractor::extract_accesses`].
@@ -532,6 +562,13 @@ pub trait LanguageExtractor: Send + Sync {
     /// from the enclosing scope), or `None`.
     fn extract_value_reference(&self, _node: SyntaxNode<'_>, _source: &str) -> Option<String> {
         None
+    }
+
+    /// The plain paths `node` itself passes as arguments (Rust `map_err(db_error)`): each may
+    /// name a function handed over to be called later. The body walker records each from the
+    /// enclosing scope; resolution decides whether it names a project item or a local.
+    fn extract_value_arguments(&self, _node: SyntaxNode<'_>, _source: &str) -> Vec<ValueArgument> {
+        Vec::new()
     }
 
     /// Node types representing a file-level package/namespace declaration

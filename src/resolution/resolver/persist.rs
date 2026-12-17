@@ -3,7 +3,33 @@ use super::ReferenceResolver;
 use super::snapshot::ResolverSnapshot;
 use crate::db::ResolvedRefKey;
 use crate::error::Result;
-use crate::resolution::types::{ResolutionResult, ResolutionStats};
+use crate::resolution::types::{ResolutionResult, ResolutionStats, UnresolvedRef};
+use crate::types::is_fn_value;
+
+/// The references a resolution settled, to leave `unresolved_refs`: every resolved one, and
+/// every path passed as a value that named nothing in the project (a local passed on is no
+/// reference worth keeping).
+fn settled_keys(result: &ResolutionResult) -> Vec<ResolvedRefKey> {
+    let key = |reference: &UnresolvedRef| ResolvedRefKey {
+        from_node_id: reference.from_node_id.clone(),
+        reference_name: reference.reference_name.clone(),
+        reference_kind: reference.reference_kind.as_str().to_string(),
+        line: reference.line,
+        column: reference.column,
+    };
+    result
+        .resolved
+        .iter()
+        .map(|resolved| key(&resolved.original))
+        .chain(
+            result
+                .unresolved
+                .iter()
+                .filter(|reference| is_fn_value(reference.metadata.as_ref()))
+                .map(key),
+        )
+        .collect()
+}
 
 impl ReferenceResolver {
     /// Resolve and persist edges to database
@@ -17,18 +43,8 @@ impl ReferenceResolver {
         if !edges.is_empty() {
             self.context.queries.insert_edges(&edges)?;
         }
-        if !result.resolved.is_empty() {
-            let keys: Vec<ResolvedRefKey> = result
-                .resolved
-                .iter()
-                .map(|resolved_ref| ResolvedRefKey {
-                    from_node_id: resolved_ref.original.from_node_id.clone(),
-                    reference_name: resolved_ref.original.reference_name.clone(),
-                    reference_kind: resolved_ref.original.reference_kind.as_str().to_string(),
-                    line: resolved_ref.original.line,
-                    column: resolved_ref.original.column,
-                })
-                .collect();
+        let keys = settled_keys(&result);
+        if !keys.is_empty() {
             self.context
                 .queries
                 .delete_specific_resolved_references(&keys)?;
@@ -81,18 +97,8 @@ impl ReferenceResolver {
             if !edges.is_empty() {
                 self.context.queries.insert_edges(&edges)?;
             }
-            if !result.resolved.is_empty() {
-                let keys: Vec<ResolvedRefKey> = result
-                    .resolved
-                    .iter()
-                    .map(|resolved_ref| ResolvedRefKey {
-                        from_node_id: resolved_ref.original.from_node_id.clone(),
-                        reference_name: resolved_ref.original.reference_name.clone(),
-                        reference_kind: resolved_ref.original.reference_kind.as_str().to_string(),
-                        line: resolved_ref.original.line,
-                        column: resolved_ref.original.column,
-                    })
-                    .collect();
+            let keys = settled_keys(&result);
+            if !keys.is_empty() {
                 self.context
                     .queries
                     .delete_specific_resolved_references(&keys)?;

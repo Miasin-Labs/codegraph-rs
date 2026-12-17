@@ -12,7 +12,7 @@ use crate::resolution::types::{
     UnresolvedRef,
 };
 use crate::resolution::{alias_binding, call_target, name_matcher, php_functions, python_super};
-use crate::types::{EdgeKind, Language, NodeKind};
+use crate::types::{EdgeKind, Language, NodeKind, is_fn_value};
 
 /// Resolve one reference, then forward calls that landed on an alias binding
 /// to the symbol the alias names (see [`crate::resolution::alias_binding`]).
@@ -86,6 +86,15 @@ fn resolve_one_strategies(
     }
     if context.is_built_in_or_external(reference) {
         return None;
+    }
+    // A path passed as a value (`map_err(db_error)`) is a function or nothing: the Rust name
+    // rules alone decide, never a framework's or an import's pick of a module or file.
+    if is_fn_value(reference.metadata.as_ref()) {
+        return name_matcher::match_reference(reference, context).filter(|result| {
+            context
+                .get_node_by_id(&result.target_node_id)
+                .is_some_and(|node| matches!(node.kind, NodeKind::Function | NodeKind::Method))
+        });
     }
 
     // PHP `f()`: PHP's function-name rules alone decide — an alias, a
