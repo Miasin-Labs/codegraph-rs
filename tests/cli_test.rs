@@ -245,7 +245,7 @@ async fn help_lists_every_subcommand() {
     let out = run_cli(&root, &["--help"]);
     assert!(out.status.success(), "--help should exit 0");
     let stdout = stdout_str(&out);
-    for sub in ["init", "index", "sync", "query"] {
+    for sub in ["init", "index", "sync", "sql"] {
         assert!(
             stdout.contains(sub),
             "--help missing subcommand {sub}:\n{stdout}"

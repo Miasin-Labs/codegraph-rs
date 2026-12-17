@@ -111,8 +111,12 @@ impl CallGraph {
         Ok(CallGraph::new(symbols, &calls))
     }
 
-    fn at(&self, id: &str) -> Option<usize> {
+    pub(crate) fn at(&self, id: &str) -> Option<usize> {
         self.index.get(id).copied()
+    }
+
+    pub(crate) fn symbol(&self, at: usize) -> &Symbol {
+        &self.symbols[at]
     }
 
     fn describe(&self, at: usize) -> serde_json::Map<String, Value> {
@@ -385,10 +389,10 @@ impl Loaded {
 /// here do bounded work (or stop at the deadline themselves), so the
 /// statement's deadline waits for them to return and the row they produced
 /// is read, as with `flow()`.
-struct Held<'a>(&'a AtomicBool);
+pub(super) struct Held<'a>(&'a AtomicBool);
 
 impl<'a> Held<'a> {
-    fn new(flag: &'a AtomicBool) -> Self {
+    pub(super) fn new(flag: &'a AtomicBool) -> Self {
         flag.store(true, Ordering::Relaxed);
         Held(flag)
     }
@@ -410,7 +414,7 @@ fn text_arg(ctx: &Context<'_>, at: usize, what: &str) -> rusqlite::Result<Option
 }
 
 /// An optional count argument within `1..=most`: `default` when absent or NULL.
-fn count_arg(
+pub(super) fn count_arg(
     ctx: &Context<'_>,
     at: usize,
     default: usize,
@@ -429,7 +433,7 @@ fn count_arg(
     }
 }
 
-fn to_text(rows: Vec<Value>) -> rusqlite::Result<Option<String>> {
+pub(super) fn to_text(rows: Vec<Value>) -> rusqlite::Result<Option<String>> {
     serde_json::to_string(&rows)
         .map(Some)
         .map_err(|error| user_error(error.to_string()))

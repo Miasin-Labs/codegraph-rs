@@ -1,4 +1,4 @@
-//! The command line: `init`, `index`, `sync` and `query`.
+//! The command line: `init`, `index`, `sync` and `sql` (`query` is its old name).
 
 use super::{Args, Parser, Subcommand};
 
@@ -30,7 +30,8 @@ pub(crate) enum Commands {
     Sync(SyncArgs),
     /// Read-only SQL over the index: symbols, calls, files, rustc's MIR and
     /// clang's LLVM IR facts, control flow (syncs the index first)
-    Query(QueryArgs),
+    #[command(alias = "query")]
+    Sql(SqlArgs),
     /// rustc's MIR graphs of the project's Rust code (`index`/`sync` start
     /// `mir sync` in the background)
     #[command(hide = true)]
@@ -84,11 +85,14 @@ pub(crate) struct SyncArgs {
 }
 
 #[derive(Args)]
-pub(crate) struct QueryArgs {
+pub(crate) struct SqlArgs {
     /// One read-only SQL statement (SQLite): tables nodes, edges, files,
     /// unresolved_refs; views calls, mir_bodies, mir_calls (Rust, rustc),
     /// llvm_bodies, llvm_calls, llvm_units (C/C++, clang), stale_files; functions
-    /// file_text(), file_lines(), flow(), mir_graph()
+    /// file_text(), file_lines(), flow(), flow_text(), flow_paths(),
+    /// flow_dominators(), flow_defs(), complexity(), call_cycles(), call_rank(),
+    /// call_dominators(), call_paths(), unguarded_cycles(), co_change(),
+    /// dependency_api(), mir_graph()
     #[arg(value_name = "sql", allow_hyphen_values = true)]
     pub(crate) sql: String,
     /// Project path
@@ -119,24 +123,23 @@ mod tests {
     }
 
     #[test]
-    fn query_rejects_a_non_numeric_limit() {
-        assert!(parses(&["codegraph", "query", "SELECT 1", "--limit", "5"]));
-        assert!(!parses(&[
-            "codegraph",
-            "query",
-            "SELECT 1",
-            "--limit",
-            "5x"
-        ]));
+    fn sql_rejects_a_non_numeric_limit() {
+        assert!(parses(&["codegraph", "sql", "SELECT 1", "--limit", "5"]));
+        assert!(!parses(&["codegraph", "sql", "SELECT 1", "--limit", "5x"]));
     }
 
     #[test]
-    fn a_query_may_start_with_a_comment() {
-        assert!(parses(&["codegraph", "query", "-- why\nSELECT 1"]));
+    fn a_statement_may_start_with_a_comment() {
+        assert!(parses(&["codegraph", "sql", "-- why\nSELECT 1"]));
     }
 
     #[test]
-    fn only_the_index_and_query_commands_exist() {
+    fn query_is_still_the_sql_command() {
+        assert!(parses(&["codegraph", "query", "SELECT 1", "--no-sync"]));
+    }
+
+    #[test]
+    fn only_the_index_and_sql_commands_exist() {
         for gone in [
             "serve", "explore", "callers", "analyze", "install", "flow", "status",
         ] {

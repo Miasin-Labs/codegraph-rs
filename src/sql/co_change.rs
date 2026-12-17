@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use rusqlite::Connection;
-use rusqlite::functions::{Context, FunctionFlags};
-use rusqlite::types::ValueRef;
+use rusqlite::functions::FunctionFlags;
 use serde_json::{Value, json};
 
+use super::callgraph::count_arg;
 use super::user_error;
 
 /// Commits two files share before the pair is listed, when no count is given.
@@ -120,27 +120,6 @@ fn history(root: &Path, commits: usize) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-fn count_arg(
-    ctx: &Context<'_>,
-    at: usize,
-    default: usize,
-    most: usize,
-    what: &str,
-) -> rusqlite::Result<usize> {
-    if at >= ctx.len() {
-        return Ok(default);
-    }
-    match ctx.get_raw(at) {
-        ValueRef::Null => Ok(default),
-        ValueRef::Integer(count) if count >= 1 => {
-            Ok(usize::try_from(count).unwrap_or(most).min(most))
-        }
-        _ => Err(user_error(format!(
-            "co_change: {what} is a positive integer"
-        ))),
-    }
-}
-
 /// Register `co_change([min_together[, commits]])` on `conn` for the
 /// project at `root`. The history is read once per statement and count.
 pub(super) fn register(conn: &Connection, root: &Path) -> rusqlite::Result<()> {
@@ -151,8 +130,14 @@ pub(super) fn register(conn: &Connection, root: &Path) -> rusqlite::Result<()> {
         if ctx.len() > 2 {
             return Err(user_error("co_change([min_together[, commits]])".into()));
         }
-        let at_least = count_arg(ctx, 0, DEFAULT_TOGETHER, usize::MAX, "min_together")?;
-        let commits = count_arg(ctx, 1, DEFAULT_COMMITS, MAX_COMMITS, "commits")?;
+        let at_least = count_arg(
+            ctx,
+            0,
+            DEFAULT_TOGETHER,
+            usize::MAX,
+            "co_change: min_together",
+        )?;
+        let commits = count_arg(ctx, 1, DEFAULT_COMMITS, MAX_COMMITS, "co_change: commits")?;
         let (cached, log) = read.get_or_init(|| (commits, Arc::new(history(&root, commits))));
         let fresh;
         let log = if *cached == commits {

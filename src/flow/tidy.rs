@@ -573,6 +573,17 @@ fn predecessors(blocks: &Blocks, live: &[BlockId]) -> HashMap<BlockId, Vec<Block
 }
 
 /// The edges that close a loop (an edge to a block still on the depth-first path), among `live`.
+/// A graph's loop back edges: the edges to a block on the current path of a depth-first walk
+/// from the entry.
+pub fn loop_back_edges(graph: &FlowGraph) -> HashSet<(BlockId, BlockId)> {
+    let blocks = Blocks::new(graph.blocks.clone());
+    if !blocks.contains(graph.entry) {
+        return HashSet::new();
+    }
+    let live = reachable(&blocks, graph.entry);
+    back_edges(&blocks, &live, graph.entry)
+}
+
 fn back_edges(blocks: &Blocks, live: &[BlockId], entry: BlockId) -> HashSet<(BlockId, BlockId)> {
     let live: HashSet<BlockId> = live.iter().copied().collect();
     let mut back = HashSet::new();

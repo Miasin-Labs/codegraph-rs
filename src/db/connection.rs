@@ -109,7 +109,7 @@ impl std::ops::Deref for Db {
 /// The 5s window (was 120s) rides out a normal incremental sync; the old
 /// 2-minute wait presented as a frozen, hung agent. With WAL, reads never block
 /// on a writer, so this timeout only governs cross-process write contention
-/// (e.g. a `codegraph query`'s sync running while an `index` writes).
+/// (e.g. a `codegraph sql`'s sync running while an `index` writes).
 fn configure_connection(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "PRAGMA busy_timeout = 5000;      -- MUST be first — see above

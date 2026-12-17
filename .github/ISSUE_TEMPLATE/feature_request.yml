@@ -25,7 +25,7 @@ body:
       label: Proposed solution
       description: Describe the feature or change you'd like.
       placeholder: |
-        A view or SQL function in `codegraph query` that lists the entry points...
+        A view or SQL function in `codegraph sql` that lists the entry points...
     validations:
       required: true
 

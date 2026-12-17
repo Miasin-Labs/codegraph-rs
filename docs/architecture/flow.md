@@ -1,7 +1,7 @@
 # `flow()`: one function's control-flow graph
 
 `src/flow/`, read through the SQL function `flow(path, fn_or_line[, level])` of
-`codegraph query` (`src/sql.rs`): `level` is `source` (the default), `async` or `mir`, and the
+`codegraph sql` (`src/sql.rs`): `level` is `source` (the default), `async` or `mir`, and the
 answer is the graph's JSON (`FlowGraph`, `flow/graph.rs`), e.g.
 `SELECT * FROM json_each(flow('src/a.rs', 'f'), '$.blocks')`. The CLI may compile (recompile a
 changed Rust file, run clang for C/C++); the Python binding never does: it answers a C/C++
@@ -66,7 +66,7 @@ it. `continue` passes through a `switch`; `break label` leaves a labelled block 
 A compiler graph has blocks no source spells. `tidy(graph, cleanup, level)` turns it into the
 graph of the source:
 
-- **Unwind paths** go (`FlowOptions::cleanup` keeps them; `flow()` never sets it).
+- **Unwind paths** go (`FlowOptions::cleanup` keeps them: `flow(path, fn, level, 1)`).
 - **`async fn`**: the state machine's dispatch switch is skipped (level `async` keeps it,
   with each `.await`'s poll and suspend).
 - **What the compiler states** (MIR graphs, `facts: 1`): a switch on a drop flag (a `bool`
@@ -88,6 +88,34 @@ graph of the source:
 - **Straight-line runs** merge into one block: `calls a, b, c ×2 · <line> · return`.
   `merged_into` maps every merged-away block to the block it went into (the def-use events
   name the compiler's blocks).
+
+## Views of one graph (`sql/flow_views.rs`)
+
+What codeflow's `cfg()` printed beside a graph, as SQL functions over `flow()`'s graph (same
+path, function and `level`/`cleanup` arguments; blocks named by the graph's ids, `exit` for
+the exit):
+
+| function | answer |
+|---|---|
+| `flow_text(path, fn[, level[, cleanup]])` | the graph as text (`flow/text.rs`): `B3  :120-122  <label>`, edges under it (`├─ true → B4`), `↺` on a back edge (depth-first from the entry), `← B1, B2` where paths join; labels wrap between calls |
+| `flow_dominators(path, fn[, level[, cleanup]])` | each reachable block's `idom` and `dominators` (nearest first): `callgraph::CallGraph::immediate_dominators` over the blocks |
+| `flow_paths(path, fn, from, to[, paths[, level[, cleanup]]])` | simple paths between two blocks (`3`, `'B3'`, `'exit'`), shortest first, one row per step; `CallGraph::paths`, stopped at its budget or the deadline (`searchStopped`) |
+| `flow_defs(path, fn, var[, level[, cleanup]])` | every definition and read of `var` (`self.x`: an event on it, a part of it or all of `self`), each read with the definition lines that reach it (`from`, empty: a value from outside); `flow/defs.rs` over the MIR driver's events followed through `merged_into` |
+
+`flow_defs` needs the MIR driver's def/use events; LLVM and syntax graphs have none and the
+function says so.
+
+## Unguarded recursion (`sql/recursion.rs`)
+
+`unguarded_cycles(guard, ...)` reads the MIR store's bodies (no compile): a guard is named by its
+last path segment; a body runs a guard first when a call to one (or to a body that does)
+comes before its first branch (to a fixed point). A call is unguarded when a depth-first walk
+from the entry over normal edges reaches it before a guard; a closure or coroutine is called
+from its parent unless the parent calls a guard anywhere (the closure handed to
+`ensure_sufficient_stack`). The cycles are `CallGraph::cycles` over the unguarded calls, a
+`dyn`/generic call counted for each listed implementation. Each member says whether its file is
+current and `sharedName` when several bodies have its name (the driver names a nested item like
+its parent, as `#[tokio::test]` expands), where the cycle can be the names', not the code's.
 
 ## What the MIR driver records for this
 

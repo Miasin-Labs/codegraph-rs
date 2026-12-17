@@ -1,4 +1,4 @@
-//! `codegraph query`: read-only SQL over the index ([`codegraph::sql`]).
+//! `codegraph sql`: read-only SQL over the index ([`codegraph::sql`]).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -23,7 +23,7 @@ use super::{
 /// waited out the sync still answers.
 const MIN_STATEMENT_AFTER_SYNC: Duration = Duration::from_secs(1);
 
-/// codegraph query "<SQL>"
+/// codegraph sql "<SQL>"
 pub(crate) async fn cmd_query(
     sql: &str,
     path_arg: Option<&str>,

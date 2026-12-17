@@ -1,6 +1,6 @@
 //! The control-flow graph `flow()` returns: compiler IR (rustc MIR, LLVM IR) or a syntax graph,
 //! in one shape for every source. The JSON is API: agents read it through `flow()` in
-//! `codegraph query`.
+//! `codegraph sql`.
 
 use std::collections::BTreeMap;
 
@@ -127,6 +127,26 @@ pub struct Call {
     pub dispatch: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub impls: Vec<Target>,
+}
+
+#[cfg(test)]
+impl FlowGraph {
+    /// A graph of `blocks` in `src/a.rs`, entered at block 0.
+    pub(crate) fn for_test(function: &str, blocks: Vec<Block>) -> FlowGraph {
+        FlowGraph {
+            function: function.into(),
+            file: "src/a.rs".into(),
+            line: 1,
+            entry: 0,
+            blocks,
+            source: String::new(),
+            negation_folded: true,
+            dataflow: None,
+            merged_into: BTreeMap::new(),
+            calls: Vec::new(),
+            facts: 0,
+        }
+    }
 }
 
 impl Block {

@@ -2,8 +2,8 @@
 
 A project's code graph, read with SQL: a tree-sitter symbol/call/reference
 graph over a workspace plus rustc's MIR and LLVM IR facts, stored in SQLite
-and answered by `codegraph query "<SQL>"`. The CLI has four commands: `init`,
-`index`, `sync`, `query` (decided 2026-11-23: no MCP server, no other
+and answered by `codegraph sql "<SQL>"`. The CLI has four commands: `init`,
+`index`, `sync`, `sql` (`query` is its old name, kept as an alias; decided 2026-11-23: no MCP server, no other
 subcommands; a new capability is a SQL table, view or function).
 
 
@@ -64,9 +64,10 @@ cargo test --workspace
   log` when it runs and stores nothing (`src/sql/co_change.rs`).
 - **The SQL surface is the API** (`src/sql.rs`): table and column names,
   the views (`calls`, `mir_bodies`, `mir_calls`, `llvm_bodies`, `llvm_calls`,
-  `llvm_units`, `stale_files`) and the functions (`file_text`, `file_lines`, `flow`, `mir_graph`,
-  `complexity`, `call_cycles`, `call_rank`, `call_dominators`, `call_paths`, `co_change`,
-  `dependency_api`) are what
+ `llvm_units`, `stale_files`) and the functions (`file_text`, `file_lines`, `flow`, `flow_text`,
+ `flow_dominators`, `flow_paths`, `flow_defs`, `mir_graph`, `complexity`, `call_cycles`,
+ `call_rank`, `call_dominators`, `call_paths`, `unguarded_cycles`, `co_change`,
+ `dependency_api`) are what
   agents write queries against; renaming one breaks them. `--json` output
   (`SqlRows`) is camelCase.
 
@@ -105,7 +106,7 @@ cargo test --workspace
   serialized by the `.codegraph` file lock, not Rust locks.
 - **`Db::transaction` is not panic-safe** (`db/connection.rs`): nested levels
   are `SAVEPOINT`s and an `Err` rolls back its level; a panic leaves it open.
-- **JSON output is API**: `codegraph query --json` (`SqlRows`, camelCase)
+- **JSON output is API**: `codegraph sql --json` (`SqlRows`, camelCase)
   and `flow()`'s graph JSON are read by agents, so a field rename is a
   breaking change.
 - **Recursive AST/graph walkers call `ensure_sufficient_stack`** at the
@@ -147,7 +148,7 @@ cargo test --workspace
   `query` reads it without syncing. A seeded index never builds compiler stores: it
   attaches the main checkout's read-only. Detail: docs/architecture/sync.md.
 
-## Query (`codegraph query`)
+## Query (`codegraph sql`)
 
 - **One read-only statement per call** (`src/sql.rs`): SQLite decides
   (`prepare` rejects a second statement, `Statement::readonly`), never a text
@@ -385,8 +386,15 @@ Detail: docs/architecture/flow.md; evidence: docs/evidence.md#control-flow-graph
   why. The JSON is what agents read through `flow()`: a field change is an
   API change.
 - **An ambiguous name is an error listing every candidate**, never a pick
-  (`FlowError::Ambiguous`); a Rust name rustc does not match is retried by
-  its definition line from the index.
+ (`FlowError::Ambiguous`); a Rust name rustc does not match is retried by
+ its definition line from the index.
+- **The views of one graph read `flow()`'s graph and name its blocks by its ids**
+ (`sql/flow_views.rs`): `flow_text` (`B<id>`, `flow/text.rs`), `flow_dominators`/`flow_paths`
+ (the blocks as a `callgraph::CallGraph`), `flow_defs` (reaching definitions over the MIR
+ driver's def/use events, `flow/defs.rs`; other sources have none and say so).
+- **`unguarded_cycles(guard…)` reads only the MIR store** (`sql/recursion.rs`): a call is
+ unguarded when a path from the entry reaches it before a guard runs; a closure inherits its
+ parent's guard. Bodies are keyed by the driver's names (`sharedName` when several share one).
 
 ## LLVM IR (C/C++ graphs)
 

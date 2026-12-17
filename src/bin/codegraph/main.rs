@@ -1,5 +1,5 @@
 //! `codegraph`: build a project's code graph (`init`, `index`, `sync`) and
-//! read it with SQL (`query`).
+//! read it with SQL (`sql`).
 
 use std::cell::{Cell, RefCell};
 use std::io::{self, Write};
@@ -100,7 +100,7 @@ async fn run(cli: Cli) {
             verbose,
         }) => cmd_index(path.as_deref(), force, quiet, verbose).await,
         Commands::Sync(cli::SyncArgs { path, quiet }) => cmd_sync(path.as_deref(), quiet).await,
-        Commands::Query(cli::QueryArgs {
+        Commands::Sql(cli::SqlArgs {
             sql,
             path,
             limit,

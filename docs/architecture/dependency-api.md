@@ -65,7 +65,7 @@ Status: the names-only step is built (`dependency_api(crate[, name_pattern])`, `
   `impl<T> Foo<T>`, a `pub trait` default method and a `pub(crate)` method.
 - Store: round trip of the format-2 lines; a v1 file is rejected.
 - SQL: `DepsEnv` pointed at a tempdir `cargo_home` with a fixture registry, a
-  fixture `Cargo.lock`, then `codegraph query` on a fixture index.
+  fixture `Cargo.lock`, then `codegraph sql` on a fixture index.
 
 ## Risks and open numbers
 

@@ -14,7 +14,7 @@ summarized by a model.
 codegraph init [path]        # create .codegraph/ and build the index
 codegraph index [path]       # rebuild the index (--force: from scratch)
 codegraph sync [path]        # update the index for changed files
-codegraph query "<SQL>"      # one read-only statement; syncs the index first
+codegraph sql "<SQL>"      # one read-only statement; syncs the index first
                              # (--json, --limit N, --timeout S, --no-sync, -p PATH)
 ```
 

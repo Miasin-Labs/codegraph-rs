@@ -260,6 +260,18 @@ warm, 20 s cold. `#[cfg(test)]` functions, syntax-only before, are MIR.
   `Default::default`). Before the driver recorded targets in other workspace
   crates, a call from `ers_rs` into `ers_sync` was missing: 26,460 call rows,
   31,189 after.
+- Views of one graph (2026-12-16, codegraph-rs's own MIR store, 13,263 bodies):
+  `flow_text('src/llvm/compile.rs', 'read_depfile')` prints its 19 blocks with the `while let`
+  loop's five back edges `↺`; `flow_defs(..., 'word')` gives the read on line 141 the
+  definitions 126, 134, 137, 142, 145 (the loop's writes reach it); `flow_paths(..., 'B0',
+  'exit', 4)` finds the three simple paths. `unguarded_cycles('ensure_sufficient_stack')` reads
+  the whole store in ~3 s: about 200 cycles, 37 in extraction/flow/resolution outside tests.
+  Not all need a guard: `extract_function` ↔ `extract_method` hands a node with a receiver over
+  once and does not deepen with the tree. 251 body names are shared by two bodies (a closure and
+  a coroutine both `{closure#0}` under `#[tokio::test]`, whose wrapper and inner `async fn`
+  share a path), which makes `parse_batch_preserves_input_order` look recursive; members with
+  such a name are `sharedName`.
+
 ## LLVM IR (C/C++ graphs)
 
 - Old-vs-new differential (2026-11-23, clang 22.1.8): raw graphs (blocks,

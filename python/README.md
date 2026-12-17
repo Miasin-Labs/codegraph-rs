@@ -1,7 +1,7 @@
 # codegraph-rs (Python bindings)
 
 In-process, read-only SQL over a project's codegraph index: the same tables,
-views and functions as `codegraph query`.
+views and functions as `codegraph sql`.
 
 ```python
 import codegraph_rs as cg

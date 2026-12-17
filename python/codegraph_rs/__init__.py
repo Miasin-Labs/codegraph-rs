@@ -4,7 +4,7 @@
     >>> rows = cg.query(".", "SELECT caller, caller_file, line FROM calls WHERE callee = 'spawn'")
     >>> rows[0]["caller"]
 
-The tables, views and functions are the `codegraph query` CLI's.
+The tables, views and functions are the `codegraph sql` CLI's.
 """
 from __future__ import annotations
 

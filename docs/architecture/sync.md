@@ -1,7 +1,7 @@
 # Sync
 
 How the index stays fresh (`src/sync/`, `CodeGraph::sync`). There is no file watcher and no
-git hook: `codegraph sync`, and the sync `codegraph query` runs before it reads
+git hook: `codegraph sync`, and the sync `codegraph sql` runs before it reads
 (`src/bin/codegraph/index/query.rs::sync_first`), re-index the files added, changed or
 removed since the last index. Binding rules: CLAUDE.md "Indexing and sync".
 

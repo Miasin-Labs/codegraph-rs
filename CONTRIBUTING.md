@@ -51,7 +51,7 @@ and old views.
 ## Rules that changes most often break
 
 - **The SQL surface and JSON output are API.** Table and column names, the
-  views and functions of `src/sql.rs`, `codegraph query --json` (camelCase)
+  views and functions of `src/sql.rs`, `codegraph sql --json` (camelCase)
   and `flow()`'s graph JSON are what agents write queries against. Adding a
   column or an optional field is fine; renaming or removing one is a breaking
   change.

@@ -692,6 +692,174 @@ async fn complexity_counts_the_branches_of_a_function() {
     assert!(outside.to_string().starts_with("complexity:"), "{outside}");
 }
 
+/// A Python function with two ways out, indexed: its syntax graph needs no compiler.
+async fn greeter_fixture() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    write(
+        &dir.path().join("app/greeter.py"),
+        "class Greeter:\n    def greet(self, name):\n        if not name:\n            raise ValueError(name)\n        return f'hi {name}'\n",
+    );
+    let cg = CodeGraph::init_sync(dir.path()).expect("init");
+    cg.index_all(&IndexOptions::default())
+        .await
+        .expect("index_all");
+    cg.close();
+    dir
+}
+
+#[tokio::test]
+async fn flow_text_dominators_and_paths_read_one_function_graph() {
+    let dir = greeter_fixture().await;
+    let root = dir.path();
+    let text = rows(root, "SELECT flow_text('app/greeter.py', 'greet')");
+    let text = text[0][0].as_str().unwrap();
+    assert!(text.starts_with("Greeter.greet  app/greeter.py:"), "{text}");
+    assert!(
+        text.contains("if not name") && text.contains("├─ true → B"),
+        "{text}"
+    );
+
+    // Every block is dominated by the `if`, the entry.
+    let entry = rows(
+        root,
+        "SELECT json_extract(flow('app/greeter.py', 'greet'), '$.entry')",
+    )[0][0]
+        .as_i64()
+        .unwrap();
+    let dominated = rows(
+        root,
+        "SELECT json_extract(value, '$.block'), json_extract(value, '$.idom') \
+         FROM json_each(flow_dominators('app/greeter.py', 'greet'))",
+    );
+    assert_eq!(dominated.len(), 4, "{dominated:?}");
+    for row in &dominated {
+        if row[0] != json!(entry) {
+            assert_eq!(row[1], json!(entry), "{dominated:?}");
+        }
+    }
+
+    // From the entry to the exit: through the `raise` and through the `return`.
+    let sql = format!(
+        "SELECT json_extract(value, '$.path'), group_concat(json_extract(value, '$.kind'), ' ') \
+         FROM json_each(flow_paths('app/greeter.py', 'greet', {entry}, 'exit')) \
+         GROUP BY json_extract(value, '$.path')"
+    );
+    let paths = rows(root, &sql);
+    let mut shapes: Vec<String> = paths
+        .iter()
+        .map(|row| row[1].as_str().unwrap().to_string())
+        .collect();
+    shapes.sort();
+    assert_eq!(shapes, ["switch raise exit", "switch return exit"]);
+    let unknown = run(
+        root,
+        "SELECT flow_paths('app/greeter.py', 'greet', 'B99', 'exit')",
+    )
+    .unwrap_err();
+    assert!(unknown.to_string().contains("B99"), "{unknown}");
+}
+
+#[tokio::test]
+async fn flow_takes_a_cleanup_flag_and_flow_defs_needs_compiler_facts() {
+    let dir = greeter_fixture().await;
+    let root = dir.path();
+    let kept = rows(
+        root,
+        "SELECT json_extract(flow('app/greeter.py', 'greet', 'source', 1), '$.function')",
+    );
+    assert_eq!(kept, vec![vec![json!("Greeter.greet")]]);
+    let bad = run(
+        root,
+        "SELECT flow('app/greeter.py', 'greet', 'source', 'yes')",
+    )
+    .unwrap_err();
+    assert!(bad.to_string().contains("cleanup is 0 or 1"), "{bad}");
+    let no_facts = run(root, "SELECT flow_defs('app/greeter.py', 'greet', 'name')").unwrap_err();
+    assert!(
+        no_facts.to_string().contains("no def/use facts"),
+        "{no_facts}"
+    );
+}
+
+#[tokio::test]
+async fn unguarded_cycles_are_the_recursion_no_guard_bounds() {
+    let dir = indexed_fixture().await;
+    let root = dir.path();
+    let missing = run(root, "SELECT unguarded_cycles('ensure_sufficient_stack')").unwrap_err();
+    assert!(missing.to_string().contains("no MIR store"), "{missing}");
+
+    let call = |target: &str, to: u32, at: u32| {
+        json!({"kind": "call", "label": format!("call {}(..)", target.rsplit("::").next().unwrap()),
+               "succ": [{"to": to, "label": "ok"}], "target": {"name": target, "file": "src/lib.rs", "line": 1},
+               "at": at, "lines": [at, at]})
+    };
+    let ret = json!({"kind": "return", "succ": [], "label": "return", "lines": [9, 9]});
+    let body = |name: &str, kind: &str, parent: &str, blocks: Vec<Value>| {
+        let record = json!({
+            "name": name, "kind": kind, "async": false, "parent": parent,
+            "file": root.join("src/lib.rs").to_string_lossy(),
+            "def": [1, 1, 1, 28], "body": [1, 1, 3, 2], "entry": 0, "blocks": blocks
+        });
+        Body::parse(serde_json::value::to_raw_value(&record).unwrap()).unwrap()
+    };
+    // `walk` recurses with no guard; `safe` recurses inside the closure it hands the guard.
+    let bodies = vec![
+        body(
+            "lib::walk",
+            "fn",
+            "lib",
+            vec![call("lib::walk", 1, 2), ret.clone()],
+        ),
+        body(
+            "lib::safe",
+            "fn",
+            "lib",
+            vec![call("lib::ensure_sufficient_stack", 1, 5), ret.clone()],
+        ),
+        body(
+            "lib::safe::{closure#0}",
+            "closure",
+            "lib::safe",
+            vec![call("lib::safe", 1, 6), ret],
+        ),
+    ];
+    let mut store = Store::open(root, true).unwrap().unwrap();
+    let mut files = BTreeMap::new();
+    files.insert(
+        "src/lib.rs".to_string(),
+        FileBodies {
+            hash: "stale".into(),
+            bodies,
+        },
+    );
+    store.replace_files(&files).unwrap();
+    drop(store);
+
+    let found = rows(
+        root,
+        "SELECT json_extract(value, '$.function'), json_extract(value, '$.calls[0].lines'), \
+         json_extract(value, '$.current') FROM json_each(unguarded_cycles('ensure_sufficient_stack'))",
+    );
+    assert_eq!(
+        found,
+        vec![vec![json!("lib::walk"), json!("[2]"), json!(0)]]
+    );
+    let unguarded = rows(
+        root,
+        "SELECT count(*) FROM json_each(unguarded_cycles('some_other_guard'))",
+    );
+    assert_eq!(
+        unguarded,
+        vec![vec![json!(3)]],
+        "without its guard `safe` recurses too"
+    );
+    let none = run(root, "SELECT unguarded_cycles()").unwrap_err();
+    assert!(
+        none.to_string().contains("name the stack-depth guard"),
+        "{none}"
+    );
+}
+
 #[tokio::test]
 async fn co_change_reads_the_files_that_change_together() {
     let dir = indexed_fixture().await;

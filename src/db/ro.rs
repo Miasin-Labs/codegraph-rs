@@ -2,7 +2,7 @@
 //!
 //! A plain `SQLITE_OPEN_READ_ONLY` open of a WAL database creates the `-shm`
 //! and `-wal` side files when they are missing, and leaves them behind.
-//! `codegraph query` reads an index (in a nested worktree, another checkout's,
+//! `codegraph sql` reads an index (in a nested worktree, another checkout's,
 //! whose `.codegraph/` it must never write) and must not create anything, so:
 //! when both side files exist — a writer is live, or left them — open
 //! read-only as usual (nothing new is created); otherwise no WAL writer is

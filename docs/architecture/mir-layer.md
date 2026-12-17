@@ -1,7 +1,7 @@
 # The MIR layer
 
 `src/mir/`, `mir-driver/main.rs`, the hidden CLI `codegraph mir sync`; `init`/`index`/`sync` start it.
-Read it with `codegraph query`: the views `mir_bodies` and `mir_calls`, the functions
+Read it with `codegraph sql`: the views `mir_bodies` and `mir_calls`, the functions
 `mir_graph()` and `flow()` (`src/sql.rs`).
 
 rustc's control-flow graph (MIR) of every Rust function, closure and async

@@ -5,11 +5,13 @@
 //! Detail: docs/architecture/flow.md.
 
 mod c;
+pub mod defs;
 mod gcc;
 pub mod graph;
 mod rust;
 mod swift;
 mod syntax;
+pub mod text;
 pub mod tidy;
 
 use std::path::Path;

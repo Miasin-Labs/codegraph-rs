@@ -81,7 +81,7 @@ body:
     attributes:
       label: What is actually extracted?
       description: |
-        Run `codegraph query "SELECT callee, line FROM calls WHERE caller = '<symbol>'"`
+        Run `codegraph sql "SELECT callee, line FROM calls WHERE caller = '<symbol>'"`
         and paste the output, or describe what's missing.
       render: shell
     validations:

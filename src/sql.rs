@@ -28,6 +28,8 @@ use crate::mir::MirOptions;
 mod callgraph;
 mod co_change;
 mod dependency_api;
+mod flow_views;
+mod recursion;
 
 /// The views every connection gets, over the tables of the index and the MIR
 /// store. `calls` names both ends of each call edge; `mir_bodies` and
@@ -422,7 +424,9 @@ fn open(
         |error: SqlError| SqlFailure::Sql(format!("opening the index: {}", message(&error)));
     let conn = crate::db::ro::open_read_only(&index, busy).map_err(setup)?;
     register_functions(&conn, project_root, compile, deadline, in_function).map_err(setup)?;
+    flow_views::register(&conn, project_root, compile, deadline, in_function).map_err(setup)?;
     callgraph::register(&conn, &index, deadline, in_function).map_err(setup)?;
+    recursion::register(&conn, project_root, in_function).map_err(setup)?;
     co_change::register(&conn, project_root).map_err(setup)?;
     dependency_api::register(&conn, project_root).map_err(setup)?;
     conn.execute_batch(VIEWS).map_err(setup)?;
@@ -632,11 +636,11 @@ fn project_file(root: &Path, relative: &str) -> Option<PathBuf> {
     }
 }
 
-/// `flow(path, function_or_line[, level])`: the function's control-flow graph
+/// `flow(path, function_or_line[, level[, cleanup]])`: the function's control-flow graph
 /// as JSON ([`crate::flow::graph`]), its `file` the project-relative path;
-/// NULL for a NULL path or function. A C/C++ function answers from the LLVM
-/// store while its file is unchanged; a compile (a changed Rust file, clang
-/// for C/C++) runs only when the caller compiles and the statement's deadline
+/// NULL for a NULL path or function. `cleanup` 1 keeps unwind paths. A C/C++ function answers
+/// from the LLVM store while its file is unchanged; a compile (a changed Rust file, clang
+/// for C/C++, swiftc) runs only when the caller compiles and the statement's deadline
 /// leaves time.
 fn flow_json(
     root: &Path,
@@ -644,10 +648,13 @@ fn flow_json(
     deadline: Option<Instant>,
     ctx: &Context<'_>,
 ) -> rusqlite::Result<Option<String>> {
-    if !(2..=3).contains(&ctx.len()) {
-        return Err(user_error("flow(path, function_or_line[, level])".into()));
+    if !(2..=4).contains(&ctx.len()) {
+        return Err(user_error(
+            "flow(path, function_or_line[, level[, cleanup]])".into(),
+        ));
     }
-    let Some(graph) = flow_graph("flow", root, compile, deadline, ctx)? else {
+    let view = view_args("flow", ctx, 2)?;
+    let Some(graph) = flow_graph("flow", root, compile, deadline, ctx, view)? else {
         return Ok(None);
     };
     serde_json::to_string(&graph)
@@ -667,7 +674,8 @@ fn complexity_json(
     deadline: Option<Instant>,
     ctx: &Context<'_>,
 ) -> rusqlite::Result<Option<String>> {
-    let Some(graph) = flow_graph("complexity", root, compile, deadline, ctx)? else {
+    let Some(graph) = flow_graph("complexity", root, compile, deadline, ctx, View::default())?
+    else {
         return Ok(None);
     };
     let blocks: Vec<_> = graph
@@ -699,15 +707,46 @@ fn complexity_json(
     Ok(Some(measured.to_string()))
 }
 
-/// The graph `flow(path, function_or_line[, level])` names, its `file` the
-/// project-relative path; `None` for a NULL path or function. `function` is
-/// the SQL function asking, for its errors.
+/// How a graph is viewed: its level and whether unwind paths stay.
+#[derive(Debug, Clone, Copy, Default)]
+struct View {
+    level: Level,
+    cleanup: bool,
+}
+
+/// The optional `level` at argument `at` and `cleanup` (an integer, 0 or 1) after it; NULL or
+/// absent is the default.
+fn view_args(function: &str, ctx: &Context<'_>, at: usize) -> rusqlite::Result<View> {
+    let raw = |index: usize| (index < ctx.len()).then(|| ctx.get_raw(index));
+    let level = match raw(at) {
+        None | Some(ValueRef::Null) => Level::default(),
+        Some(ValueRef::Text(text)) => String::from_utf8_lossy(text)
+            .parse::<Level>()
+            .map_err(|error| user_error(format!("{function}: {error}")))?,
+        Some(_) => return Err(user_error(format!("{function}: the level is a name"))),
+    };
+    let cleanup = match raw(at + 1) {
+        None | Some(ValueRef::Null) => false,
+        Some(ValueRef::Integer(flag)) => flag != 0,
+        Some(_) => {
+            return Err(user_error(format!(
+                "{function}: cleanup is 0 or 1 (keep unwind paths)"
+            )));
+        }
+    };
+    Ok(View { level, cleanup })
+}
+
+/// The graph `flow(path, function_or_line[, level[, cleanup]])` names, viewed as `view`, its
+/// `file` the project-relative path; `None` for a NULL path or function. `function` is the SQL
+/// function asking, for its errors.
 fn flow_graph(
     function: &str,
     root: &Path,
     compile: bool,
     deadline: Option<Instant>,
     ctx: &Context<'_>,
+    view: View,
 ) -> rusqlite::Result<Option<FlowGraph>> {
     let Some(relative) = ctx.get::<Option<String>>(0)? else {
         return Ok(None);
@@ -728,19 +767,12 @@ fn flow_graph(
         }
     };
     let selector = Selector::parse(&selector);
-    let level = match (ctx.len() == 3).then(|| ctx.get_raw(2)) {
-        None | Some(ValueRef::Null) => Level::default(),
-        Some(ValueRef::Text(text)) => String::from_utf8_lossy(text)
-            .parse::<Level>()
-            .map_err(|error| user_error(format!("{function}: {error}")))?,
-        Some(_) => return Err(user_error(format!("{function}: the level is a name"))),
-    };
     let time_left = deadline.is_none_or(|deadline| Instant::now() < deadline);
     let mut mir = MirOptions::from_env();
     mir.deadline = deadline;
     let options = FlowOptions {
-        level,
-        cleanup: false,
+        level: view.level,
+        cleanup: view.cleanup,
         refresh: compile && time_left,
         mir,
     };
