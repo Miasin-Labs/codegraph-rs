@@ -5,7 +5,7 @@ use super::type_annotations::is_type_annotation_language;
 use super::value_references::swift_property_info;
 use crate::ensure_sufficient_stack;
 use crate::extraction::grammars::{create_parser, is_language_supported};
-use crate::extraction::tree_sitter_helpers::get_node_text;
+use crate::extraction::tree_sitter_helpers::{get_child_by_field, get_node_text};
 use crate::extraction::tree_sitter_types::{ClassLikeKind, ClassMemberKind, NodeExtra, SyntaxNode};
 use crate::types::{ExtractionError, ExtractionResult, Language, Node, NodeKind, Severity};
 use crate::utils::now_ms;
@@ -289,7 +289,7 @@ impl<'a> TreeSitterExtractor<'a> {
                 } else {
                     NodeKind::Field
                 };
-                self.create_node(
+                let property = self.create_node(
                     kind,
                     get_node_text(name_node, self.source),
                     node,
@@ -299,6 +299,28 @@ impl<'a> TreeSitterExtractor<'a> {
                         ..Default::default()
                     },
                 );
+                // The code a property runs: its getter/setter (`var body: some View { .. }`),
+                // its initializer (`static let shared = Speaker()`) and its observers. Skipped,
+                // they left a SwiftUI app's views without a single call edge.
+                if let Some(property) = property {
+                    let code = [
+                        get_child_by_field(node, "computed_value"),
+                        get_child_by_field(node, "value"),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .chain(
+                        named_children(node)
+                            .into_iter()
+                            .filter(|child| child.kind() == "willset_didset_block"),
+                    )
+                    .collect::<Vec<_>>();
+                    for part in code {
+                        self.node_stack.push(property.id.clone());
+                        self.visit_function_body(part, &property.id);
+                        self.node_stack.pop();
+                    }
+                }
             }
             skip_children = true;
         }

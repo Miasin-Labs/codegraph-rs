@@ -192,6 +192,18 @@ enum Spec {
     }
 }
 
+final class QuestStore {
+    func openQuestChest() -> Int { 1 }
+    var currentLabel: String { label(1) }
+    func label(_ n: Int) -> String { "" }
+}
+
+struct LeaguesView: View {
+    var store: QuestStore
+    var body: some View { Button("Open") { _ = store.openQuestChest() } }
+    private var questsCard: some View { Text(store.currentLabel) }
+}
+
 enum Safe {
     static func safe(_ v: Any) -> Any { if let x = v as? Float { return safe(Double(x)) }; return v }
 }
@@ -263,6 +275,15 @@ async fn swift_receivers_decide_the_target_never_a_namesake() {
         !edges
             .iter()
             .any(|e| e.starts_with("Spec::custom ") && e.contains(" -> ") && e.contains("custom")),
+        "{edges:#?}"
+    );
+    // Computed properties run code too: a SwiftUI `body` and a store's computed property.
+    assert!(
+        has("LeaguesView::body", "QuestStore::openQuestChest"),
+        "{edges:#?}"
+    );
+    assert!(
+        has("QuestStore::currentLabel", "QuestStore::label"),
         "{edges:#?}"
     );
     // Real recursion stays.
