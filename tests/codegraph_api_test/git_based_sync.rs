@@ -172,7 +172,6 @@ mod git_based_sync {
         assert_eq!(result.files_added, 0);
         assert_eq!(result.files_modified, 0);
         assert_eq!(result.files_removed, 0);
-        // TS: `expect(result.changedFilePaths).toBeUndefined()`
         assert!(result.changed_file_paths.is_none());
     }
 

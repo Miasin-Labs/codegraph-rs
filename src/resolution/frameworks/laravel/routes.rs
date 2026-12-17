@@ -17,7 +17,6 @@
 //! resolves through the route file's imports.
 
 use std::collections::{HashMap, HashSet};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use tree_sitter::{Node as Syntax, Tree};
 
@@ -331,9 +330,7 @@ fn scan(file: &str, source: &str, root: Syntax<'_>, group: &Group) -> Scan {
 }
 
 fn route_nodes(file: &str, routes: &[Route]) -> Vec<Node> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as i64);
+    let now = crate::utils::now_ms();
     routes
         .iter()
         .map(|route| {
