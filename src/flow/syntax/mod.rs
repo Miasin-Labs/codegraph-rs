@@ -9,6 +9,7 @@ mod js;
 mod jumps;
 mod python;
 mod rust;
+mod swift;
 
 use std::path::Path;
 
@@ -36,6 +37,7 @@ pub fn flow(
         "js" | "mjs" | "cjs" | "jsx" => js::graph_js,
         "ts" | "mts" | "cts" => js::graph_ts,
         "tsx" => js::graph_tsx,
+        "swift" => swift::graph,
         _ => {
             return Err(FlowError::NoBackend(format!(
                 "no syntax graph for .{extension} files"

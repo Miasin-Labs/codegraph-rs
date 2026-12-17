@@ -13,8 +13,8 @@ function from the LLVM layer's store while the file is unchanged, else from the 
 |---|---|---|
 | `.rs` | rustc MIR | the MIR layer (`mir::query::lookup`; a changed or never-compiled file is compiled then and there, a file in no cargo target on its own) |
 | `.c .h .cc .cpp .cxx .hpp .hh` | LLVM IR `-O0` | the LLVM layer's store while the file is unchanged (`llvm::stored_cfg`, `source` `LLVM IR -O0 (codegraph)`, `calls` from the store), else `crate::llvm::llvm_cfg`: clang with the file's `compile_commands.json` entry |
-| `.swift` | LLVM IR `-Onone` | `crate::llvm::swift_cfg`: `swiftc -frontend -emit-irgen` with the file's module (docs/architecture/llvm.md#swift-graphs), compiled per call; nothing is stored and there is no syntax graph of Swift, so a caller that does not compile gets `NoBackend` |
-| `.rs`, C/C++, when the compiler gives none | syntax | `flow/syntax/` (tree-sitter), with the compiler's reason in `source` |
+| `.swift` | LLVM IR `-Onone` | `crate::llvm::swift_cfg`: `swiftc -frontend -emit-irgen` with the file's module (docs/architecture/llvm.md#swift-graphs), compiled per call, once per file content per process; nothing is stored |
+| `.rs`, C/C++, Swift, when the compiler gives none | syntax | `flow/syntax/` (tree-sitter), with the compiler's reason in `source` |
 | `.py .pyi`, `.js .mjs .cjs .jsx`, `.ts .mts .cts .tsx` | syntax | `flow/syntax/python.rs`, `flow/syntax/js.rs` (TypeScript and TSX share the JavaScript walker); no compiler graph, `source` says so |
 
 `FlowGraph.source` always says which (`rustc MIR (codegraph)`, `LLVM IR -O0`, `LLVM IR -O0 (codegraph)`,
@@ -30,6 +30,15 @@ statements it covers, each branch is labelled with its source (`if c`, `elif c`,
 `no case` when no arm matches everything), and a jump's edge says what it is (`return`,
 `break`, `continue`, `raise`, `throw`, `never returns`, `fall off`). Nested functions, lambdas,
 arrow functions and classes are not walked: each has a graph of its own.
+
+**Swift** (`flow/syntax/swift.rs`, the fallback when swiftc gives none): `if`/`guard` (`else`
+edge), `switch` (`case …`/`default`), `for`/`while`/`repeat … while` with `label:` targets,
+`do`/`catch` (a dispatch block testing each `catch`, `not caught` onward without a catch-all),
+`throw`, a `try` (not `try?`/`try!`) as a `throws` edge out or a `catch` edge to its `do`'s
+dispatch, `fatalError`/`preconditionFailure` as `never returns`, and a one-expression body as
+its `return`. Functions, initializers, computed properties (`Store.body`) and closures
+(`Store.closure@26`, picked by a line inside it: a SwiftUI view's `if`s are in its builder
+closures) each have a graph; names are dotted (`Type.f`, `Type::f` accepted).
 
 **Selecting a function.** By name: `f`, `Type::f` (Rust, C++), `Class.method` or
 `Class::method`, `outer.inner`, `obj.method` for an object literal's method (Python, JS/TS; a

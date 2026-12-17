@@ -86,7 +86,13 @@ it into resume functions). The module, best first (`swift_commands`):
 
 Every compile adds the toolchain's macro plugins (the driver passes them, the frontend finds
 none: `plugin_args`, from `swiftc -print-target-info`), `-Onone -g`, and a module cache under
-`.codegraph/swift/`, never the build's. A seeded worktree never compiles.
+`.codegraph/swift/`, never the build's. A seeded worktree never compiles. A file's IR (or its
+compile error) is kept for the process by the file's size and modification time
+(`swift.rs::compiled`: every failure, the last success), so a statement over many functions of
+one file compiles it once. When there is no IR (a compile error, a caller that does not compile,
+a function the IR lacks) `flow()` answers from the Swift syntax graph with the first error line
+as its reason; `no such module` for an Apple SDK module (`APPLE_SDK_MODULES`: SwiftUI, UIKit,
+`os`, …) says the file never compiles on this toolchain instead of asking for a build.
 
 Selection: a name matches only functions whose `DISubprogram` is in the file (not the stdlib
 specializations and thunks the module also defines), by the simplified demangled name

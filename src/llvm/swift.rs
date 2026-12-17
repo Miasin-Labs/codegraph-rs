@@ -50,13 +50,61 @@ pub fn swift_cfg(
 ) -> Result<FlowGraph, LlvmError> {
     let file = std::fs::canonicalize(file)
         .map_err(|error| LlvmError::Tool(format!("cannot read {}: {error}", file.display())))?;
+    let ir = compiled(project_root, &file, deadline)?;
+    swift_graph_from_ir(&ir, &file, target)
+}
+
+/// A file as it is on disk: its size and modification time.
+type Stamp = (u64, Option<SystemTime>);
+
+/// The IR of `file`, compiled once per content within the process: a statement asking for
+/// many functions of one file (`complexity()` over every function) compiles it once, and a
+/// file that does not compile here (an Apple SDK import on Linux) fails once. The last
+/// successful IR is kept, every failure.
+fn compiled(
+    project_root: &Path,
+    file: &Path,
+    deadline: Option<Instant>,
+) -> Result<Arc<str>, LlvmError> {
+    type Compiled = HashMap<PathBuf, (Stamp, Result<Arc<str>, LlvmError>)>;
+    static CACHE: LazyLock<Mutex<Compiled>> = LazyLock::new(Mutex::default);
+    let stamp: Stamp = std::fs::metadata(file)
+        .map(|meta| (meta.len(), meta.modified().ok()))
+        .unwrap_or((0, None));
+    let lock = || {
+        CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    };
+    if let Some((seen, result)) = lock().get(file)
+        && *seen == stamp
+    {
+        return result.clone();
+    }
+    let result = compile(project_root, file, deadline);
+    // A tool that is missing or ran out of time may do better next time.
+    if !matches!(result, Err(LlvmError::Tool(_))) {
+        let mut cache = lock();
+        if result.is_ok() {
+            cache.retain(|_, (_, kept)| kept.is_err());
+        }
+        cache.insert(file.to_path_buf(), (stamp, result.clone()));
+    }
+    result
+}
+
+fn compile(
+    project_root: &Path,
+    file: &Path,
+    deadline: Option<Instant>,
+) -> Result<Arc<str>, LlvmError> {
     let cache = crate::directory::get_codegraph_dir(project_root)
         .join("swift")
         .join("module-cache");
     let mut first_error = None;
-    for command in swift_commands(&file) {
-        match emit_ir(&file, &command, &cache, deadline) {
-            Ok(ir) => return swift_graph_from_ir(&ir, &file, target),
+    for command in swift_commands(file) {
+        match emit_ir(file, &command, &cache, deadline) {
+            Ok(ir) => return Ok(Arc::from(ir)),
             Err(error @ LlvmError::Tool(_)) => return Err(error),
             Err(error) => {
                 first_error.get_or_insert(error);
@@ -426,6 +474,44 @@ fn plugin_args() -> &'static [String] {
     &ARGS
 }
 
+/// Modules only Apple's SDKs ship: a swiftc without one (Linux) can never import them.
+const APPLE_SDK_MODULES: &[&str] = &[
+    "AppKit",
+    "AppIntents",
+    "ActivityKit",
+    "AVFoundation",
+    "AVKit",
+    "Combine",
+    "CoreGraphics",
+    "CoreHaptics",
+    "CoreLocation",
+    "CoreML",
+    "CoreMotion",
+    "EventKit",
+    "MapKit",
+    "Network",
+    "Observation",
+    "os",
+    "Photos",
+    "QuartzCore",
+    "Security",
+    "Speech",
+    "StoreKit",
+    "SwiftData",
+    "SwiftUI",
+    "UIKit",
+    "UserNotifications",
+    "WidgetKit",
+];
+
+/// Whether a compile error is `no such module` for an Apple SDK module.
+fn apple_sdk_module(error: &str) -> bool {
+    error
+        .split_once("no such module '")
+        .and_then(|(_, rest)| rest.split_once('\''))
+        .is_some_and(|(module, _)| APPLE_SDK_MODULES.contains(&module))
+}
+
 /// The textual IR of `file` compiled as the primary file of `command`'s module at `-Onone` with
 /// debug info. A frontend without `-emit-irgen` gets `-emit-ir`.
 fn emit_ir(
@@ -471,6 +557,9 @@ fn emit_ir(
                 .map(str::to_string)
                 .unwrap_or_else(|| result.stderr.trim().chars().take(200).collect());
             let hint = match command.origin {
+                _ if apple_sdk_module(&first) => {
+                    " (an Apple SDK module: this toolchain has no Apple SDK, so the file never compiles here)"
+                }
                 Origin::Manifest => "",
                 Origin::Package => {
                     " (build the package with `swift build --build-system native` so codegraph reads its real flags and its imports resolve)"

@@ -179,6 +179,70 @@ fn overloads_are_ambiguous_and_a_line_picks_the_innermost() {
     }
 }
 
+/// Without a compile (the Python binding, a seeded worktree) a Swift function answers from its
+/// syntax graph, saying why; no toolchain is needed for it.
+#[test]
+fn a_caller_that_does_not_compile_gets_the_swift_syntax_graph() {
+    let (_dir, root) = loose_project();
+    let graph = flow(
+        &root,
+        "b.swift",
+        &FlowSelector::Name("risky".into()),
+        &options(false),
+    )
+    .unwrap();
+    assert!(
+        graph.source.starts_with("tree-sitter, syntax only:")
+            && graph.source.contains("does not compile"),
+        "{}",
+        graph.source
+    );
+    assert!(
+        graph
+            .blocks
+            .iter()
+            .any(|block| block.kind == "raise" && block.label.starts_with("throw")),
+        "{graph:?}"
+    );
+}
+
+/// A file importing an Apple SDK module never compiles off Apple platforms: its graph is the
+/// syntax graph, and the reason says so instead of asking for a build.
+#[test]
+fn an_apple_sdk_import_falls_back_to_the_syntax_graph() {
+    if !have_swift() {
+        eprintln!("skipped: no swiftc");
+        return;
+    }
+    if cfg!(target_os = "macos") {
+        eprintln!("skipped: an Apple SDK is present");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::write(
+        root.join("Screen.swift"),
+        "import SwiftUI\nstruct Screen {\n    func tap(_ n: Int) -> Int {\n        guard n > 0 else { return 0 }\n        return n\n    }\n}\n",
+    )
+    .unwrap();
+    let graph = flow(
+        &root,
+        "Screen.swift",
+        &FlowSelector::Name("Screen.tap".into()),
+        &options(true),
+    )
+    .unwrap();
+    assert_eq!(graph.function, "Screen.tap");
+    assert!(graph.source.contains("Apple SDK"), "{}", graph.source);
+    assert!(
+        graph
+            .blocks
+            .iter()
+            .any(|block| block.label == "guard n > 0"),
+        "{graph:?}"
+    );
+}
+
 #[test]
 fn flow_answers_swift_only_when_it_may_compile() {
     if !have_swift() {
@@ -195,15 +259,6 @@ fn flow_answers_swift_only_when_it_may_compile() {
     .unwrap();
     assert_eq!(graph.source, "LLVM IR -Onone (swiftc -emit-irgen)");
     assert!(graph.blocks.iter().all(|block| !block.cleanup));
-    match flow(
-        &root,
-        "a.swift",
-        &FlowSelector::Name("helper".into()),
-        &options(false),
-    ) {
-        Err(FlowError::NoBackend(why)) => assert!(why.contains("does not compile"), "{why}"),
-        other => panic!("{other:?}"),
-    }
     match flow(
         &root,
         "a.swift",
