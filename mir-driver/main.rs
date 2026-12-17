@@ -818,7 +818,12 @@ impl Cfg<'_, '_> {
         let declared: rustc_hir::def_id::DefId = rustc_internal::internal(tcx, def.def_id());
         let resolved = quietly(|| {
             let args = rustc_internal::internal(tcx, &args);
-            mty::Instance::try_resolve(tcx, mty::TypingEnv::post_analysis(tcx, self.caller), declared, args)
+            // `TypingEnv::post_analysis` as built before its rename (`post_analysis_no_rigid_aliases`).
+            let typing_env = mty::TypingEnv::new(
+                tcx.param_env_normalized_for_post_analysis(self.caller),
+                mty::TypingMode::PostAnalysis,
+            );
+            mty::Instance::try_resolve(tcx, typing_env, declared, args)
         })
         .and_then(|resolved| resolved.ok())
         .flatten();
@@ -1022,6 +1027,19 @@ fn closing(s: &str, open: usize) -> usize {
 /// `a::b::<impl T>::f::<X>` -> `T::f`; `m::<impl Tr for T>::f` -> `<T as Tr>::f`.
 fn short_fn(name: &str) -> String {
     let mut name = name.to_string();
+    // Generic arguments first: one may name an impl's item itself (`starts_with::<{fn item
+    // char::<impl char>::is_uppercase}>`), which is not the impl this path runs in.
+    let mut from = 0;
+    while let Some(found) = name[from..].find("::<") {
+        let start = from + found;
+        if name[start + 3..].starts_with("impl ") {
+            from = start + 3;
+            continue;
+        }
+        let close = closing(&name, start + 2);
+        name.replace_range(start..=close, "");
+        from = start;
+    }
     if let Some(open) = name.rfind("<impl ") {
         let close = closing(&name, open);
         let inner = short_path(&name[open + 6..close]);
@@ -1030,10 +1048,6 @@ fn short_fn(name: &str) -> String {
             None => inner,
         };
         name = ty + &name[close + 1..];
-    }
-    while let Some(start) = name.find("::<") {
-        let close = closing(&name, start + 2);
-        name.replace_range(start..=close, "");
     }
     name
 }

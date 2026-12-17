@@ -1,6 +1,8 @@
 //! Qualified-name matching strategy.
 
 use super::exact::collapse_preprocessor_alternatives;
+use super::receiver::in_workspace_crate;
+use super::rust_path::same_crate;
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::types::{Language, Node};
 
@@ -14,7 +16,10 @@ pub fn match_by_qualified_name(
         return None;
     }
 
-    let candidates = context.get_nodes_by_qualified_name(&reference.reference_name);
+    let mut candidates = context.get_nodes_by_qualified_name(&reference.reference_name);
+    if reference.language == Language::Rust {
+        candidates.retain(|candidate| rust_path_reaches(reference, candidate, context));
+    }
 
     if candidates.len() == 1 {
         return Some(ResolvedRef {
@@ -33,6 +38,8 @@ pub fn match_by_qualified_name(
         .into_iter()
         .filter(|candidate| {
             ends_at_name_boundary(&candidate.qualified_name, &reference.reference_name)
+                && (reference.language != Language::Rust
+                    || rust_path_reaches(reference, candidate, context))
         })
         .collect();
     // `sandbox::f` written under `#if`/`#else` twice is one function.
@@ -71,6 +78,24 @@ pub fn match_by_qualified_name(
         confidence: 0.85,
         resolved_by: ResolvedBy::QualifiedName,
     })
+}
+
+/// A Rust path names an item of the caller's own crate or of a crate of the workspace (a type
+/// imported from another member: `ConstraintCategory::CallArgument`); never a namesake a crate
+/// outside it declares (`libc::printf` is the `libc` crate's, not a `tests/ui` file's own
+/// `mod libc`).
+fn rust_path_reaches(
+    reference: &UnresolvedRef,
+    candidate: &Node,
+    context: &dyn ResolutionContext,
+) -> bool {
+    let directory = |file: &str| file.rsplit_once('/').map_or("", |(dir, _)| dir).to_string();
+    same_crate(context, &reference.file_path, &candidate.file_path)
+        || in_workspace_crate(&candidate.file_path, context).unwrap_or(true)
+        // A crate outside the workspace whose root the module tree does not know (cranelift's
+        // `build_system/main.rs`): its own directory.
+        || (in_workspace_crate(&reference.file_path, context) != Some(true)
+            && directory(&reference.file_path) == directory(&candidate.file_path))
 }
 
 /// The single match, or the single one in the referencing file. Several

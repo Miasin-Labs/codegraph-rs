@@ -987,7 +987,7 @@ fn collect_go_imported_packages(
         "source_file" | "import_declaration" | "import_spec_list"
     ) {
         for child in named_children(node) {
-            collect_go_imported_packages(child, source, pkgs);
+            crate::ensure_sufficient_stack(|| collect_go_imported_packages(child, source, pkgs));
         }
     }
 }

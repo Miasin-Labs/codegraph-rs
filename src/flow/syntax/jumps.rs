@@ -117,7 +117,7 @@ pub(super) trait Walk<'t> {
             Target::Block(block) => block,
             Target::Exit => EXIT,
             Target::Nowhere => return,
-            Target::Cleanup(at) => self.cleanup_copy(at, jump),
+            Target::Cleanup(at) => crate::ensure_sufficient_stack(|| self.cleanup_copy(at, jump)),
         };
         self.graph().link(from, to, label);
     }

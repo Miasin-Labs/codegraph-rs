@@ -167,10 +167,13 @@ fn run(
             "the project has no Rust files".to_string(),
         ));
     }
-    let toolchain =
-        driver::toolchain(options.toolchain.as_deref()).map_err(SyncStatus::NoToolchain)?;
-    let driver_path =
-        driver::ensure(&toolchain, &options.driver_home).map_err(SyncStatus::Failed)?;
+    let (toolchain, driver_path) =
+        driver::toolchain_with_driver(options.toolchain.as_deref(), &options.driver_home).map_err(
+            |error| match error {
+                driver::DriverError::NoToolchain(why) => SyncStatus::NoToolchain(why),
+                driver::DriverError::Build(why) => SyncStatus::Failed(why),
+            },
+        )?;
     let stamp = driver::stamp(&toolchain);
     let mut store = Store::open(project_root, true)
         .map_err(failed)?

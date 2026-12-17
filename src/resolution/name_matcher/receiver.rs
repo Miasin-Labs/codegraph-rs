@@ -30,6 +30,7 @@ pub(super) use rust::{
     file_is_module,
     fn_local_uses,
     generic_param,
+    in_workspace_crate,
     infer_rust_chain_type,
     infer_rust_receiver_type,
     is_deref_wrapper,

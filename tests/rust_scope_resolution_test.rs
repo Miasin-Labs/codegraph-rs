@@ -1240,3 +1240,31 @@ async fn a_prelude_trait_impl_provides_no_namesake_traits_methods() {
         .collect();
     assert!(outside.is_empty(), "{outside:#?}");
 }
+
+/// rust-lang/rust's `mini_core.rs` calls `libc::printf` (the `libc` crate's), and a
+/// `@call(..)` macro arm reads like a call of `call`: neither lands on a `tests/ui` file's own
+/// `mod libc` or a C function in a `run-make` test.
+#[tokio::test(flavor = "current_thread")]
+async fn rust_paths_and_calls_stay_out_of_other_crates_and_c() {
+    let (_dir, edges) = index_crate(&[
+        (
+            "src/lib.rs",
+            "pub fn report() {\n    libc::printf();\n    call();\n}\n",
+        ),
+        (
+            "tests/ui/foreign.rs",
+            "mod libc {\n    pub fn printf() {}\n}\nfn main() {\n    libc::printf();\n}\n",
+        ),
+        ("tests/run-make/ffi/test.c", "void call(void) {}\n"),
+    ])
+    .await;
+    let outside: Vec<&String> = edges
+        .iter()
+        .filter(|edge| edge.starts_with("report ") && edge.contains("@tests/"))
+        .collect();
+    assert!(outside.is_empty(), "{outside:#?}");
+    assert!(
+        has(&edges, "main -calls-> libc::printf @tests/ui/foreign.rs"),
+        "{edges:#?}"
+    );
+}

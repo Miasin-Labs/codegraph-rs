@@ -911,7 +911,7 @@ impl<'s> Scanner<'s> {
                 ) else {
                     return String::new();
                 };
-                self.string(left) + &self.string(right)
+                crate::ensure_sufficient_stack(|| self.string(left) + &self.string(right))
             }
             _ => format!("{{{}}}", self.text(node)),
         }
@@ -940,6 +940,10 @@ impl<'s> Scanner<'s> {
     }
 
     fn path_value(&self, node: Syntax<'_>) -> Option<String> {
+        crate::ensure_sufficient_stack(|| self.path_value_unguarded(node))
+    }
+
+    fn path_value_unguarded(&self, node: Syntax<'_>) -> Option<String> {
         match node.kind() {
             "string" => Some(self.string(node)),
             "name" if self.text(node) == "__DIR__" => Some(format!("/{}", parent_dir(self.file))),

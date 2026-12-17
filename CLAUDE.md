@@ -395,7 +395,8 @@ Detail: docs/architecture/mir-layer.md; evidence: docs/evidence.md#mir-layer.
 - **The driver is a different rustc**: it builds only in `.codegraph/mir/
   target` and `probe-target`, never the project's `target/`; it is built from
   `mir-driver/main.rs` (no dependencies) per toolchain stamp (the
-  `librustc_driver` file, not `rustc -vV`).
+  `librustc_driver` file, not `rustc -vV`), with the first candidate toolchain whose driver
+  builds (`driver::toolchain_with_driver`; a failed build is recorded, not retried).
 - **On for every cargo project**: `init`/`index`/`sync` (and the sync before a
   `query`) start a detached hidden `codegraph mir sync` (`mir::layer_enabled`).
   A `.codegraph/mir.off` file or `CODEGRAPH_MIR=0` turns it off. A seeded linked

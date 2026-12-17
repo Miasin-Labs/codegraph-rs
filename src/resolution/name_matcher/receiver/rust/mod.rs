@@ -47,7 +47,7 @@ mod types;
 mod variants;
 
 use bindings::{Binding, binding_in_line};
-pub(in crate::resolution::name_matcher) use crates::project_crate_dir;
+pub(in crate::resolution::name_matcher) use crates::{in_workspace_crate, project_crate_dir};
 use expr::{Head, Tail, parse_initializer, scrutinee_end, statement_end, tuple_expression};
 pub(in crate::resolution::name_matcher) use fields::self_field_receiver_type;
 use locals::caller_fn;

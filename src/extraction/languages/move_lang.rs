@@ -64,7 +64,9 @@ fn collect_group_imports(
             .into_iter()
             .filter(|child| get_child_by_field(*child, "module").is_some())
         {
-            collect_group_imports(child, &module_path, source, paths);
+            crate::ensure_sufficient_stack(|| {
+                collect_group_imports(child, &module_path, source, paths)
+            });
         }
     } else if let Some(member) = get_child_by_field(member, "member") {
         push_unique(

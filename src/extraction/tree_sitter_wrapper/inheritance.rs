@@ -263,7 +263,7 @@ impl<'a> TreeSitterExtractor<'a> {
             // Recurse into container nodes (e.g. field_declaration_list in Go structs,
             // class_heritage in TypeScript which wraps extends_clause/implements_clause)
             if child.kind() == "field_declaration_list" || child.kind() == "class_heritage" {
-                self.extract_inheritance(child, class_id);
+                crate::ensure_sufficient_stack(|| self.extract_inheritance(child, class_id));
             }
         }
     }

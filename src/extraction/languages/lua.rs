@@ -355,7 +355,9 @@ fn emit_table_function_fields(table: SyntaxNode<'_>, ctx: &mut dyn ExtractorCont
                     .unwrap_or_default();
                 emit_function_binding(value, &key, None, ctx);
             }
-            "table_constructor" => emit_table_function_fields(value, ctx),
+            "table_constructor" => {
+                crate::ensure_sufficient_stack(|| emit_table_function_fields(value, ctx))
+            }
             _ => ctx.visit_node(value),
         }
     }

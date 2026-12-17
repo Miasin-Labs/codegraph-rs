@@ -607,8 +607,9 @@ impl Syntax {
             }
             Syntax::Bare => {
                 let callable = match node.kind {
-                    // An `extern "C"` fn may be indexed in its own language.
-                    NodeKind::Function => true,
+                    // An `extern "C"` fn is called through its declaration in the `extern`
+                    // block, a Rust item; never a C function of the same name.
+                    NodeKind::Function => node.language == Language::Rust,
                     // A fn item nested in a method body is indexed as a
                     // method of the impl; it is callable bare where its
                     // enclosing fn's body is.

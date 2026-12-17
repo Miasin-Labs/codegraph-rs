@@ -198,7 +198,7 @@ pub(super) fn named_type(written: &str) -> Option<Named<'_>> {
     }
     if is_deref_wrapper(last) {
         let inner = args.into_iter().find(|arg| !arg.starts_with('\''))?;
-        return named_type(inner);
+        return crate::ensure_sufficient_stack(|| named_type(inner));
     }
     Some(Named::Path(path))
 }

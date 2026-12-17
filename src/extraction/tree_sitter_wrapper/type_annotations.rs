@@ -214,7 +214,7 @@ impl<'a> TreeSitterExtractor<'a> {
         // Move wraps mutable parameters in `mut_function_parameter`.
         if parameter.kind() == "mut_function_parameter" {
             for child in named_children(parameter) {
-                self.extract_web3_parameter_type(child, node_id);
+                crate::ensure_sufficient_stack(|| self.extract_web3_parameter_type(child, node_id));
             }
             return;
         }

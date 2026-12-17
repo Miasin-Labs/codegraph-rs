@@ -135,7 +135,7 @@ pub(super) fn parse(text: &str) -> Option<Chain<'_>> {
 fn parse_at<'a>(cursor: &mut Cursor<'a>) -> Option<Chain<'a>> {
     let mut chain = if cursor.peek("(") {
         cursor.eat("(");
-        let inner = parse_at(cursor)?;
+        let inner = crate::ensure_sufficient_stack(|| parse_at(cursor))?;
         cursor.eat(")").then_some(inner)?
     } else {
         Chain {

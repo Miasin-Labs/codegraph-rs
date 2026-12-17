@@ -21,9 +21,15 @@ elaboration and method resolution. `flow()` builds Rust graphs from it.
   (name, size, mtime). A toolchain rebuilt from the same commit keeps
   `rustc -vV` but ships a new library, and a driver linked against the old
   one fails to load (`undefined symbol`).
-- **The toolchain** (`driver::toolchain`). `CODEGRAPH_MIR_TOOLCHAIN`, else the
+- **The toolchain** (`driver::toolchain_with_driver`). `CODEGRAPH_MIR_TOOLCHAIN`, else the
   first of `rustc-rdr-dev`, `rustc-master` and `nightly` that has the
-  `rustc-dev` component (`lib/rustlib/<host>/lib/librustc_public-*.rlib`).
+  `rustc-dev` component (`lib/rustlib/<host>/lib/librustc_public-*.rlib`) and whose driver
+  builds: a toolchain whose `rustc` and `rustc-dev` crates come from different builds has the
+  files but fails with E0514, and the next candidate is tried. A failed build is recorded
+  (`<stamp>/build.failed`) and not retried until the source or the toolchain changes. The
+  driver keeps to compiler APIs both the local fork and current nightly have (it builds
+  `TypingEnv` from `param_env_normalized_for_post_analysis`, which nightly renamed
+  `post_analysis_no_rigid_aliases`).
   `rustc-rdr-dev` is a relink-don't-rebuild compiler (`-Zpublic-api-hash`):
   cargo then re-checks a dependent crate only when the public API it uses
   changed.

@@ -61,8 +61,12 @@ pub fn refresh_file(
         .join(relative)
         .canonicalize()
         .map_err(|error| format!("{relative}: {error}"))?;
-    let toolchain = driver::toolchain(options.toolchain.as_deref())?;
-    let driver_path = driver::ensure(&toolchain, &options.driver_home)?;
+    let (toolchain, driver_path) =
+        driver::toolchain_with_driver(options.toolchain.as_deref(), &options.driver_home).map_err(
+            |error| match error {
+                driver::DriverError::NoToolchain(why) | driver::DriverError::Build(why) => why,
+            },
+        )?;
     crate::directory::ensure_data_dir(project_root).map_err(|error| error.to_string())?;
     let dir = mir_dir(project_root);
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;

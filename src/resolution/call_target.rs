@@ -63,7 +63,15 @@ pub(crate) fn admits(reference: &UnresolvedRef, target: &Node, resolved_by: Reso
         }
         _ => true,
     };
-    kind_admitted && share_runtime(reference.language, target.language)
+    // Rust reaches C only through an `extern` block, whose declaration is the Rust item a call
+    // lands on; a C function itself is never one (`@call(..)` in a macro is no call of a test's
+    // `call` in `test.c`).
+    let rust_into_c = reference.language == Language::Rust
+        && matches!(
+            target.language,
+            Language::C | Language::Cpp | Language::Objc
+        );
+    kind_admitted && !rust_into_c && share_runtime(reference.language, target.language)
 }
 
 /// Whether a strategy's `result` may stand: [`admits`] and [`call_reaches`] for its target.

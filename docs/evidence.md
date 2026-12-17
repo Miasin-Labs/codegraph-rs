@@ -329,6 +329,16 @@ edges right. monica `User::is_account_administrator`: all 9 app-code sites (4 re
   Rust generic types, Lua tables, PHP call arguments and Move `use` groups were probed the same
   way and are bounded by tree-sitter's own nesting.
 
+- Then (`EXTRACTION_VERSION` 51): a Rust path names only an item of its own crate or a
+  workspace crate (`libc::printf` in cranelift's `mini_core.rs` took a `tests/ui` file's `mod
+  libc`, 53; `libc::free` in `rustc_codegen_llvm` took cranelift-gcc's example), and a bare
+  Rust call never lands on a C function (its `extern` declaration is the Rust item;
+  `@call(..)` in rustc's MIR-building macros took `call` in a run-make `test.c`, 32). A first
+  cut that also refused other workspace crates lost 2,184 `Type::Variant(..)` calls into
+  imported types (`ConstraintCategory::CallArgument`); an old-vs-new diff of `compiler/` now
+  differs in 3 edges, all corrections. rust-lang/rust: `compiler/` calls into `tests/` 146 →
+  27, `compiler/` calls 116,440 → 116,561, full index 829 s.
+
 ## SCIP layer
 
 - codegraph-rs (2026-12-17, rust-analyzer 1.102.0-dev): `rust-analyzer scip .` 37.8 s,
@@ -338,6 +348,16 @@ edges right. monica `User::is_account_administrator`: all 9 app-code sites (4 re
   files rustc compiled before they changed), 7 added, none replaced.
 
 ## MIR layer
+
+- 2026-12-17: the `rustc-rdr-dev` toolchain's `rustc-dev` crates were built by a `rustc`
+  without git info (`1.102.0-dev`) while its `rustc` reports `(fa8582100 2026-12-07)`, so every
+  driver build failed with E0514 and the layer stored nothing new; `rustc-rdr-main` has no
+  `rustc-dev`. With rustup nightly (2026-12-16, `rustc-dev`) and one renamed API worked
+  around, codegraph-rs: 266 crates, 14,181 bodies in 19.5 s; 16,061 call lines take rustc's
+  targets; `flow_defs` answers again. `unguarded_cycles` with every file current found 10
+  recursions over nested syntax or text without `ensure_sufficient_stack`, now guarded.
+  The driver's callee names cut a generic argument that is itself an impl item
+  (`starts_with::<{char::<impl char>::is_uppercase}>` read `char::is_uppercase}>`).
 
 - rustc's calls into the index (2026-12-17, codegraph-rs, its MIR store from an earlier
   toolchain, files unchanged since still current): of rustc's static calls from `src/` into

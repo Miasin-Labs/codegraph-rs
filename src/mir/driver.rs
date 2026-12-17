@@ -31,6 +31,45 @@ pub struct Toolchain {
     pub sysroot: PathBuf,
 }
 
+/// The toolchain and the driver built for it: `configured`, else the first of
+/// [`DEFAULT_TOOLCHAINS`] with the `rustc-dev` component whose driver builds (a toolchain whose
+/// compiler and `rustc-dev` crates come from different builds has the files but cannot link
+/// them). With none, the first failure.
+pub fn toolchain_with_driver(
+    configured: Option<&str>,
+    home: &Path,
+) -> Result<(Toolchain, PathBuf), DriverError> {
+    let candidates: Vec<&str> = match configured {
+        Some(name) => vec![name],
+        None => DEFAULT_TOOLCHAINS.to_vec(),
+    };
+    let mut first_failure = None;
+    for name in candidates {
+        let Ok(toolchain) = toolchain(Some(name)) else {
+            continue;
+        };
+        match ensure(&toolchain, home) {
+            Ok(driver) => return Ok((toolchain, driver)),
+            Err(why) => {
+                first_failure.get_or_insert(why);
+            }
+        }
+    }
+    Err(match first_failure {
+        Some(why) => DriverError::Build(why),
+        None => DriverError::NoToolchain(toolchain(configured).err().unwrap_or_default()),
+    })
+}
+
+/// Why no driver could be had.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DriverError {
+    /// No candidate toolchain has the `rustc-dev` component.
+    NoToolchain(String),
+    /// Every candidate's driver failed to build; the first one's error.
+    Build(String),
+}
+
 /// The toolchain to build with: `configured`, else the first of
 /// [`DEFAULT_TOOLCHAINS`] that has the `rustc-dev` component.
 pub fn toolchain(configured: Option<&str>) -> Result<Toolchain, String> {
@@ -115,12 +154,17 @@ pub fn stamp(toolchain: &Toolchain) -> String {
     sha256_hex(summary.as_bytes())[..16].to_string()
 }
 
-/// The driver for `toolchain`, built under `home` when missing.
+/// The driver for `toolchain`, built under `home` when missing. A build that failed is not
+/// tried again for the same toolchain and driver source (its directory is keyed by both).
 pub fn ensure(toolchain: &Toolchain, home: &Path) -> Result<PathBuf, String> {
     let dir = home.join("mir-driver").join(stamp(toolchain));
     let exe = dir.join("codegraph-mir-driver");
     if exe.is_file() {
         return Ok(exe);
+    }
+    let failed = dir.join("build.failed");
+    if let Ok(why) = std::fs::read_to_string(&failed) {
+        return Err(why);
     }
     std::fs::create_dir_all(&dir)
         .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
@@ -176,10 +220,13 @@ pub fn ensure(toolchain: &Toolchain, home: &Path) -> Result<PathBuf, String> {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let tail: Vec<&str> = stderr.lines().rev().take(20).collect();
         let tail: Vec<&str> = tail.into_iter().rev().collect();
-        return Err(format!(
-            "building the MIR driver failed:\n{}",
+        let why = format!(
+            "building the MIR driver with {} failed:\n{}",
+            toolchain.name,
             tail.join("\n")
-        ));
+        );
+        let _ = std::fs::write(&failed, &why);
+        return Err(why);
     }
     std::fs::rename(&temp, &exe)
         .map_err(|error| format!("cannot install the MIR driver: {error}"))?;
