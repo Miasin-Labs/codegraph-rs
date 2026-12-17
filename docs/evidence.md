@@ -123,7 +123,11 @@ in a type with a synthesized initializer took another type's `init` by name (`Cl
 (`self.init(checked:)` took the first `init`, `init?(_ raw:)`: itself) and `defer`/`unsafe`/`#if
 _runtime` callees are no longer recorded (557 rows in the stdlib): swift-argument-parser 2,463 /
 1,354, swift-syntax 31,322 / 8,272, stdlib 9,944 / 3,571; a sample of 12 swift-syntax edges into
-overloaded names all fit their labels. Left: implicit members (`.init(..)`, `.long`: the type is
+overloaded names all fit their labels. HayLearn: `T.log(..)` on `enum T { static func log }`
+(206 calls) resolved nowhere once another type had a `log`: a receiver naming a type admitted
+classes, structs, unions and interfaces but not enums, and matched the method's owner by
+substring (`T` in `Telemetry::log`); enums are admitted and the owner is a whole segment (calls
+3,025 → 3,231; the other Swift corpora unchanged). Left: implicit members (`.init(..)`, `.long`: the type is
 the context's).
 
 ### Name guesses

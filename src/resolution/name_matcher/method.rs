@@ -258,17 +258,25 @@ pub fn match_method_call(
         for class_node in classes {
             if !matches!(
                 class_node.kind,
-                NodeKind::Class | NodeKind::Struct | NodeKind::Union | NodeKind::Interface
+                NodeKind::Class
+                    | NodeKind::Struct
+                    | NodeKind::Union
+                    | NodeKind::Interface
+                    | NodeKind::Enum
             ) || class_node.language != reference.language
             {
                 continue;
             }
             let candidates =
                 methods_named_in_file(context, &class_node.file_path, method_name, apex);
+            // The class is a whole segment of the method's qualified name: `T` names
+            // `T::log`, never `Telemetry::log`.
             let method_node = candidates.iter().find(|n| {
                 n.kind == NodeKind::Method
                     && names_eq(&n.name, method_name)
-                    && n.qualified_name.contains(&class_node.name)
+                    && n.qualified_name
+                        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+                        .any(|segment| names_eq(segment, &class_node.name))
             });
             if let Some(method_node) = method_node {
                 return Some(ResolvedRef {

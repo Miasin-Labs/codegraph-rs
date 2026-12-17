@@ -59,6 +59,15 @@ async fn swift_self_type_calls_and_initializers_resolve_on_their_own_type() {
     let dir = tempfile::TempDir::new().unwrap();
     let root = dir.path();
     write(&root.join("Sources/App/Token.swift"), SOURCE);
+    write(
+        &root.join("Sources/App/Telemetry.swift"),
+        "final class Telemetry {\n    func log(_ event: String) {}\n}\n\
+         enum T {\n    static func log(_ event: String) {}\n}\n",
+    );
+    write(
+        &root.join("Sources/App/Ambient.swift"),
+        "enum Ambient {\n    static func rest() { T.log(\"rest\") }\n}\n",
+    );
     let cg = CodeGraph::init_sync(root).unwrap();
     cg.index_all(&IndexOptions::default()).await.unwrap();
     cg.close();
@@ -89,6 +98,13 @@ async fn swift_self_type_calls_and_initializers_resolve_on_their_own_type() {
             OR reference_name LIKE '#%'",
     );
     assert!(junk.is_empty(), "{junk:?}");
+    // An enum used as a namespace, in another file, beside another type's `log`.
+    assert!(
+        edges
+            .iter()
+            .any(|e| e.starts_with("Ambient::rest -> T::log ")),
+        "{edges:#?}"
+    );
     // `Clean`'s memberwise initializer is synthesized: no `init` of another type runs.
     assert!(
         !edges.iter().any(|e| e.starts_with("Clean::message ->")),
