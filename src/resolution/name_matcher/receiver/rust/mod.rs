@@ -680,6 +680,20 @@ impl Inference<'_> {
                 Some(Value::Resolved(RustType::external(types::TUPLE)))
             }
             Head::Paren(inner) => self.expression_value(inner, site, depth + 1),
+            Head::VecOf(first) => {
+                match first.and_then(|element| self.expression_value(element, site, depth + 1)) {
+                    Some(Value::Written {
+                        text,
+                        self_ty,
+                        file,
+                    }) => Some(Value::Written {
+                        text: format!("Vec<{text}>"),
+                        self_ty,
+                        file,
+                    }),
+                    _ => Some(self.here("Vec".to_string())),
+                }
+            }
         }
     }
 }

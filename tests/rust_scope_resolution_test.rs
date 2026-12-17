@@ -1193,3 +1193,50 @@ async fn a_type_known_by_name_never_lands_outside_the_workspace() {
         .collect();
     assert!(outside.is_empty(), "{outside:#?}");
 }
+
+/// `vec![root]` is a `Vec` of `root`'s type: `pop()`, `for` and `if let` then type the element.
+#[tokio::test(flavor = "current_thread")]
+async fn vec_macro_elements_type_what_comes_out() {
+    let (_dir, edges) = index_crate(&[("src/lib.rs", "pub struct Item;\nimpl Item {\n    pub fn ping(&self) {}\n}\npub struct Other;\nimpl Other {\n    pub fn ping(&self) {}\n}\n\npub fn a(root: Item) {\n    let mut stack = vec![root];\n    while let Some(node) = stack.pop() {\n        node.ping();\n    }\n}\n\npub fn b(root: Item) {\n    let stack = vec![root];\n    for node in stack {\n        node.ping();\n    }\n}\n\npub fn c(root: Item) {\n    let mut stack: Vec<Item> = Vec::new();\n    stack.push(root);\n    while let Some(node) = stack.pop() {\n        node.ping();\n    }\n}\n\npub fn d(root: Item) {\n    let first = vec![root].pop();\n    if let Some(node) = first {\n        node.ping();\n    }\n}\n")]).await;
+    for caller in ["a", "b", "c", "d"] {
+        let expected = format!("{caller} -calls-> Item::ping @src/lib.rs");
+        assert!(has(&edges, &expected), "missing {expected}: {edges:#?}");
+    }
+}
+
+/// `impl Iterator for BitIter` names std's `Iterator`: `bits.iter().enumerate()` never runs
+/// a provided method of another crate's trait that happens to be called `Iterator`
+/// (rust-lang/rust's `tests/rustdoc-gui` declares `scroll_traits::Iterator`).
+#[tokio::test(flavor = "current_thread")]
+async fn a_prelude_trait_impl_provides_no_namesake_traits_methods() {
+    let (_dir, edges) = index_crate(&[
+        ("Cargo.toml", "[workspace]\nmembers = [\"compiler/span\"]\n"),
+        (
+            "compiler/span/Cargo.toml",
+            "[package]\nname = \"span\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+        ),
+        (
+            "compiler/span/src/lib.rs",
+            "pub struct Bits(u8);\npub struct BitIter(u8);\n\
+             impl Iterator for BitIter {\n    type Item = u8;\n    \
+             fn next(&mut self) -> Option<u8> { None }\n}\n\
+             impl Bits {\n    pub fn iter(&self) -> BitIter { BitIter(self.0) }\n}\n\
+             pub fn indexed(b: &Bits) -> usize {\n    b.iter().enumerate().count()\n}\n",
+        ),
+        (
+            "tests/gui/Cargo.toml",
+            "[package]\nname = \"gui\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+        ),
+        (
+            "tests/gui/src/lib.rs",
+            "pub mod scroll_traits {\n    pub trait Iterator {\n        \
+             fn enumerate(self) {}\n        fn count(self) -> usize { 0 }\n    }\n}\n",
+        ),
+    ])
+    .await;
+    let outside: Vec<&String> = edges
+        .iter()
+        .filter(|edge| edge.starts_with("indexed ") && edge.contains("@tests/"))
+        .collect();
+    assert!(outside.is_empty(), "{outside:#?}");
+}

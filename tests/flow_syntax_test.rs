@@ -871,3 +871,34 @@ fn cpp_overloads_are_ambiguous_by_name_and_picked_by_line() {
     );
     assert_eq!(walk("o.cpp", source, "5").unwrap().line, 4);
 }
+
+/// A Rust or C graph keeps no empty pass-through block (an `if` without `else` used to leave
+/// one on its false edge), and a method chain broken across lines reads as written.
+#[test]
+fn rust_and_c_graphs_drop_empty_joins_and_keep_chains_whole() {
+    let code = "fn f(a: bool, v: Vec<u8>) -> usize {\n    if a {\n        return 0;\n    }\n    \
+                match v\n        .first()\n    {\n        Some(_) => 1,\n        None => 2,\n    }\n}\n";
+    let graph = walk("f.rs", code, "f").unwrap();
+    let empty: Vec<_> = graph
+        .blocks
+        .iter()
+        .filter(|b| b.kind == "goto" && b.lines.is_none() && b.label.is_empty())
+        .collect();
+    assert!(empty.is_empty(), "{:#?}", graph.blocks);
+    assert_eq!(follow(&graph, "if a", "false").label, "match v.first()");
+
+    let graph = walk(
+        "f.c",
+        "int f(int a) {\n    if (a) {\n        return 0;\n    }\n    return 1;\n}\n",
+        "f",
+    )
+    .unwrap();
+    assert!(
+        !graph
+            .blocks
+            .iter()
+            .any(|b| b.kind == "goto" && b.lines.is_none() && b.label.is_empty() && b.id != 0),
+        "{:#?}",
+        graph.blocks
+    );
+}

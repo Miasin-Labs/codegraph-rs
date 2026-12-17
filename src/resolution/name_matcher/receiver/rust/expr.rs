@@ -33,6 +33,8 @@ pub(super) enum Head<'a> {
     SelfValue,
     /// `(inner)`.
     Paren(&'a str),
+    /// `vec![first, ..]` or `vec![first; n]`: a `Vec` of `first`'s type (`None` for `vec![]`).
+    VecOf(Option<&'a str>),
 }
 
 /// A postfix operation: one link of a chain.
@@ -213,12 +215,19 @@ fn path_head(text: &str) -> Option<(Head<'_>, &str)> {
     let after = rest.trim_start();
     if let Some(macro_args) = after.strip_prefix('!') {
         let close = matching_paren(macro_args)?;
-        let spelled = match last {
-            "vec" => "Vec",
-            "format" => "String",
-            _ => return None,
+        let rest = &macro_args[close + 1..];
+        return match last {
+            "vec" => {
+                let first = split_top_level(&macro_args[1..close], b',')
+                    .first()
+                    .and_then(|element| split_top_level(element, b';').first().copied())
+                    .map(str::trim)
+                    .filter(|element| !element.is_empty());
+                Some((Head::VecOf(first), rest))
+            }
+            "format" => Some((named("String"), rest)),
+            _ => None,
         };
-        return Some((named(spelled), &macro_args[close + 1..]));
     }
     if after.starts_with('(') {
         let close = matching_paren(after)?;
@@ -402,7 +411,9 @@ mod tests {
         );
         assert_eq!(head("Kind::Leaf { id }"), Some(Head::Named("Kind".into())));
         assert_eq!(head("&mut other"), Some(Head::Local("other")));
-        assert_eq!(head("vec![1, 2]"), Some(Head::Named("Vec".into())));
+        assert_eq!(head("vec![1, 2]"), Some(Head::VecOf(Some("1"))));
+        assert_eq!(head("vec![root; n]"), Some(Head::VecOf(Some("root"))));
+        assert_eq!(head("vec![]"), Some(Head::VecOf(None)));
         assert_eq!(head("\"text\""), Some(Head::Named("str".into())));
         assert_eq!(head("MAX_DEPTH"), Some(Head::Local("MAX_DEPTH")));
         assert_eq!(head("Limits::MAX"), None);

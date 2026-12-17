@@ -8,7 +8,7 @@ use std::sync::{Arc, LazyLock};
 use regex::Regex;
 
 use super::bindings::assignment;
-use super::crates::{in_workspace_crate, project_crate_dir};
+use super::crates::{crate_reaches, project_crate_dir};
 use super::types::{Named, named_type, signature_return};
 use crate::resolution::line_index::Lines;
 use crate::resolution::name_matcher::rust_call::{PRELUDE_TRAITS, PRELUDE_TYPES};
@@ -300,7 +300,6 @@ impl RustType {
         if !matches!(self.home, Home::Anywhere { .. } | Home::Project { .. }) {
             return true;
         }
-        let caller_crate = crate_key(context, &reference.file_path);
         context
             .get_nodes_by_name(&self.name)
             .iter()
@@ -311,10 +310,7 @@ impl RustType {
                         NodeKind::Struct | NodeKind::Enum | NodeKind::Union | NodeKind::Trait
                     )
             })
-            .any(|node| {
-                crate_key(context, &node.file_path) == caller_crate
-                    || in_workspace_crate(&node.file_path, context).unwrap_or(true)
-            })
+            .any(|node| crate_reaches(&reference.file_path, &node.file_path, context))
     }
 
     /// The methods `Self::method` the project defines that match the type's
@@ -353,11 +349,7 @@ impl RustType {
             // A type known by name or by its crate alone is the caller's crate's or a workspace
             // crate's, never one a crate outside the workspace defines (a `tests/run-make/*`
             // crate's `Arena` for rustc's macro-generated `hir::Arena`).
-            let caller_crate = crate_key(context, &reference.file_path);
-            methods.retain(|node| {
-                crate_key(context, &node.file_path) == caller_crate
-                    || in_workspace_crate(&node.file_path, context).unwrap_or(true)
-            });
+            methods.retain(|node| crate_reaches(&reference.file_path, &node.file_path, context));
         }
         if self.is_external() {
             // Only a trait impl can add a method to another crate's type,
@@ -686,9 +678,15 @@ fn implements(written: &str, file: &str, declared: &Node, context: &dyn Resoluti
     if written.rsplit("::").next() != Some(declared.name.as_str()) {
         return false;
     }
-    type_definition(written, file, context).is_none_or(|found| {
-        found.file_path == declared.file_path && found.qualified_name == declared.qualified_name
-    })
+    match type_definition(written, file, context) {
+        Some(found) => {
+            found.file_path == declared.file_path && found.qualified_name == declared.qualified_name
+        }
+        // Nothing in scope binds the name: a prelude trait is std's (`impl Iterator for
+        // BitIter` is never rustdoc-gui's `scroll_traits::Iterator`), any other one a trait of a
+        // crate the impl can reach.
+        None => !is_prelude_name(written) && crate_reaches(file, &declared.file_path, context),
+    }
 }
 
 /// Two crate names a path may place one type in: equal, or both of the

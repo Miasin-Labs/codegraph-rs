@@ -392,16 +392,25 @@ fn path_value(attribute: &str) -> Option<String> {
 /// A `cfg` predicate on the host build: `None` when it depends on the
 /// build (`test`, a `feature` when `features` is unknown) or is malformed.
 fn evaluate(predicate: &str, features: Features<'_>) -> Active {
+    evaluate_nested(predicate, features, 0)
+}
+
+/// How deep `all`/`any`/`not` may nest before a predicate counts as undecided: real ones are
+/// a few levels, and each level re-reads the rest of the text.
+const MAX_PREDICATE_DEPTH: usize = 32;
+
+fn evaluate_nested(predicate: &str, features: Features<'_>, depth: usize) -> Active {
     let predicate = predicate.trim();
-    if predicate.is_empty() {
+    if predicate.is_empty() || depth > MAX_PREDICATE_DEPTH {
         return None;
     }
     if let Some((name, args)) = call(predicate) {
         let parts = split_args(args);
+        let inner = |part: &str| evaluate_nested(part, features, depth + 1);
         return match name {
-            "all" => all_of(parts.iter().map(|part| evaluate(part, features))),
-            "any" => any_of(parts.iter().map(|part| evaluate(part, features))),
-            "not" if parts.len() == 1 => evaluate(parts[0], features).map(|value| !value),
+            "all" => all_of(parts.iter().map(|part| inner(part))),
+            "any" => any_of(parts.iter().map(|part| inner(part))),
+            "not" if parts.len() == 1 => inner(parts[0]).map(|value| !value),
             _ => None,
         };
     }
@@ -567,6 +576,14 @@ mod tests {
 
     fn evaluate_host(predicate: &str) -> Active {
         evaluate(predicate, Features::Unknown)
+    }
+
+    #[test]
+    fn a_predicate_nested_past_any_real_one_is_undecided_not_a_crash() {
+        let n = 100_000;
+        let deep = format!("{}unix{}", "not(".repeat(n), ")".repeat(n));
+        assert_eq!(evaluate_host(&deep), None);
+        assert_eq!(evaluate_host("not(not(unix))"), Some(true));
     }
 
     #[test]

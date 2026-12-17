@@ -4,7 +4,18 @@
 
 use tree_sitter::{Node, Parser};
 
-use super::{EXIT, Event, Graph, Walked, named_children, node_lines, preorder, select, text};
+use super::{
+    EXIT,
+    Event,
+    Graph,
+    Walked,
+    named_children,
+    node_lines,
+    preorder,
+    select,
+    simplify,
+    text,
+};
 use crate::flow::{FlowError, Selector};
 
 /// Macros that never return.
@@ -81,12 +92,14 @@ pub(super) fn graph(
             walker.graph.set(end, "return", label);
         }
     }
-    Ok(Walked {
+    let mut walked = Walked {
         function: forms[forms.len() - 1].clone(),
         line: node_lines(target).0,
         entry,
         blocks: walker.graph.blocks,
-    })
+    };
+    simplify(&mut walked);
+    Ok(walked)
 }
 
 /// Every function with a body, in source order, with the names it answers to: `name`, then

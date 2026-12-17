@@ -318,6 +318,17 @@ edges right. monica `User::is_account_administrator`: all 9 app-code sites (4 re
   lines agree (the rest: dyn calls rustc records as dispatched, enum-variant constructors MIR
   does not call, and rows dropped because a callee's file changed since).
 
+- Then (`EXTRACTION_VERSION` 50): `vec![root]` is a `Vec` of `root`'s type (`stack.pop()`
+  then types `node`; codegraph's own `node.walk()` no longer took `Scanner::walk`), and an
+  `impl Iterator for X` names std's `Iterator`, never a crate's namesake (rustdoc-gui's
+  `scroll_traits::Iterator::enumerate`, 249 calls). rust-lang/rust: `compiler/` calls into
+  `tests/` 387 → 146; full index 883 s → 844 s. A general check that every Rust call lands in
+  a reachable crate (55 left) doubled resolution time (1,730 s) and was not kept.
+- A `#[cfg(not(not(…)))]` nested 100,000 deep (one 500 KB file) overflowed the stack and
+  aborted the whole index; predicates deeper than 32 levels are undecided (`cfg.rs`). Deep
+  Rust generic types, Lua tables, PHP call arguments and Move `use` groups were probed the same
+  way and are bounded by tree-sitter's own nesting.
+
 ## SCIP layer
 
 - codegraph-rs (2026-12-17, rust-analyzer 1.102.0-dev): `rust-analyzer scip .` 37.8 s,
@@ -399,6 +410,12 @@ warm, 20 s cold. `#[cfg(test)]` functions, syntax-only before, are MIR.
   a coroutine both `{closure#0}` under `#[tokio::test]`, whose wrapper and inner `async fn`
   share a path), which makes `parse_batch_preserves_input_order` look recursive; members with
   such a name are `sharedName`.
+
+## Syntax graphs
+
+- 2026-12-17 (codegraph-rs dogfood): the Rust and C/C++ walkers never ran `simplify`, so an
+  `if` without `else` left an empty block on its false edge (`swift_init_reaches`: 13 blocks,
+  11 after); a chain broken across lines read `context .scopes_enclosing_line(..)` in labels.
 
 ## LLVM IR (C/C++ graphs)
 

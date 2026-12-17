@@ -160,8 +160,9 @@ fn node_lines(node: Node) -> (u32, u32) {
     )
 }
 
-/// A node's source with whitespace runs collapsed to one space, cut to `limit` characters (the
-/// last one `…`).
+/// A node's source with whitespace runs collapsed to one space (none before a method call
+/// continued on the next line, `a\n    .b()` → `a.b()`), cut to `limit` characters (the last
+/// one `…`).
 fn text(source: &[u8], node: Node, limit: usize) -> String {
     text_of(&source[node.byte_range()], limit)
 }
@@ -170,12 +171,25 @@ fn text_of(bytes: &[u8], limit: usize) -> String {
     let raw = String::from_utf8_lossy(bytes);
     let mut out = String::new();
     let mut count = 0;
-    // Python's `str.split()` also splits on the separators U+001C..U+001F.
-    let words = raw
-        .split(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
-        .filter(|word| !word.is_empty());
-    for word in words {
-        if count > 0 {
+    let is_space = |c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c);
+    let mut rest = raw.as_ref();
+    let mut words: Vec<(bool, &str)> = Vec::new();
+    while !rest.is_empty() {
+        let gap = rest.find(|c: char| !is_space(c)).unwrap_or(rest.len());
+        let broke_line = rest[..gap].contains('\n');
+        rest = &rest[gap..];
+        let end = rest.find(is_space).unwrap_or(rest.len());
+        if end > 0 {
+            words.push((broke_line, &rest[..end]));
+        }
+        rest = &rest[end..];
+    }
+    for (after_newline, word) in words {
+        let continues_chain = after_newline
+            && word
+                .strip_prefix('.')
+                .is_some_and(|after| after.starts_with(|c: char| c.is_alphabetic() || c == '_'));
+        if count > 0 && !continues_chain {
             out.push(' ');
             count += 1;
         }

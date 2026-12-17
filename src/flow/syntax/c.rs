@@ -14,6 +14,7 @@ use super::{
     node_lines,
     preorder,
     select,
+    simplify,
     text,
     text_of,
 };
@@ -80,12 +81,14 @@ fn graph(
                 .set(end, "return", "return (falls off the end)".into());
         }
     }
-    Ok(Walked {
+    let mut walked = Walked {
         function: fn_name(source, target).unwrap_or_default(),
         line: node_lines(target).0,
         entry,
         blocks: walker.graph.blocks,
-    })
+    };
+    simplify(&mut walked);
+    Ok(walked)
 }
 
 /// The declared name (`f`, `Class::f`, `ns::Class::~Class`). The function declarator can sit

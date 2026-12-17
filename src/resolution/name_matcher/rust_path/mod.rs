@@ -67,6 +67,18 @@ pub(in crate::resolution::name_matcher) fn crate_key(
     module_location(context, file_path).crate_key
 }
 
+/// The crates `file` is a module of (several when several crate roots mount it), first the one
+/// [`crate_key`] names.
+pub(in crate::resolution::name_matcher) fn crate_keys(
+    context: &dyn ResolutionContext,
+    file_path: &str,
+) -> Vec<String> {
+    file_locations(context, file_path)
+        .into_iter()
+        .map(|location| location.crate_key)
+        .collect()
+}
+
 /// Whether two `.rs` files belong to one crate (a file several crate roots
 /// declare belongs to each): a bare name never reaches into another crate.
 pub(in crate::resolution::name_matcher) fn same_crate(
