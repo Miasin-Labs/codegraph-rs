@@ -28,7 +28,10 @@ pub fn match_by_exact_name(
             .collect();
     }
 
-    candidates.retain(|n| call_target::admits(reference, n, ResolvedBy::ExactMatch));
+    candidates.retain(|n| {
+        call_target::admits(reference, n, ResolvedBy::ExactMatch)
+            && call_target::cpp_bare_call_reaches(reference, context, n)
+    });
     if BareCall::of(reference, context) == Some(BareCall::Function) {
         candidates.retain(|n| bare_call_reaches(n, reference, context));
     }

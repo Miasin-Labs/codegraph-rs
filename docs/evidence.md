@@ -67,6 +67,23 @@ Old-vs-new: PHP calls → import/field/constant/other language 0 (were 886+13
 monica, 851+82 foundations2), Rust edges identical; known real losses: PyO3
 Python→Rust, names only an unfollowed workspace re-export binds.
 
+C/C++ against clang (2026-12-16, a sparse llvm-project checkout: ADT, Support, Demangle, 622
+files; `lib/Demangle` compiled through the LLVM layer, 1,691 bodies, 3,581 direct project
+calls). The index's call edges inside compiled bodies matched by (file, line, callee, target
+file): before, by name alone, 86.8% precision / 60.6% recall; after, strict, 91.8% / 62.2%.
+What moved it: 1,159 functions named by their whole declarator (`&IEEEhalf()`, every function
+returning a reference: `getDerived`, `toZ3Expr` were unreachable) now `IEEEhalf`; 23 `.inc`
+files (Unix/Windows `Path.inc` …) indexed as PHP with no functions now C++ (476 functions);
+648 `#define` macros (`LLVM_DEBUG` 160 calls, `llvm_unreachable` 148, `LLVM_LIKELY` 159 now
+resolve); `make<NameType>` (75), `alloc.template makeNode<T>` named without template arguments
+and casts (`static_cast<int>`) no calls; calls no longer land on an enum (`FuncClass(..)` 34,
+`Qualifiers` 13, `OutputFlags` 11), on another class's method from a bare call (`F(..)` with
+`F` a `function_ref` parameter → `ExceptionDataRecord::F`, 94), on a `.cpp` file's macro
+(`MD5.cpp`'s `F`) or `static` function (`Path.cpp`'s `starts_with`) from another file. Whole
+checkout: call edges 25,533 → 29,455, unresolved calls 30,170 → 25,870. Left unresolved by
+design: implicit constructor/destructor calls, infix operators on objects without a typed
+receiver (`OB += ..`), virtual dispatch (clang: indirect).
+
 ### Name guesses
 
 Method: `tools/resolution-precision/` (SCIP from
@@ -320,6 +337,13 @@ warm, 20 s cold. `#[cfg(test)]` functions, syntax-only before, are MIR.
   has no name of its own, `checkForBuiltInFlags` was ambiguous with its default-argument
   generator and closure. With `-emit-ir`, `async` functions came out as three bodies (entry and
   `TQ0_`/`TY1_` resume functions); `-emit-irgen` keeps one.
+- Swift syntax fallback (2026-12-16, HayLearn, a SwiftUI iOS app indexed on Linux): 48 of its
+  65 Swift files import an Apple SDK module (SwiftUI 43, AVFoundation 9, UIKit 6, `os` 4, …), so
+  swiftc compiles none of its module here and `flow()`/`complexity()` answered `NoBackend` for
+  every function. With the syntax fallback all 763 functions answer (`complexity()` over each in
+  one statement: 1 min 50 s; 7 min 35 s before a file's compile failure was kept for the
+  process); the top is `QuizBuilder.duoQuestion` at cyclomatic 26 (its `guard`/`if let` early
+  returns and a `switch` on the item type).
 
 ## LLVM layer
 

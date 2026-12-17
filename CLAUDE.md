@@ -205,6 +205,11 @@ Detail: docs/architecture/extraction.md.
   generates are never extracted (only the def and the call site; rustc's MIR in `mir_bodies` has the
   expanded code).
 - **Language additions pin sizes with count tests** (nodes/edges a fixture yields).
+- **C/C++ extraction names what a declarator declares** (`tree_sitter_wrapper/context.rs::
+ declared_name`: through pointer, reference, function, array and parenthesized declarators;
+ `operator T` for a conversion), records `static`, valued and function-like `#define`s as `macro`
+ nodes (one per name per file), drops a call's template arguments and records no call for a
+ cast; a `.inc` without `<?php` is C/C++ (`grammars.rs`).
 - **A Rust fn passed by name is a `references` edge or nothing** (`fnValue`,
  `extract_value_arguments`): resolved only by the bare-call rules, bound in scope, to a function
  or method; one that names nothing (a local) is dropped, not kept unresolved
@@ -232,6 +237,11 @@ Detail: docs/architecture/resolution.md.
   caller's file or the import resolver (never PHP/Java), never another
   runtime (`share_runtime`). Framework bridges (Tauri, Swift/ObjC, RN, LWC)
   are exempt. Evidence: docs/evidence.md#call-targets.
+- **C/C++ calls follow linkage and the implicit `this`** (`call_target.rs`): never an enum (a
+  functional cast); a macro or `static` function defined in a source file only from that file;
+  a bare `f(..)` reaches a method only from a method of its class or a class deriving from it
+  (bases read from the class header, `cpp_bare_call_reaches`). Evidence:
+  docs/evidence.md#call-targets.
 - **Name guesses live in one table** (`name_matcher/guess.rs`): per language, a
   guess's confidence is its measured precision (`tools/resolution-precision/`,
   SCIP oracles; Wilson low end, 0.05 steps); a guess wrong more often than right
@@ -418,7 +428,9 @@ Detail: docs/architecture/llvm.md#swift-graphs; evidence: docs/evidence.md#llvm-
 - **A Swift graph is the file compiled as the primary file of its module**
  (`llvm/swift.rs`): `swiftc -frontend -emit-irgen` (async stays one body) with SwiftPM's
  manifest flags (`.build/debug.yaml`), else the target directory, else the loose files; module
- cache in `.codegraph/swift/`. Compiled per call, nothing stored, no syntax fallback.
+ cache in `.codegraph/swift/`. Compiled per call (once per file content per process), nothing
+ stored; a file swiftc cannot build here (an Apple SDK import on Linux), a caller that does not
+ compile, or a closure the IR lacks gets the syntax graph (`flow/syntax/swift.rs`) saying why.
 - **A Swift name matches only functions the file defines** (`DISubprogram`), overloads are
  `Ambiguous` with lines; `try`/`throw`/`await`/runtime traps are read in `ir.rs`'s `Builder`.
 

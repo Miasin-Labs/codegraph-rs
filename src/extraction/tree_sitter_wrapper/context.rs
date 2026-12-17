@@ -45,6 +45,29 @@ pub(super) fn init_signature(value_text: &str) -> String {
     format!("= {}{}", truncated, if long { "..." } else { "" })
 }
 
+/// The node a C/C++ declarator declares: through pointer, reference, function, array and
+/// parenthesized declarators to the identifier (or operator name) inside; any other node is
+/// itself.
+fn declared_name(declarator: SyntaxNode<'_>) -> SyntaxNode<'_> {
+    let mut node = declarator;
+    while matches!(
+        node.kind(),
+        "pointer_declarator"
+            | "reference_declarator"
+            | "function_declarator"
+            | "array_declarator"
+            | "parenthesized_declarator"
+            | "declarator"
+    ) {
+        let inner = get_child_by_field(node, "declarator").or_else(|| node.named_child(0));
+        match inner {
+            Some(inner) => node = inner,
+            None => break,
+        }
+    }
+    node
+}
+
 /// Extract the name from a node based on language
 pub(super) fn extract_name(
     node: SyntaxNode<'_>,
@@ -59,24 +82,16 @@ pub(super) fn extract_name(
 
     // Try field name first
     if let Some(name_node) = get_child_by_field(node, extractor.name_field()) {
-        // Unwrap pointer_declarator(s) for C/C++ pointer return types
-        let mut resolved = name_node;
-        while resolved.kind() == "pointer_declarator" {
-            let inner =
-                get_child_by_field(resolved, "declarator").or_else(|| resolved.named_child(0));
-            match inner {
-                Some(i) => resolved = i,
-                None => break,
-            }
+        // C/C++ declarators wrap the declared name: `T *f()`, `const T &f()`, `void (*cb)(int)`,
+        // `T buf[N]`. A conversion operator is named by its type: `operator StringRef`.
+        let resolved = declared_name(name_node);
+        if resolved.kind() == "operator_cast"
+            && let Some(ty) = get_child_by_field(resolved, "type")
+        {
+            return format!("operator {}", get_node_text(ty, source).trim());
         }
-        // Handle complex declarators (C/C++)
-        if resolved.kind() == "function_declarator" || resolved.kind() == "declarator" {
-            let inner_name =
-                get_child_by_field(resolved, "declarator").or_else(|| resolved.named_child(0));
-            return match inner_name {
-                Some(n) => get_node_text(n, source).to_string(),
-                None => get_node_text(resolved, source).to_string(),
-            };
+        if resolved.id() != name_node.id() || name_node.kind() == "declarator" {
+            return get_node_text(resolved, source).to_string();
         }
         // Lua: `function t.f()` / `function t:m()` — the name node is a dot/method
         // index expression; the simple name is the trailing field/method (the table

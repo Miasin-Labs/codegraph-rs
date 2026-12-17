@@ -13,6 +13,7 @@
 //! The template synthesizers (JSX children, Vue tags and handlers) keep to
 //! [`share_runtime`]: a `<Divider>` in a Vue template is never a PHP class.
 
+use crate::resolution::line_index::Lines;
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::types::{EdgeKind, Language, Node, NodeKind, receiver_was_dropped};
 
@@ -37,12 +38,27 @@ pub(crate) fn admits(reference: &UnresolvedRef, target: &Node, resolved_by: Reso
             reference.reference_name.contains('.')
                 || receiver_was_dropped(reference.metadata.as_ref())
         }
+        // `FuncClass(FC_Far | FC_Private)` converts to the enum: it runs nothing.
+        NodeKind::Enum if is_c_family(reference.language) => false,
+        // A macro `#define`d in a source file exists only in that translation unit, and so does
+        // a `static` free function defined there (internal linkage).
+        NodeKind::Macro if is_c_family(target.language) && !is_c_header(&target.file_path) => {
+            target.file_path == reference.file_path
+        }
+        NodeKind::Function
+            if is_c_family(target.language)
+                && target.is_static == Some(true)
+                && !is_c_header(&target.file_path) =>
+        {
+            target.file_path == reference.file_path
+        }
         _ => true,
     };
     kind_admitted && share_runtime(reference.language, target.language)
 }
 
-/// Whether a strategy's `result` may stand: [`admits`] for its target.
+/// Whether a strategy's `result` may stand: [`admits`] for its target, and for a bare C/C++
+/// call [`cpp_bare_call_reaches`].
 pub(crate) fn admits_resolved(
     reference: &UnresolvedRef,
     context: &dyn ResolutionContext,
@@ -51,7 +67,183 @@ pub(crate) fn admits_resolved(
     reference.reference_kind != EdgeKind::Calls
         || context
             .get_node_by_id(&result.target_node_id)
-            .is_none_or(|target| admits(reference, &target, result.resolved_by))
+            .is_none_or(|target| {
+                admits(reference, &target, result.resolved_by)
+                    && cpp_bare_call_reaches(reference, context, &target)
+            })
+}
+
+fn is_c_family(language: Language) -> bool {
+    matches!(language, Language::C | Language::Cpp)
+}
+
+/// A file other files `#include`: a header, or an include fragment (`.inc`, `.def`).
+fn is_c_header(path: &str) -> bool {
+    let extension = path.rsplit_once('.').map_or("", |(_, ext)| ext);
+    matches!(
+        extension.to_ascii_lowercase().as_str(),
+        "h" | "hh" | "hpp" | "hxx" | "h++" | "inc" | "def" | "ipp" | "tpp" | "inl" | "cuh"
+    )
+}
+
+/// How many classes up a C++ lineage is followed.
+const MAX_CPP_LINEAGE: usize = 8;
+
+/// A bare C/C++ call `f(..)` runs a method only through the implicit `this`: from a method of
+/// the method's own class or of a class deriving from it. A parameter or local named `F`, or a
+/// free function's call, never runs another class's `F`.
+pub(crate) fn cpp_bare_call_reaches(
+    reference: &UnresolvedRef,
+    context: &dyn ResolutionContext,
+    target: &Node,
+) -> bool {
+    let name = reference.reference_name.as_str();
+    if !is_c_family(reference.language)
+        || target.kind != NodeKind::Method
+        || name.contains("::")
+        || name.contains('.')
+        || name.contains("->")
+        || receiver_was_dropped(reference.metadata.as_ref())
+    {
+        return true;
+    }
+    let Some(wanted) = owner_of(&target.qualified_name) else {
+        return true;
+    };
+    // An owner that is no project class is a namespace: its functions are free functions.
+    if cpp_classes(wanted, &target.file_path, context).is_empty()
+        || !written_bare(reference, context)
+    {
+        return true;
+    }
+    let caller = context.get_node_by_id(&reference.from_node_id);
+    let Some(caller) = caller.filter(|caller| caller.kind == NodeKind::Method) else {
+        return false;
+    };
+    let Some(start) = owner_of(&caller.qualified_name) else {
+        return false;
+    };
+    let mut pending = vec![start.to_string()];
+    let mut seen: Vec<String> = Vec::new();
+    while let Some(class) = pending.pop() {
+        if class == wanted {
+            return true;
+        }
+        if seen.contains(&class) || seen.len() >= MAX_CPP_LINEAGE {
+            continue;
+        }
+        pending.extend(cpp_bases(&class, &caller.file_path, context));
+        seen.push(class);
+    }
+    false
+}
+
+/// The class owning `qualified` (`Outer::Type<T>::f` → `Type`).
+fn owner_of(qualified: &str) -> Option<&str> {
+    let (owner, _) = qualified.rsplit_once("::")?;
+    let owner = owner.rsplit("::").next().unwrap_or(owner);
+    Some(owner.split('<').next().unwrap_or(owner).trim())
+}
+
+/// Whether the call is written as a bare name at its recorded position (`f(..)`), not after a
+/// receiver extraction left out (`Elements[I]->f(..)` is recorded as `f` too).
+fn written_bare(reference: &UnresolvedRef, context: &dyn ResolutionContext) -> bool {
+    let Some(source) = context.read_file_arc(&reference.file_path) else {
+        return false;
+    };
+    let lines = Lines::of(&source);
+    let Some(line) = (reference.line as usize)
+        .checked_sub(1)
+        .and_then(|index| lines.get(index))
+    else {
+        return false;
+    };
+    line.get(reference.column as usize..)
+        .and_then(|at| at.strip_prefix(reference.reference_name.as_str()))
+        .is_some_and(|after| !after.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+}
+
+/// The project's C/C++ classes and structs named `class`: the ones defined in `file` when there
+/// are any, else all.
+fn cpp_classes(class: &str, file: &str, context: &dyn ResolutionContext) -> Vec<Node> {
+    let mut found: Vec<Node> = [NodeKind::Class, NodeKind::Struct]
+        .into_iter()
+        .flat_map(|kind| context.get_nodes_by_name_and_kind(class, kind))
+        .filter(|node| is_c_family(node.language))
+        .collect();
+    if found.iter().any(|node| node.file_path == file) {
+        found.retain(|node| node.file_path == file);
+    }
+    found
+}
+
+/// The base classes named in `class`'s header (`class D : public B<T>, private C {`), each by
+/// its last segment.
+fn cpp_bases(class: &str, file: &str, context: &dyn ResolutionContext) -> Vec<String> {
+    let mut bases = Vec::new();
+    for node in cpp_classes(class, file, context) {
+        let (Some(start), Some(source)) = (node.start_byte, context.read_file_arc(&node.file_path))
+        else {
+            continue;
+        };
+        let header = source.get(start as usize..).unwrap_or_default();
+        let header = &header[..header.find(['{', ';']).unwrap_or(header.len())];
+        bases.extend(base_clause(header));
+    }
+    bases
+}
+
+/// The base names after a class header's top-level `:`.
+fn base_clause(header: &str) -> Vec<String> {
+    let mut depth = 0usize;
+    let mut colon = None;
+    let bytes = header.as_bytes();
+    for (at, c) in header.char_indices() {
+        match c {
+            '<' | '(' => depth += 1,
+            '>' | ')' => depth = depth.saturating_sub(1),
+            ':' if depth == 0
+                && bytes.get(at + 1) != Some(&b':')
+                && (at == 0 || bytes[at - 1] != b':') =>
+            {
+                colon = Some(at);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let Some(colon) = colon else {
+        return Vec::new();
+    };
+    let mut bases = Vec::new();
+    let mut current = String::new();
+    depth = 0;
+    for c in header[colon + 1..].chars().chain(std::iter::once(',')) {
+        match c {
+            '<' => {
+                depth += 1;
+                current.push(c);
+            }
+            '>' => {
+                depth = depth.saturating_sub(1);
+                current.push(c);
+            }
+            ',' if depth == 0 => {
+                let name = current
+                    .split_whitespace()
+                    .find(|word| !matches!(*word, "public" | "protected" | "private" | "virtual"))
+                    .unwrap_or_default();
+                let name = name.split('<').next().unwrap_or(name);
+                let name = name.rsplit("::").next().unwrap_or(name);
+                if !name.is_empty() {
+                    bases.push(name.to_string());
+                }
+                current.clear();
+            }
+            _ => current.push(c),
+        }
+    }
+    bases
 }
 
 /// Whether code in `a` can call code in `b` by name. A reference stored
@@ -101,5 +293,34 @@ fn runtime(language: Language) -> Runtime {
         Language::Solidity | Language::Vyper | Language::Fe => Runtime::Evm,
         Language::Apex | Language::Visualforce => Runtime::Salesforce,
         other => Runtime::Own(other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_class_header_names_its_bases() {
+        assert_eq!(
+            base_clause("class Derived : public Base<T, U>, private ns::Mixin "),
+            ["Base", "Mixin"]
+        );
+        assert_eq!(
+            base_clause("template <typename D, typename A> struct AbstractManglingParser "),
+            Vec::<String>::new()
+        );
+        assert_eq!(base_clause("struct X : virtual public std::Y"), ["Y"]);
+        assert_eq!(base_clause("class ns::Outer::Inner : Base"), ["Base"]);
+    }
+
+    #[test]
+    fn a_method_is_owned_by_its_last_class() {
+        assert_eq!(
+            owner_of("AbstractManglingParser<D, A>::make"),
+            Some("AbstractManglingParser")
+        );
+        assert_eq!(owner_of("Outer::Inner::f"), Some("Inner"));
+        assert_eq!(owner_of("free"), None);
     }
 }

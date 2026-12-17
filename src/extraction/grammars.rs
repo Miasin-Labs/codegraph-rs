@@ -479,6 +479,20 @@ pub fn detect_language_with_overrides(
         None => file_path.to_lowercase(),
     };
     if let Some(lang) = language_for_extension_with_overrides(&ext, overrides) {
+        // `.inc` is a Drupal PHP include, or a C/C++ fragment (LLVM's `Unix/Path.inc`, generated
+        // tables): PHP opens with `<?php`.
+        if lang == Language::Php
+            && ext == ".inc"
+            && !overrides.contains_key(&ext)
+            && let Some(source) = source
+            && !sample(source).contains("<?php")
+        {
+            return if looks_like_cpp(source) {
+                Language::Cpp
+            } else {
+                Language::C
+            };
+        }
         // .h files could be C, C++, or Objective-C — check source content.
         if lang == Language::C
             && ext == ".h"
@@ -575,6 +589,29 @@ mod tests {
             Language::C
         );
         assert_eq!(detect_language("foo.h", None), Language::C);
+    }
+
+    #[test]
+    fn dot_inc_is_php_only_when_it_opens_php() {
+        assert_eq!(
+            detect_language("mymodule.inc", Some("<?php\nfunction mymodule_x() {}\n")),
+            Language::Php
+        );
+        assert_eq!(
+            detect_language(
+                "lib/Support/Unix/Path.inc",
+                Some("namespace llvm {\nnamespace sys {\nstd::error_code current_path();\n}}\n")
+            ),
+            Language::Cpp
+        );
+        assert_eq!(
+            detect_language(
+                "regengine.inc",
+                Some("static int matcher(struct re_guts *g);\n")
+            ),
+            Language::C
+        );
+        assert_eq!(detect_language("legacy.inc", None), Language::Php);
     }
 
     #[test]

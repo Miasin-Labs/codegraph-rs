@@ -556,7 +556,13 @@ impl<'a> TreeSitterExtractor<'a> {
                         };
                     }
                     if let Some(property) = property {
-                        let method_name = get_node_text(property, self.source).to_string();
+                        let mut method_name = get_node_text(property, self.source).to_string();
+                        // `alloc.template make<T>(..)` calls `make`.
+                        if matches!(self.language, Language::C | Language::Cpp) {
+                            let written = method_name.trim();
+                            let written = written.strip_prefix("template ").unwrap_or(written);
+                            method_name = cpp_callee(written).unwrap_or_default();
+                        }
                         // Include receiver name for qualified resolution (e.g., console.print → "console.print")
                         // This helps the resolver distinguish method calls from bare function calls.
                         // Skip self/this/cls as they don't aid resolution
@@ -656,6 +662,12 @@ impl<'a> TreeSitterExtractor<'a> {
                     if node_type == "function_call_expression" {
                         metadata = Some(php_function_call_metadata());
                     }
+                    if matches!(self.language, Language::C | Language::Cpp) {
+                        match cpp_callee(&callee_name) {
+                            Some(name) => callee_name = name,
+                            None => return,
+                        }
+                    }
                 }
             }
         }
@@ -664,6 +676,37 @@ impl<'a> TreeSitterExtractor<'a> {
             self.push_call_reference_with(&caller_id, callee_name, node, metadata);
         }
     }
+}
+
+/// C++ casts, which call nothing though they parse as calls.
+const CPP_CASTS: &[&str] = &[
+    "static_cast",
+    "reinterpret_cast",
+    "const_cast",
+    "dynamic_cast",
+];
+
+/// A C/C++ callee as resolution looks it up: `make<NameType>` → `make`, `std::get<0>` →
+/// `std::get` (an operator's `<`/`>` are its name); `None` for a cast.
+fn cpp_callee(callee: &str) -> Option<String> {
+    let mut name = callee.trim();
+    if name.ends_with('>') && !name.contains("operator") {
+        let mut depth = 0usize;
+        for (at, c) in name.char_indices().rev() {
+            match c {
+                '>' => depth += 1,
+                '<' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        name = name[..at].trim_end();
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    (!CPP_CASTS.contains(&name)).then(|| name.to_string())
 }
 
 /// Walk a Go file's import declarations and collect the package identifiers it
@@ -717,6 +760,42 @@ mod tests {
     use crate::extraction::languages::extractor_for;
     use crate::extraction::tree_sitter_wrapper::TreeSitterExtractor;
     use crate::types::{EdgeKind, Language};
+
+    #[test]
+    fn cpp_template_calls_drop_arguments_and_casts_are_no_calls() {
+        let source = "int caller(long v) {\n\
+            \x20   auto *n = make<NameType>(1);\n\
+            \x20   auto e = llvm::make_error<StringError>(2);\n\
+            \x20   int i = static_cast<int>(v);\n\
+            \x20   char *p = reinterpret_cast<char *>(n);\n\
+            \x20   return plain(i) + std::get<0>(e) + alloc.template build<int>(3);\n\
+            }\n";
+        let result = TreeSitterExtractor::new(
+            "src/a.cpp",
+            source,
+            Some(Language::Cpp),
+            extractor_for(Language::Cpp),
+        )
+        .extract();
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let mut calls: Vec<&str> = result
+            .unresolved_references
+            .iter()
+            .filter(|reference| reference.reference_kind == EdgeKind::Calls)
+            .map(|reference| reference.reference_name.as_str())
+            .collect();
+        calls.sort_unstable();
+        assert_eq!(
+            calls,
+            [
+                "alloc.build",
+                "llvm::make_error",
+                "make",
+                "plain",
+                "std::get"
+            ]
+        );
+    }
 
     #[test]
     fn cairo_and_sway_generic_calls_drop_type_arguments() {

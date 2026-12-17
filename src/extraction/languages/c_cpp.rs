@@ -13,9 +13,11 @@ use preprocess::{pre_parse_c_source, pre_parse_cpp_source};
 use super::named_children;
 use crate::extraction::tree_sitter_helpers::{get_child_by_field, get_node_text};
 use crate::extraction::tree_sitter_types::{
+    ExtractorContext,
     ImportInfo,
     ImportOutcome,
     LanguageExtractor,
+    NodeExtra,
     SyntaxNode,
 };
 use crate::types::{NodeKind, Visibility};
@@ -231,12 +233,17 @@ fn extract_cpp_qualified_method_name(node: SyntaxNode<'_>, source: &str) -> Opti
     }
     let declarator = get_child_by_field(node, "declarator")?;
     let qualified = find_declarator_qualified_id(declarator)?;
-    get_node_text(qualified, source)
+    let last = get_node_text(qualified, source)
         .trim()
         .split("::")
         .filter(|part| !part.is_empty())
-        .last()
-        .map(str::to_string)
+        .last()?;
+    // `Type::operator Other() const`: a conversion operator is named by its type.
+    let last = match last.strip_prefix("operator ") {
+        Some(rest) => format!("operator {}", rest.split('(').next().unwrap_or(rest).trim()),
+        None => last.to_string(),
+    };
+    Some(last)
 }
 
 fn extract_cpp_receiver_type(node: SyntaxNode<'_>, source: &str) -> Option<String> {
@@ -472,11 +479,59 @@ fn resolve_typedef_kind(node: SyntaxNode<'_>) -> Option<NodeKind> {
     None
 }
 
+/// A declaration marked `static`: internal linkage for a free function or variable, a class-level
+/// member inside a class.
+fn has_static_specifier(node: SyntaxNode<'_>, source: &str) -> Option<bool> {
+    let mut cursor = node.walk();
+    let found = node.named_children(&mut cursor).any(|child| {
+        child.kind() == "storage_class_specifier" && get_node_text(child, source) == "static"
+    });
+    Some(found)
+}
+
+/// How many nodes back a macro looks for an earlier definition of its name.
+const MACRO_ALTERNATIVE_LOOKBACK: usize = 32;
+
+/// `#define F(x) …` and `#define N 42` are `Macro` nodes, so a call `F(..)` lands on its
+/// definition. A bare `#define GUARD_H` (an include guard, a feature flag) defines no code and
+/// is skipped, and so is a second definition of a name just defined (the `#else` alternative of
+/// `#ifndef NDEBUG #define F … #else #define F … #endif`): one macro, one node, or every call
+/// would be ambiguous.
+fn visit_macro_definition(node: SyntaxNode<'_>, ctx: &mut dyn ExtractorContext) -> bool {
+    match node.kind() {
+        "preproc_function_def" => {}
+        "preproc_def" if get_child_by_field(node, "value").is_some() => {}
+        _ => return false,
+    }
+    let Some(name) = get_child_by_field(node, "name") else {
+        return false;
+    };
+    let name = get_node_text(name, ctx.source()).to_string();
+    let defined = ctx
+        .nodes()
+        .iter()
+        .rev()
+        .take(MACRO_ALTERNATIVE_LOOKBACK)
+        .any(|n| n.kind == NodeKind::Macro && n.name == name);
+    if !defined {
+        ctx.create_node(NodeKind::Macro, &name, node, NodeExtra::default());
+    }
+    true
+}
+
 pub struct CExtractor;
 
 impl LanguageExtractor for CExtractor {
     fn pre_parse<'a>(&self, source: &'a str, _file_path: &str) -> Cow<'a, str> {
         pre_parse_c_source(source)
+    }
+
+    fn visit_node(&self, node: SyntaxNode<'_>, ctx: &mut dyn ExtractorContext) -> bool {
+        visit_macro_definition(node, ctx)
+    }
+
+    fn is_static(&self, node: SyntaxNode<'_>, source: &str) -> Option<bool> {
+        has_static_specifier(node, source)
     }
 
     fn function_types(&self) -> &[&str] {
@@ -556,6 +611,14 @@ pub struct CppExtractor;
 impl LanguageExtractor for CppExtractor {
     fn pre_parse<'a>(&self, source: &'a str, file_path: &str) -> Cow<'a, str> {
         pre_parse_cpp_source(source, file_path)
+    }
+
+    fn visit_node(&self, node: SyntaxNode<'_>, ctx: &mut dyn ExtractorContext) -> bool {
+        visit_macro_definition(node, ctx)
+    }
+
+    fn is_static(&self, node: SyntaxNode<'_>, source: &str) -> Option<bool> {
+        has_static_specifier(node, source)
     }
 
     fn function_types(&self) -> &[&str] {
@@ -810,6 +873,52 @@ public:
             .collect();
         assert!(imports.iter().any(|n| n.name == "stdio.h"));
         assert!(imports.iter().any(|n| n.name == "local.h"));
+    }
+
+    /// A declarator wraps the name it declares: a reference or pointer return type, a function
+    /// pointer, an array; a conversion operator is named by its type.
+    #[test]
+    fn cpp_declarators_name_what_they_declare() {
+        let source = "struct S {\n\
+            \x20   const S &self() const { return *this; }\n\
+            \x20   static const S &shared();\n\
+            \x20   S &&moved();\n\
+            \x20   void (*callback)(int);\n\
+            \x20   char buf[sizeof(int) * 4];\n\
+            \x20   operator int() const { return 0; }\n\
+            \x20   operator bool() const;\n\
+            };\n\
+            S::operator bool() const { return true; }\n\
+            static const S &toS(int x) { static S s; return s; }\n";
+        let result = TreeSitterExtractor::new(
+            "src/s.cpp",
+            source,
+            Some(Language::Cpp),
+            Some(&CppExtractor),
+        )
+        .extract();
+        assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
+        let mut names: Vec<&str> = result
+            .nodes
+            .iter()
+            .filter(|n| n.kind != NodeKind::File && n.kind != NodeKind::Struct)
+            .map(|n| n.name.as_str())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(
+            names,
+            [
+                "buf",
+                "callback",
+                "moved",
+                "operator bool",
+                "operator int",
+                "self",
+                "shared",
+                "toS"
+            ]
+        );
     }
 
     #[test]
@@ -1133,8 +1242,17 @@ union Value {
             result.nodes.iter().map(|n| &n.name).collect::<Vec<_>>()
         );
         assert!(
-            !result.nodes.iter().any(|n| n.name == "NATIVE_FN"),
-            "must not index under the macro name NATIVE_FN"
+            !result.nodes.iter().any(|n| {
+                n.name == "NATIVE_FN" && matches!(n.kind, NodeKind::Function | NodeKind::Method)
+            }),
+            "must not index a function under the macro name NATIVE_FN"
+        );
+        // The `#define` itself is the macro's node.
+        assert!(
+            result
+                .nodes
+                .iter()
+                .any(|n| n.name == "NATIVE_FN" && n.kind == NodeKind::Macro)
         );
     }
 

@@ -23,6 +23,24 @@ invocation are never extracted (only the macro def + the call site are).
 `NodeKind` now has **27** variants (`Macro` for `macro_rules!` defs, `Section`
 for Markdown headings).
 
+## C/C++ names, macros and calls
+
+- **A declarator's name** (`tree_sitter_wrapper/context.rs::declared_name`): through
+  `pointer_declarator`, `reference_declarator`, `function_declarator`, `array_declarator` and
+  `parenthesized_declarator` to the identifier: `const T &f()` is `f`, `void (*cb)(int)` is
+  `cb`, `char buf[N]` is `buf`; a conversion operator is `operator T` (out of line too,
+  `c_cpp.rs::extract_cpp_qualified_method_name`).
+- **`static`** (`has_static_specifier`) fills `is_static`: internal linkage for a free function,
+  a class-level member inside a class.
+- **Macros** (`visit_macro_definition`): a function-like `#define F(x) …` or a valued `#define N
+  42` is a `macro` node; a bare `#define GUARD_H` is not; a name defined again within the last
+  32 nodes (the `#else` of `#ifndef NDEBUG`) keeps its first node, so calls are not ambiguous.
+- **Calls** (`calls.rs::cpp_callee`): template arguments are dropped (`make<T>(..)` → `make`,
+  `a.template build<T>(..)` → `a.build`; an operator's `<` is its name); `static_cast`,
+  `reinterpret_cast`, `const_cast`, `dynamic_cast` record no call.
+- **`.inc`** (`grammars.rs`): PHP when it contains `<?php` (Drupal), else C++ or C by the `.h`
+  heuristic (LLVM's `Unix/Path.inc`, generated tables).
+
 ## Rust receiver text
 
 **Rust method calls on a non-identifier receiver carry `receiverDropped`**
