@@ -107,3 +107,65 @@ async fn cpp_constructions_operators_alternatives_and_overrides_resolve() {
     );
     assert!(left.is_empty(), "{left:?}");
 }
+
+const LEXER_H: &str = r#"#define LLVM_GSL_POINTER
+namespace llvm {
+struct Base {
+    int back() const;
+    static int ieee();
+};
+template <typename T> class LLVM_GSL_POINTER [[nodiscard]] Vec : public Base {
+public:
+    int size() const;
+};
+struct Float : public Base {};
+}
+"#;
+
+const LEXER_CPP: &str = r#"#include "lexer.h"
+namespace llvm {
+int lex(Vec<int> &Toks) {
+#define CASE(N) case N: return Toks.size();
+    auto twice = [&](int x) { return Toks.back() + x; };
+    switch (Toks.size()) {
+    CASE(1)
+    }
+    return twice(2) + Float::ieee();
+}
+}
+"#;
+
+#[tokio::test(flavor = "current_thread")]
+async fn cpp_attributed_classes_inherited_methods_and_body_locals_resolve() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let root = dir.path();
+    write(&root.join("include/lexer.h"), LEXER_H);
+    write(&root.join("src/lexer.cpp"), LEXER_CPP);
+    let cg = CodeGraph::init_sync(root).unwrap();
+    cg.index_all(&IndexOptions::default()).await.unwrap();
+    cg.close();
+
+    let edges = strings(
+        root,
+        "SELECT e.kind || ' ' || s.qualified_name || ' -> ' || t.qualified_name
+         FROM edges e JOIN nodes s ON s.id = e.source JOIN nodes t ON t.id = e.target
+         WHERE e.kind = 'calls' ORDER BY 1",
+    );
+    for wanted in [
+        // `class MACRO [[attr]] Vec` is still the class `Vec`.
+        "calls llvm::lex -> llvm::Vec::size",
+        // A method the receiver's class inherits.
+        "calls llvm::lex::twice -> llvm::Base::back",
+        // A named lambda is a function its holder calls.
+        "calls llvm::lex -> llvm::lex::twice",
+        // A static method through a derived class.
+        "calls llvm::lex -> llvm::Base::ieee",
+        // A `#define` in a body is a macro.
+        "calls llvm::lex -> llvm::lex::CASE",
+    ] {
+        assert!(
+            edges.iter().any(|e| e == wanted),
+            "missing {wanted}: {edges:#?}"
+        );
+    }
+}

@@ -2,10 +2,42 @@ use super::calls::INSTANTIATION_KINDS;
 use super::context::{extract_name, named_children};
 use super::extractor::TreeSitterExtractor;
 use crate::ensure_sufficient_stack;
-use crate::extraction::tree_sitter_types::{ClassLikeKind, SyntaxNode};
-use crate::types::{EdgeKind, NodeKind, UnresolvedReference};
+use crate::extraction::tree_sitter_helpers::{get_child_by_field, get_node_text};
+use crate::extraction::tree_sitter_types::{ClassLikeKind, NodeExtra, SyntaxNode};
+use crate::types::{EdgeKind, Language, NodeKind, UnresolvedReference};
 
 impl<'a> TreeSitterExtractor<'a> {
+    /// `auto check = [&](int x) { .. };`: a C++ lambda bound to one local is a `function` named
+    /// by it, nested in the function holding it, its body's calls its own (as a JavaScript
+    /// arrow function bound to a `const` is). `false` for any other declaration.
+    fn extract_cpp_named_lambda(&mut self, declaration: SyntaxNode<'_>) -> bool {
+        let mut cursor = declaration.walk();
+        let declarators: Vec<SyntaxNode<'_>> = declaration
+            .children_by_field_name("declarator", &mut cursor)
+            .collect();
+        let [declarator] = declarators[..] else {
+            return false;
+        };
+        let (Some(name), Some(lambda)) = (
+            get_child_by_field(declarator, "declarator").filter(|n| n.kind() == "identifier"),
+            get_child_by_field(declarator, "value").filter(|v| v.kind() == "lambda_expression"),
+        ) else {
+            return false;
+        };
+        let name = get_node_text(name, self.source).to_string();
+        let Some(function) =
+            self.create_node(NodeKind::Function, &name, lambda, NodeExtra::default())
+        else {
+            return false;
+        };
+        self.node_stack.push(function.id);
+        if let Some(body) = get_child_by_field(lambda, "body") {
+            self.visit_for_calls_and_structure(body);
+        }
+        self.node_stack.pop();
+        true
+    }
+
     /// Visit function body and extract calls (and structural nodes).
     ///
     /// In addition to call expressions, this also detects class/struct/enum
@@ -45,6 +77,19 @@ impl<'a> TreeSitterExtractor<'a> {
     pub(super) fn visit_for_calls_and_structure_inner(&mut self, node: SyntaxNode<'_>) {
         let Some(ext) = self.extractor else { return };
         let node_type = node.kind();
+
+        if matches!(self.language, Language::C | Language::Cpp) {
+            // A `#define` in a function body is a macro like one at file scope.
+            if matches!(node_type, "preproc_def" | "preproc_function_def")
+                && ext.visit_node(node, self)
+            {
+                return;
+            }
+            // `auto check = [&](..) { .. };` names a function the body calls by name.
+            if node_type == "declaration" && self.extract_cpp_named_lambda(node) {
+                return;
+            }
+        }
 
         if ext.call_types().contains(&node_type) {
             self.extract_call(node);

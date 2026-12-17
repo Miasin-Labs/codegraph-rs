@@ -106,6 +106,10 @@ pub fn match_reference(
     if let Some(decided) = receiver::match_own_instance_call(reference, context) {
         return decided;
     }
+    // Swift `Self.m()`: the enclosing type's `m`.
+    if let Some(decided) = receiver::match_swift_self_type_call(reference, context) {
+        return decided;
+    }
 
     let admitted = |result: Option<ResolvedRef>| {
         result.filter(|r| call_target::admits_resolved(reference, context, r))

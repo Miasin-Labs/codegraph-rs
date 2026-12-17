@@ -16,12 +16,26 @@ macros 2.0** `pub macro m {…}` (no node; upstream #45) —
 `~const` bounds, let-else, GATs, const generics, raw idents, `gen` blocks,
 safe/unsafe `extern`, auto traits, and doc comments all parse fine — don't add
 extractor branches for them.) Other languages: C/C++ macro-confused
-`namespace`/`switch` "functions", Kotlin `fun interface`. The fix is a grammar
+`namespace`/`switch` "functions", Kotlin `fun interface`; Swift (tree-sitter-swift 0.7.4)
+`defer { .. }` (a call of `defer` with a trailing closure), `unsafe (a, b) = ..`, `#if
+_runtime(..)` conditions: calls whose callee can name no function, so none is recorded
+(`calls.rs::is_swift_callee`; the calls inside them are); 0.7.3 lost every function with a
+`#_name` default (`#_sourceLocation`). The fix is a grammar
 bump, not an extractor branch. Macro **expansion** is also out of scope —
 tree-sitter parses tokens, so symbols *generated* by a `macro_rules!`
 invocation are never extracted (only the macro def + the call site are).
 `NodeKind` now has **27** variants (`Macro` for `macro_rules!` defs, `Section`
 for Markdown headings).
+
+## Swift declarations and calls
+
+- **Initializers** (`languages/swift.rs`): an `init` is a method named `init`; a `deinit` is not
+  a node (nothing calls it).
+- **Signatures**: what is written between the name and the body (`(_ x: T) throws -> Int`;
+  `?(..)` for a failable `init?`); parameters are not a grammar field.
+- **Calls** (`calls.rs`): `items[i]` parses as a call whose arguments open with `[`, a
+  subscript, and records nothing; `!self.isNil(k)` parses as `(!self.isNil)(k)` and records
+  `isNil` on `self`.
 
 ## C/C++ names, macros and calls
 
@@ -55,6 +69,15 @@ for Markdown headings).
   declaration) instantiates `T`, and every by-value local runs `~T` at the block's closing brace
   (marked `scopeExit`); `a op= b` is an operator call like `a op b` (marked `operatorCall`).
   Resolution drops each of these markers' references that resolve nowhere.
+- **In a function body** (`body_traversal.rs`): a `#define` is a macro node as at file scope;
+  `auto f = [&](..) { .. };` is a `function` named `f` nested in its holder, owning its body's
+  calls (`extract_cpp_named_lambda`). A lambda passed or called in place stays part of its holder.
+- **Attributed classes** (`preprocess/cpp.rs::blank_cpp_export_macros`): an all-caps macro after
+  `class`/`struct` is blanked, `[[attributes]]` after it too (`class LLVM_GSL_POINTER [[nodiscard]]
+  ArrayRef`), so the class parses under its own name.
+- **Inherited methods** (resolution, `receiver/typed.rs`, `call_target::cpp_lineage`): `recv.m()`
+  on a type without its own `m`, and `Derived::m()` with no `Derived::m`, land on the nearest base
+  that declares `m`, bases read from the class headers.
 
 ## Rust receiver text
 

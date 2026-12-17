@@ -4,9 +4,13 @@ use regex::Regex;
 
 use super::common::{balanced_paren_end, blank_range, finish};
 
+/// `class LLVM_ABI Name {`, `class LLVM_GSL_POINTER [[nodiscard]] ArrayRef {`: an all-caps macro
+/// between `class` and the name (attributes may follow it) hides the class from the parser.
 static CPP_EXPORT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(?:class|struct)\s+([A-Z][A-Z0-9_]+)(\s+[A-Za-z_]\w*(?:\s+final)?\s*[:{])")
-        .expect("valid C++ export macro regex")
+    Regex::new(
+        r"\b(?:class|struct)\s+([A-Z][A-Z0-9_]+)((?:\s*\[\[[^\]]*\]\])*\s+[A-Za-z_]\w*(?:\s+final)?\s*[:{])",
+    )
+    .expect("valid C++ export macro regex")
 });
 
 pub(super) fn blank_cpp_export_macros(source: &str) -> String {

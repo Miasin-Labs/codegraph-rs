@@ -3,6 +3,7 @@ use super::extractor::TreeSitterExtractor;
 use crate::extraction::tree_sitter_helpers::{get_child_by_field, get_node_text};
 use crate::extraction::tree_sitter_types::SyntaxNode;
 use crate::types::{
+    ARGUMENT_LABELS,
     EdgeKind,
     Language,
     Metadata,
@@ -542,6 +543,9 @@ impl<'a> TreeSitterExtractor<'a> {
         if self.extract_vbnet_call(node, &caller_id) {
             return;
         }
+        if self.language == Language::Swift && is_swift_subscript(node) {
+            return;
+        }
 
         // Get the function/method being called
         let mut callee_name = String::new();
@@ -655,10 +659,14 @@ impl<'a> TreeSitterExtractor<'a> {
             let func = get_child_by_field(node, "function").or_else(|| node.named_child(0));
 
             if let Some(func) = func {
-                let func = if func.kind() == "generic_function" {
-                    get_child_by_field(func, "function").unwrap_or(func)
-                } else {
-                    func
+                let func = match func.kind() {
+                    "generic_function" => get_child_by_field(func, "function").unwrap_or(func),
+                    // tree-sitter-swift binds `!self.isNil(k)` as `(!self.isNil)(k)`: the call
+                    // is the operand's.
+                    "prefix_expression" if self.language == Language::Swift => {
+                        get_child_by_field(func, "target").unwrap_or(func)
+                    }
+                    _ => func,
                 };
                 if matches!(
                     func.kind(),
@@ -801,10 +809,54 @@ impl<'a> TreeSitterExtractor<'a> {
             }
         }
 
+        if self.language == Language::Swift {
+            if !is_swift_callee(&callee_name) {
+                return;
+            }
+            let labels = swift_argument_labels(node, self.source);
+            metadata
+                .get_or_insert_with(Metadata::new)
+                .insert(ARGUMENT_LABELS.to_string(), labels.into());
+        }
         if !callee_name.is_empty() {
             self.push_call_reference_with(&caller_id, callee_name, node, metadata);
         }
     }
+}
+
+/// Swift words tree-sitter-swift 0.7.4 parses as callees though no function can have their
+/// name: `defer { .. }` (a trailing closure), `unsafe (a, b) = ..`.
+const SWIFT_STATEMENT_WORDS: &[&str] = &["defer", "unsafe", "try", "await", "return"];
+
+/// Whether a Swift callee as recorded can name a function: not a statement keyword, not a
+/// `#if _runtime(..)` condition the grammar took for a call.
+fn is_swift_callee(callee: &str) -> bool {
+    !callee.starts_with('#') && !SWIFT_STATEMENT_WORDS.contains(&callee)
+}
+
+/// A Swift call's argument labels ([`ARGUMENT_LABELS`]): `_` unlabeled, `{}` a trailing closure.
+fn swift_argument_labels(call: SyntaxNode<'_>, source: &str) -> Vec<String> {
+    let Some(suffix) = find_named_child(call, "call_suffix") else {
+        return Vec::new();
+    };
+    let mut labels = Vec::new();
+    for part in named_children(suffix) {
+        match part.kind() {
+            "value_arguments" => labels.extend(
+                named_children(part)
+                    .into_iter()
+                    .filter(|argument| argument.kind() == "value_argument")
+                    .map(|argument| {
+                        get_child_by_field(argument, "name")
+                            .map_or("_", |label| get_node_text(label, source))
+                            .to_string()
+                    }),
+            ),
+            "lambda_literal" => labels.push("{}".to_string()),
+            _ => {}
+        }
+    }
+    labels
 }
 
 /// C++ casts, which call nothing though they parse as calls.
@@ -814,6 +866,15 @@ const CPP_CASTS: &[&str] = &[
     "const_cast",
     "dynamic_cast",
 ];
+
+/// tree-sitter-swift parses `items[i]` as a `call_expression` whose arguments open with `[`:
+/// a subscript, which runs no function named `items`.
+fn is_swift_subscript(call: SyntaxNode<'_>) -> bool {
+    find_named_child(call, "call_suffix")
+        .and_then(|suffix| find_named_child(suffix, "value_arguments"))
+        .and_then(|arguments| arguments.child(0))
+        .is_some_and(|open| open.kind() == "[")
+}
 
 /// A C/C++ callee as resolution looks it up: `make<NameType>` → `make`, `std::get<0>` →
 /// `std::get` (an operator's `<`/`>` are its name); `None` for a cast.

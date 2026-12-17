@@ -5,7 +5,7 @@ use super::library_methods::is_library_method_name;
 use super::receiver::{BareCall, bare_call_reaches};
 use super::support::{compute_path_proximity, find_best_match};
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
-use crate::resolution::{call_target, jvm_scope};
+use crate::resolution::{call_target, jvm_scope, swift_labels};
 use crate::types::{Language, Node, receiver_was_dropped};
 
 /// Try to resolve a reference by exact name match
@@ -30,7 +30,7 @@ pub fn match_by_exact_name(
 
     candidates.retain(|n| {
         call_target::admits(reference, n, ResolvedBy::ExactMatch)
-            && call_target::cpp_bare_call_reaches(reference, context, n)
+            && call_target::call_reaches(reference, context, n)
     });
     if BareCall::of(reference, context) == Some(BareCall::Function) {
         candidates.retain(|n| bare_call_reaches(n, reference, context));
@@ -39,6 +39,7 @@ pub fn match_by_exact_name(
         return None;
     }
     collapse_preprocessor_alternatives(&mut candidates);
+    swift_labels::keep_fitting(reference, &mut candidates);
 
     if candidates.len() > 1
         && (reference.language == Language::Java || reference.language == Language::Kotlin)

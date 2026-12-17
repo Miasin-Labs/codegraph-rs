@@ -716,6 +716,21 @@ pub const BASE_INITIALIZER: &str = "baseInitializer";
 /// block (`~T` at the `}`): resolved only to a project destructor, else dropped.
 pub const SCOPE_EXIT: &str = "scopeExit";
 
+/// Reference metadata key on a Swift call: its argument labels in order, `_` for an
+/// unlabeled argument and `{}` for a trailing closure (`f(x, by: 2) { .. }` → `["_", "by",
+/// "{}"]`). Overloads that differ only by labels are told apart by them.
+pub const ARGUMENT_LABELS: &str = "argumentLabels";
+
+/// The argument labels a Swift call carries ([`ARGUMENT_LABELS`]).
+pub fn argument_labels(metadata: Option<&Metadata>) -> Option<Vec<&str>> {
+    metadata?
+        .get(ARGUMENT_LABELS)?
+        .as_array()?
+        .iter()
+        .map(serde_json::Value::as_str)
+        .collect()
+}
+
 /// Metadata carrying one boolean marker.
 pub fn marker_metadata(key: &str) -> Metadata {
     Metadata::from_iter([(key.to_string(), serde_json::Value::Bool(true))])

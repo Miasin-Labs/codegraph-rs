@@ -25,7 +25,7 @@ pub fn match_fuzzy(
                     || n.kind == NodeKind::Method
                     || n.kind == NodeKind::Class)
                 && call_target::admits(reference, n, ResolvedBy::Fuzzy)
-                && call_target::cpp_bare_call_reaches(reference, context, n)
+                && call_target::call_reaches(reference, context, n)
         })
         .collect();
 

@@ -22,6 +22,7 @@ mod python_super;
 pub mod resolver;
 pub mod rust_deps;
 pub mod strip_comments;
+mod swift_labels;
 pub mod swift_objc_bridge;
 pub mod types;
 pub mod workspace_packages;

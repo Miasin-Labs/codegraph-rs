@@ -21,8 +21,8 @@ impl LanguageExtractor for SwiftExtractor {
         &["class_declaration"]
     }
     fn method_types(&self) -> &[&str] {
-        // Methods are functions inside classes
-        &["function_declaration"]
+        // Methods are functions inside classes; an initializer is a method named `init`.
+        &["function_declaration", "init_declaration"]
     }
     fn interface_types(&self) -> &[&str] {
         &["protocol_declaration"]
@@ -61,16 +61,19 @@ impl LanguageExtractor for SwiftExtractor {
         Some("return_type")
     }
 
+    /// What is written between the name and the body: `<T>(_ x: T) async throws -> Int`
+    /// (parameters are not a field in tree-sitter-swift, so they are not read one by one).
     fn get_signature(&self, node: SyntaxNode<'_>, source: &str) -> Option<String> {
-        // Swift function signature: func name(params) -> ReturnType
-        let params = get_child_by_field(node, "parameter")?;
-        let return_type = get_child_by_field(node, "return_type");
-        let mut sig = get_node_text(params, source).to_string();
-        if let Some(rt) = return_type {
-            sig.push_str(" -> ");
-            sig.push_str(get_node_text(rt, source));
+        if !matches!(node.kind(), "function_declaration" | "init_declaration") {
+            return None;
         }
-        Some(sig)
+        let start = get_child_by_field(node, "name")?.end_byte();
+        let end = get_child_by_field(node, "body").map_or(node.end_byte(), |b| b.start_byte());
+        let written = source
+            .get(start..end)?
+            .split_whitespace()
+            .collect::<Vec<_>>();
+        (!written.is_empty()).then(|| written.join(" "))
     }
 
     fn get_visibility(&self, node: SyntaxNode<'_>, source: &str) -> Option<Visibility> {
@@ -190,5 +193,37 @@ mod tests {
             .find(|n| n.kind == NodeKind::Import)
             .expect("import node");
         assert_eq!(import.name, "Foundation");
+    }
+
+    #[test]
+    fn swift_initializers_signatures_and_subscripts() {
+        let source = "struct Box {\n    init(_ n: Int) throws {}\n}\n\nfunc check(loc: String = #_sourceLocation) -> Int {\n    let items = [1]\n    if !self.isEmpty(items) {}\n    return items[0]\n}\n";
+        let result = TreeSitterExtractor::new(
+            "Sources/Box.swift",
+            source,
+            Some(Language::Swift),
+            Some(&SwiftExtractor),
+        )
+        .extract();
+
+        let init = result.nodes.iter().find(|n| n.name == "init").unwrap();
+        assert_eq!(init.kind, NodeKind::Method);
+        assert_eq!(init.qualified_name, "Box::init");
+        assert_eq!(init.signature.as_deref(), Some("(_ n: Int) throws"));
+
+        // A `#_name` default parameter used to lose the whole function (grammar 0.7.3).
+        let check = result.nodes.iter().find(|n| n.name == "check").unwrap();
+        assert_eq!(
+            check.signature.as_deref(),
+            Some("(loc: String = #_sourceLocation) -> Int")
+        );
+        let calls: Vec<&str> = result
+            .unresolved_references
+            .iter()
+            .map(|r| r.reference_name.as_str())
+            .collect();
+        // `items[0]` is a subscript, not a call of `items`; `!self.isEmpty(..)` calls `isEmpty`.
+        assert!(!calls.contains(&"items"), "{calls:?}");
+        assert!(calls.contains(&"isEmpty"), "{calls:?}");
     }
 }

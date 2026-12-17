@@ -66,8 +66,7 @@ pub(crate) fn admits(reference: &UnresolvedRef, target: &Node, resolved_by: Reso
     kind_admitted && share_runtime(reference.language, target.language)
 }
 
-/// Whether a strategy's `result` may stand: [`admits`] for its target, and for a bare C/C++
-/// call [`cpp_bare_call_reaches`].
+/// Whether a strategy's `result` may stand: [`admits`] and [`call_reaches`] for its target.
 pub(crate) fn admits_resolved(
     reference: &UnresolvedRef,
     context: &dyn ResolutionContext,
@@ -78,8 +77,51 @@ pub(crate) fn admits_resolved(
             .get_node_by_id(&result.target_node_id)
             .is_none_or(|target| {
                 admits(reference, &target, result.resolved_by)
-                    && cpp_bare_call_reaches(reference, context, &target)
+                    && call_reaches(reference, context, &target)
             })
+}
+
+/// The per-language rules a call's written shape puts on its target: a bare C/C++ call
+/// ([`cpp_bare_call_reaches`]), a Swift initializer ([`swift_init_reaches`]).
+pub(crate) fn call_reaches(
+    reference: &UnresolvedRef,
+    context: &dyn ResolutionContext,
+    target: &Node,
+) -> bool {
+    cpp_bare_call_reaches(reference, context, target)
+        && swift_init_reaches(reference, context, target)
+}
+
+/// A Swift initializer runs only for the type the call names: `Foo.init(..)` one of `Foo`'s,
+/// `self.init(..)` (recorded as bare `init`) one of the enclosing type's, an extension's
+/// included. `.init(..)` and `value.init(..)` name no type the index knows; a type whose
+/// initializer is synthesized (memberwise) has none to land on.
+fn swift_init_reaches(
+    reference: &UnresolvedRef,
+    context: &dyn ResolutionContext,
+    target: &Node,
+) -> bool {
+    if reference.language != Language::Swift || target.name != "init" {
+        return true;
+    }
+    let named = match reference.reference_name.rsplit_once('.') {
+        Some((owner, _)) if owner.starts_with(char::is_uppercase) => owner.to_string(),
+        Some(_) => return false,
+        None => match context
+            .scopes_enclosing_line(&reference.file_path, reference.line)
+            .into_iter()
+            .find(|scope| {
+                matches!(
+                    scope.kind,
+                    NodeKind::Class | NodeKind::Struct | NodeKind::Enum | NodeKind::Interface
+                )
+            }) {
+            Some(scope) => scope.name,
+            None => return false,
+        },
+    };
+    let last = |path: &str| path.rsplit(['.', ':']).next().unwrap_or(path).to_string();
+    owner_of(&target.qualified_name).is_some_and(|owner| last(owner) == last(&named))
 }
 
 fn is_c_family(language: Language) -> bool {
@@ -101,7 +143,7 @@ const MAX_CPP_LINEAGE: usize = 8;
 /// A bare C/C++ call `f(..)` runs a method only through the implicit `this`: from a method of
 /// the method's own class or of a class deriving from it. A parameter or local named `F`, or a
 /// free function's call, never runs another class's `F`.
-pub(crate) fn cpp_bare_call_reaches(
+fn cpp_bare_call_reaches(
     reference: &UnresolvedRef,
     context: &dyn ResolutionContext,
     target: &Node,
@@ -151,19 +193,25 @@ fn in_caller_lineage(
     let Some(start) = owner_of(&caller.qualified_name) else {
         return false;
     };
-    let mut pending = vec![start.to_string()];
-    let mut seen: Vec<String> = Vec::new();
-    while let Some(class) = pending.pop() {
-        if class == wanted {
-            return true;
-        }
-        if seen.contains(&class) || seen.len() >= MAX_CPP_LINEAGE {
+    start == wanted
+        || cpp_lineage(start, &caller.file_path, context)
+            .iter()
+            .any(|base| base == wanted)
+}
+
+/// The classes `class` derives from, nearest first, up to [`MAX_CPP_LINEAGE`] of them (bases
+/// read from the class headers; `file` picks among same-named classes).
+pub(crate) fn cpp_lineage(class: &str, file: &str, context: &dyn ResolutionContext) -> Vec<String> {
+    let mut lineage: Vec<String> = Vec::new();
+    let mut pending: std::collections::VecDeque<String> = cpp_bases(class, file, context).into();
+    while let Some(base) = pending.pop_front() {
+        if base == class || lineage.contains(&base) || lineage.len() >= MAX_CPP_LINEAGE {
             continue;
         }
-        pending.extend(cpp_bases(&class, &caller.file_path, context));
-        seen.push(class);
+        pending.extend(cpp_bases(&base, file, context));
+        lineage.push(base);
     }
-    false
+    lineage
 }
 
 /// The class owning `qualified` (`Outer::Type<T>::f` → `Type`).

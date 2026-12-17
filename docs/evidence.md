@@ -98,6 +98,34 @@ own line, no source), lambdas called through `operator()` (101; lambdas are not 
 operator on an array element (`Ops[i] < First`, 222), virtual dispatch (clang: indirect), and
 overloads only argument types tell apart (`starts_with`, 42).
 
+Then clang (`EXTRACTION_VERSION` 44; the same checkout plus `clang/{include,lib}/{Basic,Lex}`,
+268 C/C++ files, no compile: they need TableGen output). Found with `codegraph sql`: `ArrayRef`
+had no class node (`class LLVM_GSL_POINTER [[nodiscard]] ArrayRef`; 51 unresolved
+`llvm::ArrayRef`, 60 calls after); `#define CASE` inside a function (27) and named lambdas
+(`FindVSXSubfeature`, 17) were not nodes; methods a class inherits
+(`SmallVector::push_back`/`back` are `SmallVectorTemplateBase`'s/`…Common`'s, 180 calls) and
+static methods through a derived class (`APFloat::IEEEdouble`, 25) resolved nowhere. clang
+calls: 15,616 → 16,561, unresolved 5,355 → 4,561. Demangle against clang: recall 73.2% → 73.4%,
+precision 91.5% → 91.0%, the difference being calls to named lambdas, which clang records as
+calls to the lambda's `operator()` and the script counts once as missed, once as unconfirmed.
+Left in clang: `assert` (843, from `<cassert>`, outside the project) and `std::` calls.
+
+Swift (2026-12-17, same `EXTRACTION_VERSION` 44; swift-argument-parser, swift-syntax, and
+swiftlang/swift's `stdlib/public/core`). tree-sitter-swift 0.7.3 → 0.7.4: a `#_sourceLocation`
+default parameter lost the whole function (every test helper of swift-argument-parser:
+`expectParse` 348 calls). Initializers were not nodes (255 in swift-argument-parser); no Swift
+function had a signature; `self[i]` was a call of `self`; `!self.decodeNil(..)` a call named
+`!self.decodeNil`; `Self.isKindOf(..)` (899 in swift-syntax) resolved nowhere; `self.init(..)`
+in a type with a synthesized initializer took another type's `init` by name (`CleanExit` →
+`ExitCode::init`). Calls / unresolved calls, before → after: swift-argument-parser 981 / 2,789
+→ 2,463 / 1,363; swift-syntax 25,539 / 14,116 → 31,320 / 8,330; stdlib 9,471 / 4,571 →
+9,943 / 4,088. Then (`EXTRACTION_VERSION` 45) argument labels pick among overloads
+(`self.init(checked:)` took the first `init`, `init?(_ raw:)`: itself) and `defer`/`unsafe`/`#if
+_runtime` callees are no longer recorded (557 rows in the stdlib): swift-argument-parser 2,463 /
+1,354, swift-syntax 31,322 / 8,272, stdlib 9,944 / 3,571; a sample of 12 swift-syntax edges into
+overloaded names all fit their labels. Left: implicit members (`.init(..)`, `.long`: the type is
+the context's).
+
 ### Name guesses
 
 Method: `tools/resolution-precision/` (SCIP from

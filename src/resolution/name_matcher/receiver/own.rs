@@ -103,6 +103,41 @@ fn ends_name(after: Option<&str>) -> bool {
     after.is_some_and(|after| !after.starts_with(is_name_char))
 }
 
+/// Decide a Swift `Self.m()` call: `m` of the type the call is written in (one of its
+/// extensions included), else nothing. `None` for any other reference.
+pub(in crate::resolution::name_matcher) fn match_swift_self_type_call(
+    reference: &UnresolvedRef,
+    context: &dyn ResolutionContext,
+) -> Option<Option<ResolvedRef>> {
+    if reference.language != Language::Swift || reference.reference_kind != EdgeKind::Calls {
+        return None;
+    }
+    let method = reference.reference_name.strip_prefix("Self.")?;
+    if method.is_empty() || !method.chars().all(is_name_char) {
+        return None;
+    }
+    let owner = context
+        .scopes_enclosing_line(&reference.file_path, reference.line)
+        .into_iter()
+        .find(|scope| {
+            matches!(
+                scope.kind,
+                NodeKind::Class | NodeKind::Struct | NodeKind::Enum | NodeKind::Interface
+            )
+        });
+    Some(owner.and_then(|owner| {
+        super::resolve_method_on_type(
+            &owner.name,
+            method,
+            reference,
+            context,
+            0.9,
+            ResolvedBy::InstanceMethod,
+            None,
+        )
+    }))
+}
+
 /// Decide a `this.m()` / `self.m()` call: `Some(result)` is final, `None`
 /// leaves the call to the other strategies.
 pub(in crate::resolution::name_matcher) fn match_own_instance_call(

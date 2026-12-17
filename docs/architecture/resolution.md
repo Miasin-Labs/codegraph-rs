@@ -15,6 +15,23 @@ candidates so the next one wins; other strategies' picks fall through.
 Framework resolvers (the deliberate bridges: Tauri, Swift/ObjC, RN, LWC) are
 exempt; the JSX/Vue template synthesizers keep to the template's runtime.
 
+`call_reaches` adds what a call's written shape allows: a bare C/C++ `f()` runs a method only
+through the implicit `this`, and a Swift `init` runs only for the type the call names
+(`Foo.init`, or the enclosing type for `self.init`, extensions included); `.init(..)` and
+`value.init(..)` name no type the index knows and land nowhere, as does `self.init` on a type
+whose initializer Swift synthesizes.
+
+## Swift type calls
+
+**`Self.m()` runs the enclosing type's `m`** (`receiver/own.rs::match_swift_self_type_call`),
+an extension's type included, or nothing.
+
+**Argument labels pick among Swift overloads** (`resolution/swift_labels.rs`): a call records
+its labels (`argumentLabels`: `_` unlabeled, `{}` a trailing closure); of several same-named
+candidates, those whose written parameters the labels fit are kept (defaulted parameters may be
+left out, a variadic takes further unlabeled arguments, a trailing closure fills a function
+type). When none or all fit, the candidates stay as they were.
+
 ## Name guesses
 
 **Name guesses are measured against a compiler**

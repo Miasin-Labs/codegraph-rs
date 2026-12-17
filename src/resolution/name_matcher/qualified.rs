@@ -37,6 +37,22 @@ pub fn match_by_qualified_name(
         .collect();
     // `sandbox::f` written under `#if`/`#else` twice is one function.
     collapse_preprocessor_alternatives(&mut partial_candidates);
+    // `APFloat::IEEEdouble()` names a static method `APFloat` inherits from `APFloatBase`.
+    if partial_candidates.is_empty()
+        && matches!(reference.language, Language::C | Language::Cpp)
+        && let Some((owner, method)) = reference.reference_name.rsplit_once("::")
+    {
+        let owner = owner.rsplit("::").next().unwrap_or(owner);
+        return super::receiver::resolve_method_on_type(
+            owner,
+            method,
+            reference,
+            context,
+            0.85,
+            ResolvedBy::QualifiedName,
+            None,
+        );
+    }
     let mut matches: Vec<&Node> = partial_candidates.iter().collect();
     // `Type::m(self)` inside a trait impl's `m` delegates to the inherent
     // `Type::m` it shares a name with: the caller is not its own target
