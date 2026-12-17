@@ -296,6 +296,21 @@ PHP `field` nodes 615 → 1,871 and 1,496 → 4,112 (787 / 1,977 migration colum
 edges right. monica `User::is_account_administrator`: all 9 app-code sites (4 reads, 5 writes); foundations2
 `User::role`: 112 of 126 textual `->role` sites.
 
+## Rust crate reach
+
+- rust-lang/rust (2026-12-17, 41,574 files): the workspace lists only `compiler/rustc`; with
+  path dependencies as workspace crates, `compiler/` calls 88,838 → 130,050 (`DiagCtxtHandle::
+  emit_err` 0 → 1,090 callers, `Policy::Allow` 0 → 821, unresolved `TyCtxt` 2,146 → 1). That
+  run also had 5,053 calls from `compiler/` into `tests/` fixtures that are crates of their own:
+  `Vec::push` into `tests/ui/sized/coinductive-2.rs`'s `impl Collection for Vec` (2,124),
+  `Default::default` (727), `Arena::alloc` into a `tests/run-make` crate for rustc's
+  macro-generated `hir::Arena` (199). Fixed by: prelude types and traits are std's unless
+  shadowed; a trait impl on another crate's type counts only from the caller's crate or a
+  library crate, and never under a std method's name; a type known by name or crate alone runs
+  only methods of reachable crates; `crate::T` pins only a `T` of that crate. After: 387 such
+  calls (fixture traits named like prelude traits reached through bounds, a fixture's `mod
+  libc`, C test files), `compiler/` calls 116,430, unresolved 124,823.
+
 ## SCIP layer
 
 - codegraph-rs (2026-12-17, rust-analyzer 1.102.0-dev): `rust-analyzer scip .` 37.8 s,

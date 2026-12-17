@@ -115,7 +115,7 @@ pub(super) fn match_type_path_call(
         return Some(None);
     }
     let ty = resolve_type(owner, &reference.file_path, reference, context);
-    if !ty.is_project_type(context) {
+    if !ty.is_reachable_project_type(reference, context) {
         return Some(None);
     }
     decide_on_type(
@@ -250,7 +250,7 @@ fn decide_on_type_deref(
     {
         return Some(Some(found));
     }
-    if !ty.is_project_type(context) || is_common_std_method_name(method) {
+    if !ty.is_reachable_project_type(reference, context) || is_common_std_method_name(method) {
         return Some(None);
     }
     None

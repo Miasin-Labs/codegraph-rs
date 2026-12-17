@@ -8,7 +8,7 @@ use std::sync::{Arc, LazyLock};
 use regex::Regex;
 
 use super::bindings::assignment;
-use super::crates::project_crate_dir;
+use super::crates::{in_workspace_crate, project_crate_dir};
 use super::types::{Named, named_type, signature_return};
 use crate::resolution::line_index::Lines;
 use crate::resolution::name_matcher::rust_call::{PRELUDE_TRAITS, PRELUDE_TYPES};
@@ -24,12 +24,16 @@ use crate::resolution::name_matcher::rust_path::{
     is_local_module_of_file,
     type_definition,
 };
+use crate::resolution::name_matcher::std_methods::is_std_method_name;
 use crate::resolution::name_matcher::{LocalUse, UseBinding, UseLeaf};
 use crate::resolution::types::{ResolutionContext, UnresolvedRef};
 use crate::types::{Language, Node, NodeKind, Visibility};
 
 /// How many `use`/alias hops a type path is followed through.
 const MAX_HOPS: u8 = 6;
+
+/// The crates of the standard library.
+pub(super) const STD_CRATES: &[&str] = &["alloc", "core", "std"];
 
 /// How many `Deref` targets a method call is followed through (`Session` → `EarlySession`).
 pub(in crate::resolution::name_matcher) const MAX_AUTODEREF: u8 = 3;
@@ -283,6 +287,36 @@ impl RustType {
         }
     }
 
+    /// [`Self::is_project_type`], for a type known by name or crate alone only when a crate the
+    /// caller can reach (its own, a workspace crate) defines one.
+    pub(in crate::resolution::name_matcher) fn is_reachable_project_type(
+        &self,
+        reference: &UnresolvedRef,
+        context: &dyn ResolutionContext,
+    ) -> bool {
+        if !self.is_project_type(context) {
+            return false;
+        }
+        if !matches!(self.home, Home::Anywhere { .. } | Home::Project { .. }) {
+            return true;
+        }
+        let caller_crate = crate_key(context, &reference.file_path);
+        context
+            .get_nodes_by_name(&self.name)
+            .iter()
+            .filter(|node| {
+                node.language == Language::Rust
+                    && matches!(
+                        node.kind,
+                        NodeKind::Struct | NodeKind::Enum | NodeKind::Union | NodeKind::Trait
+                    )
+            })
+            .any(|node| {
+                crate_key(context, &node.file_path) == caller_crate
+                    || in_workspace_crate(&node.file_path, context).unwrap_or(true)
+            })
+    }
+
     /// The methods `Self::method` the project defines that match the type's
     /// home best, all tied (an inherent method and a trait impl's in the
     /// type's module, two impls of one file). An external type's methods
@@ -315,6 +349,16 @@ impl RustType {
             return Vec::new();
         }
         let mut methods = methods_of(self, nodes, method, reference, context);
+        if matches!(self.home, Home::Anywhere { .. } | Home::Project { .. }) {
+            // A type known by name or by its crate alone is the caller's crate's or a workspace
+            // crate's, never one a crate outside the workspace defines (a `tests/run-make/*`
+            // crate's `Arena` for rustc's macro-generated `hir::Arena`).
+            let caller_crate = crate_key(context, &reference.file_path);
+            methods.retain(|node| {
+                crate_key(context, &node.file_path) == caller_crate
+                    || in_workspace_crate(&node.file_path, context).unwrap_or(true)
+            });
+        }
         if self.is_external() {
             // Only a trait impl can add a method to another crate's type,
             // and a trait impl's method is never `pub`: a `pub` one is an
@@ -325,6 +369,18 @@ impl RustType {
                 node.visibility
                     .is_none_or(|visibility| visibility == Visibility::Private)
             });
+            // The trait impl must be reachable: in the caller's crate or a library crate, never
+            // a one-file crate (rust-lang/rust's `tests/ui/*.rs` implement traits for `Vec`).
+            let caller_crate = crate_key(context, &reference.file_path);
+            methods.retain(|node| {
+                let impl_crate = crate_key(context, &node.file_path);
+                impl_crate == caller_crate || !impl_crate.ends_with(".rs")
+            });
+            // A method call on a std type runs std's own method of that name before any trait's.
+            if placed.is_some_and(|krate| STD_CRATES.contains(&krate)) && is_std_method_name(method)
+            {
+                methods.clear();
+            }
         }
         if let Some(krate) = placed {
             // The impl must name this same foreign type where it is
@@ -792,14 +848,17 @@ fn resolve_path(path: &str, file: &str, context: &dyn ResolutionContext) -> Reso
             },
         },
     };
-    // A project path the module tree follows to its type pins the file.
+    // A project path the module tree follows to its type pins the file, a file of the crate
+    // the path names (`crate::Arena` is never another crate's `Arena`).
     let home = match home {
-        Home::Project { .. } => match type_definition(path, file, context) {
+        Home::Project { scope, module } => match type_definition(path, file, context)
+            .filter(|node| scope.contains(context, &node.file_path))
+        {
             Some(node) => Home::Defined {
                 file: node.file_path,
                 qualified: node.qualified_name,
             },
-            None => home,
+            None => Home::Project { scope, module },
         },
         home => home,
     };

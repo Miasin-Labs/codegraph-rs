@@ -15,7 +15,7 @@ use super::adaptors::{Adapted, adapt, guarded, indexed, item};
 use super::calls::CELLS;
 use super::expr::Tail;
 use super::fields::declared_type;
-use super::lookup::{MAX_AUTODEREF, RustType, assoc_fn_return};
+use super::lookup::{MAX_AUTODEREF, RustType, STD_CRATES, assoc_fn_return};
 use super::types::{
     Named,
     is_deref_wrapper,
@@ -27,10 +27,6 @@ use super::types::{
     type_args,
 };
 use super::{Inference, Value};
-
-/// The toolchain's crates, whose generic wrappers (`Option<T>`, `Arc<T>`)
-/// can hand back a project type (see `adaptors`).
-const STD_CRATES: &[&str] = &["alloc", "core", "std"];
 
 /// How many lock guards deep one method call is followed.
 const MAX_GUARDS: u8 = 2;

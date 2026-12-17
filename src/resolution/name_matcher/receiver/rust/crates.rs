@@ -30,6 +30,16 @@ pub(in crate::resolution::name_matcher) fn project_crate_dir(
     crate_dirs(context).get(name).cloned()
 }
 
+/// Whether `file` is in a crate of the workspace (a member, a path dependency, the root
+/// package); `None` when the manifests name no crate at all.
+pub(in crate::resolution::name_matcher) fn in_workspace_crate(
+    file: &str,
+    context: &dyn ResolutionContext,
+) -> Option<bool> {
+    let dirs = crate_dirs(context);
+    (!dirs.is_empty()).then(|| dirs.values().any(|dir| file.starts_with(dir.as_str())))
+}
+
 fn crate_dirs(context: &dyn ResolutionContext) -> CrateDirs {
     let manifest = context.read_file("Cargo.toml").unwrap_or_default();
     let mut hasher = DefaultHasher::new();
