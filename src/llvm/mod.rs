@@ -1,5 +1,5 @@
 //! LLVM IR as a source of control-flow graphs and call graphs: the C/C++
-//! counterpart of the MIR layer.
+//! counterpart of the MIR layer, and `flow()`'s graphs of Swift ([`swift`]).
 //!
 //! A C or C++ file is compiled with its own flags (its
 //! `compile_commands.json` entry) by clang at `-O0 -g`, and a function's IR
@@ -16,6 +16,7 @@ mod compile;
 mod configure;
 mod ir;
 pub mod store;
+pub mod swift;
 pub mod sync;
 
 use std::collections::HashMap;
@@ -26,7 +27,8 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 pub use compile::{CompileCommand, compile_command};
-pub use ir::{Callee, callee, graph_from_ir};
+pub use ir::{Callee, callee, graph_from_ir, swift_graph_from_ir};
+pub use swift::swift_cfg;
 pub use sync::{LlvmOutcome, SyncStatus};
 
 use crate::flow::FlowGraph;
@@ -113,6 +115,8 @@ pub enum LlvmError {
     NoFunction(String),
     /// A tool is missing, failed or ran out of time.
     Tool(String),
+    /// Several functions fit the name, each with its line.
+    Ambiguous(Vec<String>),
 }
 
 impl fmt::Display for LlvmError {
@@ -120,6 +124,9 @@ impl fmt::Display for LlvmError {
         match self {
             LlvmError::Compile(why) | LlvmError::NoFunction(why) | LlvmError::Tool(why) => {
                 f.write_str(why)
+            }
+            LlvmError::Ambiguous(candidates) => {
+                write!(f, "several functions match: {}", candidates.join(", "))
             }
         }
     }
@@ -274,20 +281,39 @@ pub(crate) fn run_captured(
 /// Demangled names (C++ and Rust) by `llvm-cxxfilt`, one per input name; a
 /// name it does not know comes back unchanged.
 fn demangle(names: &[&str]) -> Result<HashMap<String, String>, LlvmError> {
+    demangle_by(Command::new("llvm-cxxfilt"), "llvm-cxxfilt", names)
+}
+
+/// Swift names by `swift-demangle --simplified` (`Point.sum()`, `closure #1 in f(_:)`), else by
+/// `swift demangle` when the toolchain installs no `swift-demangle`.
+fn demangle_swift(names: &[&str]) -> Result<HashMap<String, String>, LlvmError> {
+    let mut tool = Command::new("swift-demangle");
+    tool.args(["--simplified", "--compact"]);
+    match demangle_by(tool, "swift-demangle", names) {
+        Err(LlvmError::Tool(why)) if why.starts_with("cannot run") => {
+            let mut tool = Command::new("swift");
+            tool.args(["demangle", "--simplified", "--compact"]);
+            demangle_by(tool, "swift demangle", names)
+        }
+        result => result,
+    }
+}
+
+fn demangle_by(
+    mut tool: Command,
+    shown: &str,
+    names: &[&str],
+) -> Result<HashMap<String, String>, LlvmError> {
     if names.is_empty() {
         return Ok(HashMap::new());
     }
     let mut input = names.join("\n");
     input.push('\n');
-    let run = run_captured(
-        &mut Command::new("llvm-cxxfilt"),
-        Some(&input),
-        DEMANGLE_BUDGET,
-    )
-    .map_err(|error| LlvmError::Tool(format!("cannot run llvm-cxxfilt: {error}")))?;
+    let run = run_captured(&mut tool, Some(&input), DEMANGLE_BUDGET)
+        .map_err(|error| LlvmError::Tool(format!("cannot run {shown}: {error}")))?;
     if run.success != Some(true) {
         return Err(LlvmError::Tool(format!(
-            "llvm-cxxfilt failed: {}",
+            "{shown} failed: {}",
             first_line(&run.stderr)
         )));
     }

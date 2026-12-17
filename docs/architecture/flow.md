@@ -13,11 +13,12 @@ function from the LLVM layer's store while the file is unchanged, else from the 
 |---|---|---|
 | `.rs` | rustc MIR | the MIR layer (`mir::query::lookup`; a changed or never-compiled file is compiled then and there, a file in no cargo target on its own) |
 | `.c .h .cc .cpp .cxx .hpp .hh` | LLVM IR `-O0` | the LLVM layer's store while the file is unchanged (`llvm::stored_cfg`, `source` `LLVM IR -O0 (codegraph)`, `calls` from the store), else `crate::llvm::llvm_cfg`: clang with the file's `compile_commands.json` entry |
-| any of these, when the compiler gives none | syntax | `flow/syntax/` (tree-sitter), with the compiler's reason in `source` |
+| `.swift` | LLVM IR `-Onone` | `crate::llvm::swift_cfg`: `swiftc -frontend -emit-irgen` with the file's module (docs/architecture/llvm.md#swift-graphs), compiled per call; nothing is stored and there is no syntax graph of Swift, so a caller that does not compile gets `NoBackend` |
+| `.rs`, C/C++, when the compiler gives none | syntax | `flow/syntax/` (tree-sitter), with the compiler's reason in `source` |
 | `.py .pyi`, `.js .mjs .cjs .jsx`, `.ts .mts .cts .tsx` | syntax | `flow/syntax/python.rs`, `flow/syntax/js.rs` (TypeScript and TSX share the JavaScript walker); no compiler graph, `source` says so |
 
-`FlowGraph.source` always says which (`rustc MIR (codegraph)`, `LLVM IR -O0`, `LLVM IR -O0 (codegraph)`, `tree-sitter,
-syntax only: <why>`). A Rust name the compiler's paths do not match (`Type::method` in a
+`FlowGraph.source` always says which (`rustc MIR (codegraph)`, `LLVM IR -O0`, `LLVM IR -O0 (codegraph)`,
+`LLVM IR -Onone (swiftc -emit-irgen)`, `tree-sitter, syntax only: <why>`). A Rust name the compiler's paths do not match (`Type::method` in a
 generic impl) is retried by its definition line from the index; several definitions are
 `FlowError::Ambiguous` with each candidate, never a pick.
 

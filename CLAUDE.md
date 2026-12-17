@@ -380,7 +380,7 @@ Detail: docs/architecture/mir-layer.md; evidence: docs/evidence.md#mir-layer.
 Detail: docs/architecture/flow.md; evidence: docs/evidence.md#control-flow-graphs.
 
 - **One graph type and one source view for every compiler** (`flow/graph.rs`,
-  `flow/tidy.rs`): MIR (Rust), LLVM IR (C/C++), else the syntax graph
+  `flow/tidy.rs`): MIR (Rust), LLVM IR (C/C++, Swift), else the syntax graph
   (`flow/syntax/`, the only one for Python and JS/TS), whose `source` names
   why. The JSON is what agents read through `flow()`: a field change is an
   API change.
@@ -397,6 +397,17 @@ Detail: docs/architecture/llvm.md; evidence: docs/evidence.md#llvm-ir-cc-graphs.
   (`sccache c++` → `c++`), outputs, `-O`/`-g`/`-W`, then clang `-O0 -g`, the
   raw graph from the IR (`llvm/ir.rs`); compiled per call only when `flow()`
   may compile (the CLI), every subprocess bounded.
+
+## Swift graphs (`flow()` only)
+
+Detail: docs/architecture/llvm.md#swift-graphs; evidence: docs/evidence.md#llvm-ir-cc-graphs.
+
+- **A Swift graph is the file compiled as the primary file of its module**
+ (`llvm/swift.rs`): `swiftc -frontend -emit-irgen` (async stays one body) with SwiftPM's
+ manifest flags (`.build/debug.yaml`), else the target directory, else the loose files; module
+ cache in `.codegraph/swift/`. Compiled per call, nothing stored, no syntax fallback.
+- **A Swift name matches only functions the file defines** (`DISubprogram`), overloads are
+ `Ambiguous` with lines; `try`/`throw`/`await`/runtime traps are read in `ir.rs`'s `Builder`.
 
 ## LLVM layer (C/C++ bodies and calls)
 

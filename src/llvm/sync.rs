@@ -19,7 +19,7 @@ use serde::Serialize;
 
 use super::compile::{self, CompileCommand};
 use super::configure::{self, CONFIGURE_BUDGET, Configure};
-use super::ir::{Module, demangle_cpp};
+use super::ir::{Module, demangle_symbols};
 use super::store::{self, Compiled, NewBody, NewCall, Store, UnitState};
 use super::{LlvmError, llvm_dir, within};
 pub use crate::layer::SyncStatus;
@@ -531,7 +531,7 @@ impl Context<'_> {
             symbols.push(candidate.define.symbol);
             symbols.extend(module.callees(&candidate.define));
         }
-        let readable = demangle_cpp(symbols.into_iter())?;
+        let readable = demangle_symbols(symbols.into_iter())?;
         let shown = |symbol: &str| {
             readable
                 .get(symbol)

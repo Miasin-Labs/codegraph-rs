@@ -47,6 +47,7 @@ pub(super) fn flow(
         Err(LlvmError::NoFunction(why) | LlvmError::Compile(why) | LlvmError::Tool(why)) => {
             why.lines().next().unwrap_or_default().chars().take(240).collect()
         }
+        Err(LlvmError::Ambiguous(candidates)) => return Err(FlowError::Ambiguous(candidates)),
     };
     if let Some(command) = llvm::compile_command(&project_root.join(relative)) {
         match gcc::cfg(

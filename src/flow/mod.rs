@@ -1,12 +1,14 @@
 //! `flow()`: one function's control-flow graph in source terms, from the best source the
 //! file has: rustc's MIR (the MIR layer) for Rust, LLVM IR (clang with the file's compile command)
-//! for C and C++, else the syntax graph (the only one for Python and JavaScript/TypeScript).
+//! for C and C++, LLVM IR (swiftc with the file's module) for Swift, else the syntax graph (the
+//! only one for Python and JavaScript/TypeScript).
 //! Detail: docs/architecture/flow.md.
 
 mod c;
 mod gcc;
 pub mod graph;
 mod rust;
+mod swift;
 mod syntax;
 pub mod tidy;
 
@@ -97,6 +99,7 @@ pub fn flow(
     }
     match extension.to_ascii_lowercase().as_str() {
         "rs" => rust::flow(project_root, relative, selector, options),
+        "swift" => swift::flow(project_root, relative, selector, options),
         "py" | "pyi" | "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "mts" | "cts" => syntax::flow(
             project_root,
             relative,

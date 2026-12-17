@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::compile::resolve;
-use super::{LlvmError, Selector, demangle};
+use super::{LlvmError, Selector, demangle, demangle_swift};
 use crate::flow::{Block, BlockId, Edge, FlowGraph};
 #[cfg(test)]
 use crate::utils::lexical_resolve;
@@ -44,6 +44,9 @@ static CASE_LINE: LazyLock<Regex> = LazyLock::new(|| regex(r"^i\d+ -?\d+, label 
 static INVOKE_TARGETS: LazyLock<Regex> =
     LazyLock::new(|| regex(r"to label %([\w.\-$]+) unwind label %([\w.\-$]+)"));
 
+/// A function symbol passed as a `ptr` argument.
+static SYMBOL_ARG: LazyLock<Regex> = LazyLock::new(|| regex(r#"ptr @(?:"([^"]+)"|([\w$]+))"#));
+
 /// Exception-handling plumbing the source never spells out.
 const EH_PLUMBING: &[&str] = &[
     "__cxa_begin_catch",
@@ -51,6 +54,22 @@ const EH_PLUMBING: &[&str] = &[
     "__cxa_rethrow",
     "__cxa_free_exception",
 ];
+
+/// Demangled Swift callees that are code generation, not source (beside the `swift_*` runtime).
+const SWIFT_PLUMBING: &[&str] = &[
+    "type metadata accessor for ",
+    "lazy protocol witness table accessor ",
+    "outlined ",
+    "default argument ",
+    "one-time initialization ",
+    "_allocateUninitializedArray",
+    "_finalizeUninitializedArray",
+    "String.init(_builtinStringLiteral:",
+    "Array._endMutation()",
+];
+
+/// The label of a Swift runtime trap (overflow, a failed check): `llvm.trap`, no message.
+const SWIFT_TRAP: &str = "runtime trap";
 
 /// What a `call` or `invoke` instruction runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +96,38 @@ pub fn callee(instr: &str) -> Option<Callee<'_>> {
     let symbol = caps.get(2).or(caps.get(3))?.as_str();
     let plumbing = symbol.starts_with("llvm.") || EH_PLUMBING.contains(&symbol);
     (!plumbing).then_some(Callee::Direct(symbol))
+}
+
+/// What a Swift `await` (an `llvm.coro.suspend.async` of IR before LLVM's passes) runs: the
+/// first function among its arguments that is neither runtime context plumbing nor the
+/// dispatch thunk (a `….N` piece of the caller). `None` for a hop between executors, which
+/// names no function.
+fn awaited(instr: &str) -> Option<&str> {
+    let at = instr.find("@llvm.coro.suspend.async")?;
+    SYMBOL_ARG
+        .captures_iter(&instr[at..])
+        .filter_map(|caps| caps.get(1).or(caps.get(2)))
+        .map(|symbol| symbol.as_str())
+        .find(|symbol| !symbol.starts_with("__swift_") && !symbol.contains('.'))
+}
+
+/// Whether a Swift block's conditional branch is a `try`: the block calls a function that can
+/// throw (its error register passed `swifterror`) and the branch tests that register for an
+/// error (`icmp ne ptr %e, null`).
+fn tests_swift_error(before: &[&str], terminator: &str) -> bool {
+    let Some(tested) = terminator
+        .strip_prefix("br i1 ")
+        .and_then(|rest| rest.split(',').next())
+    else {
+        return false;
+    };
+    let compare = format!("{tested} = icmp ne ptr ");
+    before
+        .iter()
+        .any(|instr| instr.starts_with(&compare) && instr.contains(", null"))
+        && before
+            .iter()
+            .any(|instr| callee(instr).is_some() && instr.contains(" swifterror "))
 }
 
 /// One call a function makes: where (its outermost source position: code inlined into the
@@ -166,13 +217,13 @@ impl<'a> Module<'a> {
             .max()
     }
 
-    /// The symbols a define calls directly.
+    /// The symbols a define calls directly (a Swift `await` included).
     pub fn callees(&self, define: &Define<'_>) -> Vec<&'a str> {
         self.body(define)
             .iter()
             .filter_map(|instr| match callee(instr.trim()) {
                 Some(Callee::Direct(symbol)) => Some(symbol),
-                _ => None,
+                _ => awaited(instr),
             })
             .collect()
     }
@@ -221,9 +272,11 @@ impl<'a> Module<'a> {
         file: &Path,
     ) -> FlowGraph {
         let (order, text) = basic_blocks(self.body(define));
+        let swift = is_swift_symbol(define.symbol);
         let builder = Builder {
             meta: &self.meta,
             readable,
+            swift,
             ids: order
                 .iter()
                 .enumerate()
@@ -242,6 +295,9 @@ impl<'a> Module<'a> {
             ..Block::default()
         });
         mark_cleanup(&mut blocks, builder.exit);
+        if swift {
+            mark_traps(&mut blocks);
+        }
         let first_line = blocks
             .iter()
             .filter_map(|block| block.lines.map(|lines| lines[0]))
@@ -273,7 +329,69 @@ pub fn graph_from_ir(ir: &str, file: &Path, target: &Selector) -> Result<FlowGra
         .into_iter()
         .filter(|name| !readable.contains_key(*name))
         .collect();
-    readable.extend(demangle_cpp(called.into_iter())?);
+    readable.extend(demangle_symbols(called.into_iter())?);
+    Ok(module.graph(&define, &readable, file))
+}
+
+/// The raw graph of the Swift function `target` selects in `ir`, the IR of `file` (absolute,
+/// symlinks resolved). Only a function whose debug info places it in `file` counts (not the
+/// stdlib code and thunks the module also defines); overloads one name fits are
+/// [`LlvmError::Ambiguous`], each with its line.
+pub fn swift_graph_from_ir(
+    ir: &str,
+    file: &Path,
+    target: &Selector,
+) -> Result<FlowGraph, LlvmError> {
+    let module = Module::read(ir);
+    let (define, mut readable) = match target {
+        Selector::Name(wanted) => {
+            let mut files = HashMap::new();
+            // A symbol with a `.` suffix is a piece LLVM split off a function.
+            let ours: Vec<(Define<'_>, u32)> = module
+                .defines
+                .iter()
+                .filter(|define| !define.symbol.contains('.'))
+                .filter_map(|define| {
+                    let (path, line) = module.origin(define, &mut files)?;
+                    (path == file && line > 0).then_some((*define, line))
+                })
+                .collect();
+            let readable = demangle_symbols(ours.iter().map(|(define, _)| define.symbol))?;
+            let shown = |symbol: &str| readable.get(symbol).map(String::as_str);
+            let found: Vec<&(Define<'_>, u32)> = ours
+                .iter()
+                .filter(|(define, _)| name_matches(define.symbol, shown(define.symbol), wanted))
+                .collect();
+            let define = match found.as_slice() {
+                [] => return Err(no_function(target, file)),
+                [(define, _)] => *define,
+                several => {
+                    return Err(LlvmError::Ambiguous(
+                        several
+                            .iter()
+                            .map(|(define, line)| {
+                                let name = shown(define.symbol).unwrap_or(define.symbol);
+                                format!("{name} (line {line})")
+                            })
+                            .collect(),
+                    ));
+                }
+            };
+            (define, readable)
+        }
+        Selector::Line(line) => {
+            let Some(define) = function_at(&module, file, *line) else {
+                return Err(no_function(target, file));
+            };
+            (define, demangle_symbols([define.symbol].into_iter())?)
+        }
+    };
+    let called: Vec<&str> = module
+        .callees(&define)
+        .into_iter()
+        .filter(|name| !readable.contains_key(*name))
+        .collect();
+    readable.extend(demangle_symbols(called.into_iter())?);
     Ok(module.graph(&define, &readable, file))
 }
 
@@ -281,6 +399,9 @@ pub fn graph_from_ir(ir: &str, file: &Path, target: &Selector) -> Result<FlowGra
 /// demangled name without parameters and `[abi:…]` tags (`f[abi:cxx11]`, a function returning
 /// `std::string`, is `f`) is `wanted` or ends in `::wanted`, or its symbol is `wanted`.
 pub fn name_matches(symbol: &str, shown: Option<&str>, wanted: &str) -> bool {
+    if is_swift_symbol(symbol) {
+        return swift_name_matches(symbol, shown, wanted);
+    }
     let shown = without_params(shown.unwrap_or(symbol));
     let shown = ABI_TAG.replace_all(shown, "");
     shown == wanted || shown.ends_with(&format!("::{wanted}")) || symbol == wanted
@@ -295,7 +416,7 @@ fn select<'a>(
 ) -> Result<(Define<'a>, HashMap<String, String>), LlvmError> {
     match target {
         Selector::Name(wanted) => {
-            let readable = demangle_cpp(module.defines.iter().map(|define| define.symbol))?;
+            let readable = demangle_symbols(module.defines.iter().map(|define| define.symbol))?;
             let Some(define) = module.defines.iter().find(|define| {
                 name_matches(
                     define.symbol,
@@ -311,7 +432,7 @@ fn select<'a>(
             let Some(define) = function_at(module, file, *line) else {
                 return Err(no_function(target, file));
             };
-            Ok((define, demangle_cpp([define.symbol].into_iter())?))
+            Ok((define, demangle_symbols([define.symbol].into_iter())?))
         }
     }
 }
@@ -347,6 +468,8 @@ type Ending = (&'static str, String, Vec<Edge>);
 struct Builder<'m, 'a> {
     meta: &'m Metadata<'a>,
     readable: &'m HashMap<String, String>,
+    /// A Swift function: its runtime calls are plumbing, its `try`s branch on the error register.
+    swift: bool,
     ids: HashMap<&'a str, BlockId>,
     exit: BlockId,
 }
@@ -357,6 +480,17 @@ impl Builder<'_, '_> {
         without_params(self.readable.get(name).map_or(name, String::as_str)).to_string()
     }
 
+    /// A call Swift's code generation adds and the source never spells: the runtime's reference
+    /// counting, exclusivity and allocation, type metadata, outlined copies, literal buffers.
+    fn swift_plumbing(&self, symbol: &str) -> bool {
+        symbol.starts_with("swift_")
+            || symbol.starts_with("__swift_")
+            || self.readable.get(symbol).is_some_and(|name| {
+                SWIFT_PLUMBING.iter().any(|prefix| name.starts_with(prefix))
+                    || name.ends_with(".unsafeMutableAddressor")
+            })
+    }
+
     fn edge(&self, label: &str, edge: &str) -> Option<Edge> {
         self.ids.get(label).map(|&id| Block::edge(id, edge))
     }
@@ -365,9 +499,18 @@ impl Builder<'_, '_> {
         let mut lines_seen = Vec::new();
         let mut steps = Vec::new();
         let mut noreturn: Option<String> = None;
+        let (mut throws, mut traps, mut async_return) = (false, false, false);
         for (k, instr) in instrs.iter().enumerate() {
             if let Some(&(line, _)) = self.meta.location_of(instr) {
                 lines_seen.push(line);
+            }
+            if self.swift {
+                traps |= instr.contains("@llvm.trap()");
+                async_return |= instr.contains("@llvm.coro.end.async(");
+                if let Some(symbol) = awaited(instr) {
+                    steps.push(format!("await {}(..)", self.shown(symbol)));
+                    continue;
+                }
             }
             let callee = match callee(instr) {
                 Some(Callee::Direct(symbol)) => symbol,
@@ -377,6 +520,10 @@ impl Builder<'_, '_> {
                 }
                 None => continue,
             };
+            if self.swift && self.swift_plumbing(callee) {
+                throws |= callee == "swift_willThrow";
+                continue;
+            }
             let callee = self.shown(callee);
             steps.push(format!("call {callee}(..)"));
             if instrs
@@ -393,10 +540,8 @@ impl Builder<'_, '_> {
             start -= 1;
         }
         let terminator = instrs[start..].join(" ");
-        let test = terminator
-            .starts_with("br i1")
-            .then(|| self.tested_operand(&terminator, &instrs[..start]))
-            .flatten();
+        // An async function returns by ending its coroutine.
+        let async_return = async_return && terminator.starts_with("unreachable");
         let (kind, label, succ) = match &noreturn {
             Some(callee) if terminator.starts_with("unreachable") => {
                 let call = format!("call {callee}(..)");
@@ -407,8 +552,38 @@ impl Builder<'_, '_> {
                     vec![Block::edge(self.exit, "never returns")],
                 )
             }
+            _ if throws && (async_return || terminator.starts_with("ret")) => (
+                "raise",
+                "throw".to_string(),
+                vec![Block::edge(self.exit, "throw")],
+            ),
+            _ if async_return => (
+                "return",
+                "return".to_string(),
+                vec![Block::edge(self.exit, "return")],
+            ),
+            _ if traps && terminator.starts_with("unreachable") => (
+                "raise",
+                SWIFT_TRAP.to_string(),
+                vec![Block::edge(self.exit, "trap")],
+            ),
+            _ if self.swift && tests_swift_error(&instrs[..start], &terminator) => {
+                // `br i1 %error, label %thrown, label %ok`
+                let targets: Vec<&str> = TARGET
+                    .captures_iter(&terminator)
+                    .filter_map(|caps| caps.get(1).map(|m| m.as_str()))
+                    .collect();
+                let succ = [(targets.get(1), ""), (targets.first(), "exception")]
+                    .into_iter()
+                    .filter_map(|(label, edge)| self.edge(label?, edge))
+                    .collect();
+                ("call", String::new(), succ)
+            }
             _ => self.ending(&terminator),
         };
+        let test = (kind == "switch" && terminator.starts_with("br i1"))
+            .then(|| self.tested_operand(&terminator, &instrs[..start]))
+            .flatten();
         Block {
             id,
             lines: lines_seen
@@ -449,7 +624,19 @@ impl Builder<'_, '_> {
                 .captures_iter(terminator)
                 .filter_map(|caps| caps.get(1).map(|m| m.as_str()))
         };
-        if terminator.starts_with("br i1") {
+        let constant = match terminator.split([' ', ',']).nth(2) {
+            Some("true") => Some(0),
+            Some("false") => Some(1),
+            _ => None,
+        };
+        if let Some(taken) = constant.filter(|_| terminator.starts_with("br i1")) {
+            let succ = targets()
+                .nth(taken)
+                .and_then(|label| self.edge(label, ""))
+                .into_iter()
+                .collect();
+            ("goto", String::new(), succ)
+        } else if terminator.starts_with("br i1") {
             let succ = targets()
                 .zip(["true", "false"])
                 .filter_map(|(label, edge)| self.edge(label, edge))
@@ -557,14 +744,79 @@ fn without_params(shown: &str) -> &str {
     shown
 }
 
-/// The demangled form of the C++ (`_Z…`) names among `names`.
-pub(super) fn demangle_cpp<'a>(
+/// The demangled form of the C++ (`_Z…`) and Swift (`$s…`) names among `names`; a Swift name
+/// reads as [`swift_shown`] makes it.
+pub(super) fn demangle_symbols<'a>(
     names: impl Iterator<Item = &'a str>,
 ) -> Result<HashMap<String, String>, LlvmError> {
-    let mut mangled: Vec<&str> = names.filter(|name| name.starts_with("_Z")).collect();
-    mangled.sort_unstable();
-    mangled.dedup();
-    demangle(&mangled)
+    let (mut cpp, mut swift): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
+    for name in names {
+        if name.starts_with("_Z") {
+            cpp.push(name);
+        } else if is_swift_symbol(name) {
+            swift.push(name);
+        }
+    }
+    for list in [&mut cpp, &mut swift] {
+        list.sort_unstable();
+        list.dedup();
+    }
+    let mut shown = demangle(&cpp)?;
+    shown.extend(
+        demangle_swift(&swift)?
+            .into_iter()
+            .map(|(symbol, name)| (symbol, swift_shown(&name))),
+    );
+    Ok(shown)
+}
+
+/// A Swift-mangled symbol (`$s…`, `_$s…`; `$S` before Swift 5).
+pub(super) fn is_swift_symbol(symbol: &str) -> bool {
+    let symbol = symbol.strip_prefix('_').unwrap_or(symbol);
+    symbol.starts_with("$s") || symbol.starts_with("$S")
+}
+
+/// A simplified Swift name as the source spells it: no `static`, a protocol requirement's
+/// dispatch thunk as the requirement, no generic clauses (`Array<A>.total()` →
+/// `Array.total()`). An operator's `<` stays (`V.< infix(_:_:)`).
+fn swift_shown(simplified: &str) -> String {
+    let text = simplified
+        .strip_prefix("dispatch thunk of ")
+        .unwrap_or(simplified);
+    let text = text.strip_prefix("static ").unwrap_or(text);
+    let mut shown = String::with_capacity(text.len());
+    let mut depth = 0usize;
+    for (at, c) in text.char_indices() {
+        let opens_generics = c == '<'
+            && text[at..].contains('>')
+            && shown
+                .chars()
+                .next_back()
+                .is_some_and(|before| before.is_alphanumeric() || before == '_' || before == ' ');
+        match c {
+            '<' if depth > 0 || opens_generics => depth += 1,
+            '>' if depth > 0 => depth -= 1,
+            _ if depth > 0 => {}
+            _ => shown.push(c),
+        }
+    }
+    shown
+}
+
+/// Whether the Swift function `symbol` (shown as [`swift_shown`] makes it) is the one `wanted`
+/// names: its name with or without its argument labels is `wanted` or ends in `.wanted`
+/// (`sum`, `Point.sum`, `f(_:)`; `Point::sum` reads as `Point.sum`), or its symbol is `wanted`.
+/// What has no name of its own (`closure #1 in f(_:)`, `$defer #1 () in f()`, `default argument
+/// 1 of f(_:)`) matches only when spelled whole.
+fn swift_name_matches(symbol: &str, shown: Option<&str>, wanted: &str) -> bool {
+    let wanted = wanted.replace("::", ".");
+    let full = shown.unwrap_or(symbol);
+    let bare = without_params(full);
+    if symbol == wanted || full == wanted || bare == wanted {
+        return true;
+    }
+    let dotted = format!(".{wanted}");
+    !bare.contains(' ') && (full.ends_with(&dotted) || bare.ends_with(&dotted))
 }
 
 /// The function whose debug-info lines hold `line`: from its
@@ -717,6 +969,52 @@ fn mark_cleanup(blocks: &mut [Block], exit: BlockId) {
     }
 }
 
+/// Swift's runtime checks (arithmetic overflow, a `try` whose error type is `Never`) branch to a
+/// block that only traps: the check reads as an `assert` whose `ok` edge goes on and whose
+/// failing edge is `unwind` into a cleanup block, as rustc's overflow asserts do.
+fn mark_traps(blocks: &mut [Block]) {
+    let traps: HashSet<BlockId> = blocks
+        .iter()
+        .filter(|block| {
+            (block.kind == "raise" && block.label == SWIFT_TRAP)
+                || (block.kind == "unreachable" && block.steps.is_empty())
+        })
+        .map(|block| block.id)
+        .collect();
+    let mut cleanup = HashSet::new();
+    for block in blocks.iter_mut() {
+        let into_trap = block
+            .succ
+            .iter()
+            .filter(|edge| traps.contains(&edge.to))
+            .count();
+        if into_trap == 0 || into_trap == block.succ.len() {
+            continue;
+        }
+        // A multi-way switch keeps its cases; only its trapping default goes.
+        let check = block.kind == "switch" && block.succ.len() == 2;
+        if check {
+            block.kind = "assert".to_string();
+            block.label = "assert: runtime check".to_string();
+        }
+        for edge in &mut block.succ {
+            if traps.contains(&edge.to) {
+                edge.label = "unwind".to_string();
+                cleanup.insert(edge.to);
+            } else if check {
+                edge.label = "ok".to_string();
+            }
+        }
+        block.succ.sort_by_key(|edge| edge.label == "unwind");
+    }
+    for block in blocks
+        .iter_mut()
+        .filter(|block| cleanup.contains(&block.id))
+    {
+        block.cleanup = true;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -840,6 +1138,134 @@ entry:
                 (8, 7, Some("_Z6inlinev".to_string())),
             ]
         );
+    }
+
+    /// `throwing(_:)`: an awaited call, a `try` of a throwing call, an overflow check, a throw,
+    /// and the coroutine end an async function returns by.
+    const SWIFT_MODULE: &str = r#"define hidden swifttailcc void @"$s1M8throwingyS2iYaKF"(ptr swiftasync %0, i64 %1) #0 !dbg !10 {
+entry:
+  %9 = call ptr @llvm.coro.async.resume(), !dbg !20
+  %11 = call { ptr, i64 } (i32, ptr, ptr, ...) @llvm.coro.suspend.async.sl_p0i64s(i32 0, ptr %9, ptr @__swift_async_resume_project_context, ptr @"$s1M8throwingyS2iYaKF.0", ptr @"$s1M5otherSiyYaF", ptr %6), !dbg !20
+  call void @swift_release(ptr %6), !dbg !20
+  br i1 true, label %ok, label %hop, !dbg !20
+hop:
+  br label %ok, !dbg !20
+ok:
+  call swiftcc void @"$s1M5riskyyySiKF"(i64 %1, ptr swiftself undef, ptr noalias swifterror captures(none) dereferenceable(8) %swifterror), !dbg !21
+  %e = load ptr, ptr %swifterror, align 8, !dbg !21
+  %failed = icmp ne ptr %e, null, !dbg !21
+  br i1 %failed, label %thrown, label %sum, !dbg !21
+sum:
+  %s = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %1, i64 1), !dbg !22
+  %v = extractvalue { i64, i1 } %s, 1, !dbg !22
+  br i1 %v, label %trap, label %done, !dbg !22
+done:
+  %r = call i1 (ptr, i1, ...) @llvm.coro.end.async(ptr %3, i1 false, ptr @"$s1M8throwingyS2iYaKF.0.1", ptr %4), !dbg !23
+  unreachable, !dbg !23
+thrown:
+  call swiftcc void @swift_willThrow(ptr swiftself undef, ptr noalias readonly swifterror captures(none) dereferenceable(8) %2), !dbg !24
+  %t = call i1 (ptr, i1, ...) @llvm.coro.end.async(ptr %3, i1 false, ptr @"$s1M8throwingyS2iYaKF.0.1", ptr %4), !dbg !24
+  unreachable, !dbg !24
+trap:
+  call void @llvm.trap(), !dbg !22
+  unreachable, !dbg !22
+}
+
+!1 = !DIFile(filename: "a.swift", directory: "/proj")
+!10 = distinct !DISubprogram(name: "throwing", linkageName: "$s1M8throwingyS2iYaKF", scope: !4, file: !1, line: 1, type: !11, scopeLine: 1, spFlags: DISPFlagDefinition, unit: !0)
+!20 = !DILocation(line: 2, column: 11, scope: !10)
+!21 = !DILocation(line: 3, column: 7, scope: !10)
+!22 = !DILocation(line: 4, column: 12, scope: !10)
+!23 = !DILocation(line: 4, column: 3, scope: !10)
+!24 = !DILocation(line: 3, column: 3, scope: !10)
+"#;
+
+    #[test]
+    fn a_swift_body_reads_its_awaits_trys_checks_and_throws() {
+        let module = Module::read(SWIFT_MODULE);
+        let throwing = module.defines[0];
+        assert_eq!(
+            module.callees(&throwing),
+            [
+                "$s1M5otherSiyYaF",
+                "swift_release",
+                "$s1M5riskyyySiKF",
+                "swift_willThrow"
+            ]
+        );
+        let readable = HashMap::from([
+            ("$s1M5otherSiyYaF".to_string(), "other()".to_string()),
+            ("$s1M5riskyyySiKF".to_string(), "risky(_:)".to_string()),
+        ]);
+        let graph = module.graph(&throwing, &readable, Path::new("/proj/a.swift"));
+        let shape: Vec<(&str, &str, Vec<(BlockId, &str)>, bool)> = graph
+            .blocks
+            .iter()
+            .map(|block| {
+                (
+                    block.kind.as_str(),
+                    block.label.as_str(),
+                    block
+                        .succ
+                        .iter()
+                        .map(|edge| (edge.to, edge.label.as_str()))
+                        .collect(),
+                    block.cleanup,
+                )
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                // The executor hop's constant branch is no branch.
+                ("goto", "", vec![(2, "")], false),
+                ("goto", "", vec![(2, "")], false),
+                ("call", "", vec![(3, ""), (5, "exception")], false),
+                (
+                    "assert",
+                    "assert: runtime check",
+                    vec![(4, "ok"), (6, "unwind")],
+                    false
+                ),
+                ("return", "return", vec![(7, "return")], false),
+                ("raise", "throw", vec![(7, "throw")], false),
+                ("raise", SWIFT_TRAP, vec![(7, "trap")], true),
+                ("exit", "exit", vec![], false),
+            ]
+        );
+        assert_eq!(graph.blocks[0].steps, ["await other(..)"]);
+        assert_eq!(graph.blocks[2].steps, ["call risky(..)"]);
+        assert!(
+            graph.blocks[5].steps.is_empty(),
+            "swift_willThrow is plumbing"
+        );
+    }
+
+    #[test]
+    fn a_swift_name_reads_as_the_source_spells_it() {
+        assert_eq!(swift_shown("Array<A>.total()"), "Array.total()");
+        assert_eq!(swift_shown("gen<A>(_:_:)"), "gen(_:_:)");
+        assert_eq!(swift_shown("static V.< infix(_:_:)"), "V.< infix(_:_:)");
+        assert_eq!(
+            swift_shown("dispatch thunk of static Equatable.== infix(_:_:)"),
+            "Equatable.== infix(_:_:)"
+        );
+        let matches =
+            |shown: &str, wanted: &str| swift_name_matches("$s1M1fyyF", Some(shown), wanted);
+        assert!(matches("Point.sum()", "sum"));
+        assert!(matches("Point.sum()", "Point.sum"));
+        assert!(matches("Point.sum()", "Point::sum"));
+        assert!(matches("f(_:)", "f(_:)"));
+        assert!(matches("Point.init(x:y:)", "init(x:y:)"));
+        assert!(!matches("Point.sum()", "um"));
+        assert!(!matches("closure #1 in helper(_:)", "helper"));
+        assert!(!matches("default argument 1 of C.f(_:x:)", "f"));
+        assert!(matches(
+            "closure #1 in helper(_:)",
+            "closure #1 in helper(_:)"
+        ));
+        assert!(is_swift_symbol("$s1M1fyyF") && is_swift_symbol("_$s1M1fyyF"));
+        assert!(!is_swift_symbol("_Z1fv") && !is_swift_symbol("s"));
     }
 
     #[test]

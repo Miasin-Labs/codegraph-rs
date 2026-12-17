@@ -283,6 +283,16 @@ warm, 20 s cold. `#[cfg(test)]` functions, syntax-only before, are MIR.
   build, and equal the Python with the same fixes applied.
   `Network::getNetworkState` is `getNetworkState[abi:cxx11]`: unselectable
   by name before, selectable now.
+- Swift (2026-12-16, swiftc 6.4.2, swift-argument-parser built with `swift build
+  --build-system native`; the default swift-build system failed on Gentoo's `ld`): through the
+  manifest, `CommandParser.checkForBuiltInFlags` (25 blocks), `LenientParser.parse` (49 blocks,
+  its enum switch with `case 0/1/2`), line 634 (`closure #1 in implicit closure #1 in
+  LenientParser.parse`) and swift-testing `SplitArgumentTests.empty` (`async throws`, `#expect`
+  macros: needs the toolchain plugin paths) build in about 1–3 s each. Without the manifest, the
+  guessed target compiles `ArgumentParserToolInfo` (1.5 s). Before name matching skipped what
+  has no name of its own, `checkForBuiltInFlags` was ambiguous with its default-argument
+  generator and closure. With `-emit-ir`, `async` functions came out as three bodies (entry and
+  `TQ0_`/`TY1_` resume functions); `-emit-irgen` keeps one.
 
 ## LLVM layer
 

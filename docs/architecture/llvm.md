@@ -66,6 +66,49 @@ binding reads the store but never compiles); every subprocess is bounded.
 `source` is `LLVM IR -O0`. Merging, hiding cleanup and the exit id are the
 view's job (`flow`), not this module's.
 
+## Swift graphs
+
+`src/llvm/swift.rs` and `ir.rs::swift_graph_from_ir`, read by `flow/swift.rs`; `flow()` only,
+nothing stored. A Swift file compiles only with its module (its types live in sibling files), so
+the file is the `-primary-file` of `swiftc -frontend -emit-irgen` over every source of the
+module: IR before LLVM's passes, where an `async` function is still one body (`-emit-ir` splits
+it into resume functions). The module, best first (`swift_commands`):
+
+1. **SwiftPM's build manifest** (`.build/debug.yaml`, then `release.yaml`; the native build
+   system writes it, `swift build --build-system native`): the entry whose `args` run `swiftc`
+   with a `-module-name` over the file, its driver flags turned into frontend flags
+   (`frontend_args`: outputs, job control, `-O`/`-g`/warnings dropped, `-Xfrontend` values
+   passed, `-Xcc` pairs kept, sources from the entry's `inputs`).
+2. **A SwiftPM target directory** (`Sources|Tests|…/<Target>/`) when the package is not built:
+   its Swift files, `-module-name`, `-package-name`, `-swift-version` from the tools version,
+   `-parse-as-library` unless a `main.swift`, `-I .build/debug[/Modules]` when they exist.
+3. **Loose files**: the Swift files of the file's directory as one module, then the file alone.
+
+Every compile adds the toolchain's macro plugins (the driver passes them, the frontend finds
+none: `plugin_args`, from `swiftc -print-target-info`), `-Onone -g`, and a module cache under
+`.codegraph/swift/`, never the build's. A seeded worktree never compiles.
+
+Selection: a name matches only functions whose `DISubprogram` is in the file (not the stdlib
+specializations and thunks the module also defines), by the simplified demangled name
+(`swift-demangle --simplified`: `Point.sum()`, generic clauses dropped) with or without labels or
+as a `.`-suffix; overloads one name fits are `Ambiguous`, each with its line. A closure, `defer`
+or default-argument generator matches only by its full name; a line picks the innermost.
+
+What the IR becomes (`Builder` when the function is Swift):
+
+- `try`: the block calling with a `swifterror` register and branching on it is a `call` with
+  `""` and `exception` edges; a block calling `swift_willThrow` and returning is `raise`
+  `throw`.
+- `await`: an `llvm.coro.suspend.async` is the step `await f(..)` (the function among its
+  arguments after the context projection and dispatch thunk); an executor hop names none and
+  is no step; `llvm.coro.end.async` + `unreachable` is a `return`.
+- Runtime checks: a two-way branch into a block that only traps (`llvm.trap`: overflow) or is
+  `unreachable` (a `Never` error) is an `assert` with `ok` and `unwind` edges, the trap block
+  `cleanup`; a multi-way switch keeps its cases and loses only its trapping default.
+- Plumbing is no step: `swift_*`/`__swift_*` runtime calls, type metadata and witness table
+  accessors, outlined copies, default-argument generators, array and string literal builders.
+- `br i1 true|false` is a `goto` (any IR).
+
 ## Differential against codeflow's Python
 
 docs/evidence.md#llvm-ir-cc-graphs: on 21 llama.cpp and Waybar cases the raw
