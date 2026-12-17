@@ -38,6 +38,7 @@ pub fn match_by_exact_name(
     if candidates.is_empty() {
         return None;
     }
+    collapse_preprocessor_alternatives(&mut candidates);
 
     if candidates.len() > 1
         && (reference.language == Language::Java || reference.language == Language::Kotlin)
@@ -47,6 +48,28 @@ pub fn match_by_exact_name(
     }
 
     guess_exact(reference, &candidates, context)
+}
+
+/// C/C++ candidates that are one function written under `#if`/`#else` (one file, one qualified
+/// name, one kind, one signature) are that function: its first definition. Overloads differ in
+/// their signature and stay several.
+pub(super) fn collapse_preprocessor_alternatives(candidates: &mut Vec<Node>) {
+    let Some(first) = candidates.first() else {
+        return;
+    };
+    let alternatives = candidates.len() > 1
+        && matches!(first.language, Language::C | Language::Cpp)
+        && first.signature.is_some()
+        && candidates.iter().all(|n| {
+            n.file_path == first.file_path
+                && n.qualified_name == first.qualified_name
+                && n.kind == first.kind
+                && n.signature == first.signature
+        });
+    if alternatives {
+        candidates.sort_by_key(|n| n.start_line);
+        candidates.truncate(1);
+    }
 }
 
 /// The name guess among `candidates`, all named like the reference. A method

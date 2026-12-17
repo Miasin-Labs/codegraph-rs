@@ -1,5 +1,6 @@
 //! Qualified-name matching strategy.
 
+use super::exact::collapse_preprocessor_alternatives;
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::types::{Language, Node};
 
@@ -27,13 +28,16 @@ pub fn match_by_qualified_name(
     // Try partial qualified name match
     let parts: Vec<&str> = reference.reference_name.split([':', '.']).collect();
     let last_name = parts.last().filter(|s| !s.is_empty())?;
-    let partial_candidates = context.get_nodes_by_name(last_name);
-    let mut matches: Vec<&Node> = partial_candidates
-        .iter()
+    let mut partial_candidates: Vec<Node> = context
+        .get_nodes_by_name(last_name)
+        .into_iter()
         .filter(|candidate| {
             ends_at_name_boundary(&candidate.qualified_name, &reference.reference_name)
         })
         .collect();
+    // `sandbox::f` written under `#if`/`#else` twice is one function.
+    collapse_preprocessor_alternatives(&mut partial_candidates);
+    let mut matches: Vec<&Node> = partial_candidates.iter().collect();
     // `Type::m(self)` inside a trait impl's `m` delegates to the inherent
     // `Type::m` it shares a name with: the caller is not its own target
     // while another `Type::m` exists.

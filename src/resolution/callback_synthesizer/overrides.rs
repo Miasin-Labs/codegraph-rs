@@ -19,18 +19,32 @@ const MAX_CALLBACKS_PER_CHANNEL: usize = 40;
 /// for every state machine of a crate) must not fan every such call out.
 pub(crate) const MAX_RUST_IMPLEMENTATIONS: usize = 64;
 
+/// Whether a C++ method's `decorators` say it is virtual (`virtual`, `pure`, `override`,
+/// `final`).
+fn cpp_virtual(method: &Node) -> bool {
+    method.decorators.as_ref().is_some_and(|decorators| {
+        decorators
+            .iter()
+            .any(|d| matches!(d.as_str(), "virtual" | "pure" | "override" | "final"))
+    })
+}
+
 /// Phase 4c: C++ virtual override. A call through a base/interface pointer
 /// (`db->Get(...)`, `iter->Next()`) dispatches at runtime to a subclass override,
 /// but that hop is a vtable indirection — no static call edge — so a flow stops at
-/// the abstract base method. Bridge it like react-render: for each C++ class that
-/// `extends` a base, link each base method → the subclass method of the same name
-/// (the override), so callees of the interface method reach the
-/// implementation(s). Over-approximation accepted (reachability-correct); capped
-/// per class and gated to C++ to avoid touching other languages' dispatch.
+/// the abstract base method. Bridge it like react-render: for each C++ class or struct
+/// that `extends` a base, link each virtual base method → the subclass method of the same
+/// name (the override), so callees of the interface method reach the implementation(s). A
+/// pair neither side marks virtual is a method hiding another, not an override, and gets no
+/// edge. Capped per class and gated to C++ to avoid touching other languages' dispatch.
 pub(super) fn cpp_override_edges(queries: &QueryBuilder) -> Result<Vec<Edge>> {
     let mut edges: Vec<Edge> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    for cls in queries.get_nodes_by_kind(NodeKind::Class)? {
+    let classes = queries
+        .get_nodes_by_kind(NodeKind::Class)?
+        .into_iter()
+        .chain(queries.get_nodes_by_kind(NodeKind::Struct)?);
+    for cls in classes {
         let sub_methods: Vec<Node> = methods_of(queries, &cls.id)?
             .into_iter()
             .filter(|n| n.language == Language::Cpp)
@@ -58,7 +72,7 @@ pub(super) fn cpp_override_edges(queries: &QueryBuilder) -> Result<Vec<Edge>> {
                 let Some(bm) = base_methods.get(&m.name) else {
                     continue;
                 };
-                if bm.id == m.id {
+                if bm.id == m.id || !(cpp_virtual(bm) || cpp_virtual(m)) {
                     continue;
                 }
                 let key = format!("{}>{}", bm.id, m.id);

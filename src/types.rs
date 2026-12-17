@@ -697,6 +697,47 @@ pub fn is_fn_value(metadata: Option<&Metadata>) -> bool {
         .unwrap_or(false)
 }
 
+/// Reference metadata key set on a C++ operator written infix or as a subscript (`a < b`,
+/// `OB += x`, `v[i]`, recorded as `a.operator<`): one that reaches no project operator is a
+/// built-in operator on a built-in type, and is dropped, not kept unresolved.
+pub const OPERATOR_CALL: &str = "operatorCall";
+
+/// Metadata marking a C++ infix or subscript operator.
+pub fn operator_call_metadata() -> Metadata {
+    Metadata::from_iter([(OPERATOR_CALL.to_string(), serde_json::Value::Bool(true))])
+}
+
+/// Reference metadata key set on a C++ constructor's initializer (`D() : Base(k) {}`): it
+/// constructs a base, resolved only to a class the constructor's class derives from (or is,
+/// delegating); a member's initializer names a field and resolves to nothing.
+pub const BASE_INITIALIZER: &str = "baseInitializer";
+
+/// Reference metadata key set on the destructor call a C++ local object makes at the end of its
+/// block (`~T` at the `}`): resolved only to a project destructor, else dropped.
+pub const SCOPE_EXIT: &str = "scopeExit";
+
+/// Metadata carrying one boolean marker.
+pub fn marker_metadata(key: &str) -> Metadata {
+    Metadata::from_iter([(key.to_string(), serde_json::Value::Bool(true))])
+}
+
+/// Whether `metadata` carries the boolean marker `key`.
+pub fn has_marker(metadata: Option<&Metadata>, key: &str) -> bool {
+    metadata
+        .and_then(|metadata| metadata.get(key))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// Whether `metadata` marks a reference that names nothing worth keeping when it resolves
+/// nowhere: a Rust path passed as a value (a local), a C++ operator (a built-in one), a C++
+/// initializer (a member's) or a local's destructor (a type without one in the project).
+pub fn is_dropped_when_unresolved(metadata: Option<&Metadata>) -> bool {
+    [FN_VALUE, OPERATOR_CALL, BASE_INITIALIZER, SCOPE_EXIT]
+        .into_iter()
+        .any(|key| has_marker(metadata, key))
+}
+
 /// An edge representing a relationship between two nodes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

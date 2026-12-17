@@ -80,9 +80,23 @@ and casts (`static_cast<int>`) no calls; calls no longer land on an enum (`FuncC
 `Qualifiers` 13, `OutputFlags` 11), on another class's method from a bare call (`F(..)` with
 `F` a `function_ref` parameter → `ExceptionDataRecord::F`, 94), on a `.cpp` file's macro
 (`MD5.cpp`'s `F`) or `static` function (`Path.cpp`'s `starts_with`) from another file. Whole
-checkout: call edges 25,533 → 29,455, unresolved calls 30,170 → 25,870. Left unresolved by
-design: implicit constructor/destructor calls, infix operators on objects without a typed
-receiver (`OB += ..`), virtual dispatch (clang: indirect).
+checkout: call edges 25,533 → 29,455, unresolved calls 30,170 → 25,870.
+
+Then (`EXTRACTION_VERSION` 43): compound assignments as operator calls and built-in operators
+dropped when unresolved (recall 62.2% → 67.7%, unresolved calls 25,869 → 15,202: 10,667 were
+`i.operator<` on ints); base initializers, by-value locals and their scope-end destructors
+(recall → 72.2%; a first cut that took `T *p = ..` for a local made 142 wrong `~Node` calls);
+namespaces in qualified names (`sandbox::violationIfEnabled` resolves, 50 calls); `#if`/`#else`
+twins one candidate; ~2,200 member functions declared in class bodies were `field` nodes, so
+`cpp-override` saw no pure virtual base (links 117 → 463 with structs included and non-virtual
+same-name pairs left out). Final, strict: precision 91.5%, recall 73.2%; unresolved calls
+14,583; call edges 31,133, instantiates 1,850. Preferring a `.cpp` definition over its header
+declaration by qualified name dropped Itanium's inline `Node::output` for Microsoft's
+(precision 88.3%) before namespaces; with namespaces and signatures it moved 4 edges, and was
+not kept. Left: compiler-generated destructors of derived classes (`~Node` 94 at the class's
+own line, no source), lambdas called through `operator()` (101; lambdas are not nodes), an
+operator on an array element (`Ops[i] < First`, 222), virtual dispatch (clang: indirect), and
+overloads only argument types tell apart (`starts_with`, 42).
 
 ### Name guesses
 

@@ -4,11 +4,10 @@ use super::snapshot::ResolverSnapshot;
 use crate::db::ResolvedRefKey;
 use crate::error::Result;
 use crate::resolution::types::{ResolutionResult, ResolutionStats, UnresolvedRef};
-use crate::types::is_fn_value;
+use crate::types::is_dropped_when_unresolved;
 
 /// The references a resolution settled, to leave `unresolved_refs`: every resolved one, and
-/// every path passed as a value that named nothing in the project (a local passed on is no
-/// reference worth keeping).
+/// every one marked as worthless unresolved (a Rust local passed on, a C++ built-in operator).
 fn settled_keys(result: &ResolutionResult) -> Vec<ResolvedRefKey> {
     let key = |reference: &UnresolvedRef| ResolvedRefKey {
         from_node_id: reference.from_node_id.clone(),
@@ -25,7 +24,7 @@ fn settled_keys(result: &ResolutionResult) -> Vec<ResolvedRefKey> {
             result
                 .unresolved
                 .iter()
-                .filter(|reference| is_fn_value(reference.metadata.as_ref()))
+                .filter(|reference| is_dropped_when_unresolved(reference.metadata.as_ref()))
                 .map(key),
         )
         .collect()

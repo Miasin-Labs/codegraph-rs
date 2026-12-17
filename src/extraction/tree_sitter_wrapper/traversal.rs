@@ -153,6 +153,26 @@ impl<'a> TreeSitterExtractor<'a> {
         ensure_sufficient_stack(|| self.visit_node_inner(node));
     }
 
+    /// `namespace a { .. }`, `namespace a::b { .. }`: the body's declarations are qualified by
+    /// the namespace (an anonymous namespace adds nothing).
+    fn visit_cpp_namespace(&mut self, node: SyntaxNode<'_>) {
+        let depth = self.cpp_namespaces.len();
+        if let Some(name) = node.child_by_field_name("name") {
+            let segments = get_node_text(name, self.source)
+                .split("::")
+                .map(str::trim)
+                .filter(|segment| !segment.is_empty())
+                .map(str::to_string);
+            self.cpp_namespaces.extend(segments);
+        }
+        if let Some(body) = node.child_by_field_name("body") {
+            for child in named_children(body) {
+                self.visit_node(child);
+            }
+        }
+        self.cpp_namespaces.truncate(depth);
+    }
+
     pub(super) fn visit_node_inner(&mut self, node: SyntaxNode<'_>) {
         let Some(ext) = self.extractor else { return };
 
@@ -161,6 +181,10 @@ impl<'a> TreeSitterExtractor<'a> {
 
         // Language-specific custom visitor hook
         if ext.visit_node(node, self) {
+            return;
+        }
+        if self.language == Language::Cpp && node_type == "namespace_definition" {
+            self.visit_cpp_namespace(node);
             return;
         }
         self.record_accesses(node);

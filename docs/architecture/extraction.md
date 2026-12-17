@@ -40,6 +40,21 @@ for Markdown headings).
   `reinterpret_cast`, `const_cast`, `dynamic_cast` record no call.
 - **`.inc`** (`grammars.rs`): PHP when it contains `<?php` (Drupal), else C++ or C by the `.h`
   heuristic (LLVM's `Unix/Path.inc`, generated tables).
+- **Namespaces** (`traversal.rs::visit_cpp_namespace`, `TreeSitterExtractor::cpp_namespaces`):
+  `namespace a { namespace b::c {` qualifies what it holds `a::b::c::…`, an out-of-line `Foo::f`
+  written inside one too (`in_namespaces`); an anonymous namespace adds nothing. A definition
+  written under `using namespace` at file scope keeps the qualifier it is written with. A
+  namespace block split across `#if` branches does not parse as one and qualifies nothing.
+- **Members**: a member function declared in a class body (a `field_declaration`, or a
+  `declaration` for a constructor, destructor or conversion) is a `method` with its `signature`
+  and `decorators` `virtual`, `pure` (`= 0`), `override`, `final` (`cpp_virtual_specifiers`); a
+  pointer to a function (`void (*cb)(int)`) stays a field. `cpp-override` links a virtual base
+  method to the same-named method of each class or struct deriving from it.
+- **Constructions** (`calls.rs`): a constructor's initializers are calls marked
+  `baseInitializer`; in a block, `T x(..)`/`T x{..}` (and `T x(k)`, which parses as a function
+  declaration) instantiates `T`, and every by-value local runs `~T` at the block's closing brace
+  (marked `scopeExit`); `a op= b` is an operator call like `a op b` (marked `operatorCall`).
+  Resolution drops each of these markers' references that resolve nowhere.
 
 ## Rust receiver text
 

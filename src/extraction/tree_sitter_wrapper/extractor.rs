@@ -54,6 +54,10 @@ pub struct TreeSitterExtractor<'a> {
     /// qualified `Type::item`, as a same-file impl's are through the type
     /// node on the stack.
     pub(super) rust_impl_owner: Option<(String, usize)>,
+    /// C++: the namespaces around the declaration being walked, outermost first
+    /// (`namespace llvm { namespace sys::fs {` → `llvm`, `sys`, `fs`); they lead its qualified
+    /// name.
+    pub(super) cpp_namespaces: Vec<String>,
 }
 
 impl<'a> TreeSitterExtractor<'a> {
@@ -88,6 +92,7 @@ impl<'a> TreeSitterExtractor<'a> {
             go_imported_pkgs: None,
             siblings: SiblingIndex::default(),
             rust_impl_owner: None,
+            cpp_namespaces: Vec::new(),
         }
     }
 }

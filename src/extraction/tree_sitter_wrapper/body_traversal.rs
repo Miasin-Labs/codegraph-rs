@@ -48,7 +48,10 @@ impl<'a> TreeSitterExtractor<'a> {
 
         if ext.call_types().contains(&node_type) {
             self.extract_call(node);
-        } else if matches!(node_type, "binary_expression" | "subscript_expression") {
+        } else if matches!(
+            node_type,
+            "binary_expression" | "subscript_expression" | "assignment_expression"
+        ) {
             // C++ operator overloads invoked infix (`a + b`) or via subscript
             // (`a[i]`) — record a `calls` edge into the operator method (#1258).
             // A no-op for every non-C++ language and every non-operator receiver.
@@ -95,6 +98,7 @@ impl<'a> TreeSitterExtractor<'a> {
         }
 
         self.record_accesses(node);
+        self.extract_cpp_locals(node);
 
         // Value-path reference (Rust `let p = UnitStruct;`) → a `References`
         // edge from the enclosing scope to the referenced symbol.

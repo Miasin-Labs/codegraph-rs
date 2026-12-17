@@ -207,9 +207,13 @@ Detail: docs/architecture/extraction.md.
 - **Language additions pin sizes with count tests** (nodes/edges a fixture yields).
 - **C/C++ extraction names what a declarator declares** (`tree_sitter_wrapper/context.rs::
  declared_name`: through pointer, reference, function, array and parenthesized declarators;
- `operator T` for a conversion), records `static`, valued and function-like `#define`s as `macro`
- nodes (one per name per file), drops a call's template arguments and records no call for a
- cast; a `.inc` without `<?php` is C/C++ (`grammars.rs`).
+ `operator T` for a conversion), records `static`, the parameter list as `signature`, valued and
+ function-like `#define`s as `macro` nodes (one per name per file), drops a call's template
+ arguments and records no call for a cast; a `.inc` without `<?php` is C/C++ (`grammars.rs`).
+ C++: qualified names lead with the enclosing namespaces (`cpp_namespaces`); a member function
+ declared in a class body is a `method` with `virtual`/`pure`/`override`/`final` as
+ `decorators`; initializers, by-value locals (and their `~T` at the block's end) and compound
+ assignments are recorded (`calls.rs`). Detail: docs/architecture/extraction.md.
 - **A Rust fn passed by name is a `references` edge or nothing** (`fnValue`,
  `extract_value_arguments`): resolved only by the bare-call rules, bound in scope, to a function
  or method; one that names nothing (a local) is dropped, not kept unresolved
@@ -240,8 +244,11 @@ Detail: docs/architecture/resolution.md.
 - **C/C++ calls follow linkage and the implicit `this`** (`call_target.rs`): never an enum (a
   functional cast); a macro or `static` function defined in a source file only from that file;
   a bare `f(..)` reaches a method only from a method of its class or a class deriving from it
-  (bases read from the class header, `cpp_bare_call_reaches`). Evidence:
-  docs/evidence.md#call-targets.
+  (bases read from the class header, `cpp_bare_call_reaches`); a base initializer only a class
+  in that lineage; a local's end of scope only its type's destructor. Functions one file defines
+  twice with one signature (`#if`/`#else`) are one candidate (`collapse_preprocessor_alternatives`).
+  An operator, initializer or scope exit that resolves nowhere is dropped, not kept unresolved
+  (`types::is_dropped_when_unresolved`). Evidence: docs/evidence.md#call-targets.
 - **Name guesses live in one table** (`name_matcher/guess.rs`): per language, a
   guess's confidence is its measured precision (`tools/resolution-precision/`,
   SCIP oracles; Wilson low end, 0.05 steps); a guess wrong more often than right

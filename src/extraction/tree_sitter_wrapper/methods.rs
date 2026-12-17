@@ -62,7 +62,9 @@ impl<'a> TreeSitterExtractor<'a> {
         let is_async = ext.is_async(node, self.source);
         let is_static = ext.is_static(node, self.source);
         let return_type = ext.get_return_type(node, self.source);
-        let qualified_name = receiver_type.as_ref().map(|r| format!("{}::{}", r, name));
+        let qualified_name = receiver_type
+            .as_ref()
+            .map(|r| self.in_namespaces(format!("{}::{}", r, name)));
 
         let Some(method_node) = self.create_node(
             NodeKind::Method,
@@ -121,6 +123,7 @@ impl<'a> TreeSitterExtractor<'a> {
 
         // Push to stack and visit body
         self.node_stack.push(method_node.id.clone());
+        self.extract_cpp_initializers(node);
         let body = ext
             .resolve_body(node, ext.body_field())
             .or_else(|| get_child_by_field(node, ext.body_field()));

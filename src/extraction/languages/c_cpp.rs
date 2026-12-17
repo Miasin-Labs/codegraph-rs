@@ -479,6 +479,56 @@ fn resolve_typedef_kind(node: SyntaxNode<'_>) -> Option<NodeKind> {
     None
 }
 
+/// A C/C++ function's signature: its parameter list and the qualifiers after it, whitespace
+/// collapsed (`(const S &x, int y) const`). Overloads differ in it; the `#if`/`#else`
+/// alternatives of one function do not.
+fn c_family_signature(node: SyntaxNode<'_>, source: &str) -> Option<String> {
+    let declarator = function_declarator(node)?;
+    let parameters = get_child_by_field(declarator, "parameters")?;
+    let text = source.get(parameters.start_byte()..declarator.end_byte())?;
+    Some(text.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// The function declarator inside a definition's or member declaration's declarator chain.
+fn function_declarator(node: SyntaxNode<'_>) -> Option<SyntaxNode<'_>> {
+    let mut declarator = get_child_by_field(node, "declarator")?;
+    while matches!(
+        declarator.kind(),
+        "pointer_declarator" | "reference_declarator" | "parenthesized_declarator"
+    ) {
+        declarator =
+            get_child_by_field(declarator, "declarator").or_else(|| declarator.named_child(0))?;
+    }
+    (declarator.kind() == "function_declarator").then_some(declarator)
+}
+
+/// A C++ member function's virtual specifiers, as its `decorators`: `virtual`, `pure` (`= 0`),
+/// `override`, `final`.
+fn cpp_virtual_specifiers(node: SyntaxNode<'_>, source: &str) -> Option<Vec<String>> {
+    let mut found = Vec::new();
+    let mut cursor = node.walk();
+    if node
+        .children(&mut cursor)
+        .any(|child| child.kind() == "virtual")
+    {
+        found.push("virtual".to_string());
+    }
+    let declarator = function_declarator(node)?;
+    let pure = get_child_by_field(node, "default_value")
+        .is_some_and(|value| get_node_text(value, source).trim() == "0");
+    if pure {
+        found.push("pure".to_string());
+    }
+    let mut cursor = declarator.walk();
+    for specifier in declarator
+        .children(&mut cursor)
+        .filter(|child| child.kind() == "virtual_specifier")
+    {
+        found.push(get_node_text(specifier, source).trim().to_string());
+    }
+    (!found.is_empty()).then_some(found)
+}
+
 /// A declaration marked `static`: internal linkage for a free function or variable, a class-level
 /// member inside a class.
 fn has_static_specifier(node: SyntaxNode<'_>, source: &str) -> Option<bool> {
@@ -532,6 +582,10 @@ impl LanguageExtractor for CExtractor {
 
     fn is_static(&self, node: SyntaxNode<'_>, source: &str) -> Option<bool> {
         has_static_specifier(node, source)
+    }
+
+    fn get_signature(&self, node: SyntaxNode<'_>, source: &str) -> Option<String> {
+        c_family_signature(node, source)
     }
 
     fn function_types(&self) -> &[&str] {
@@ -621,6 +675,10 @@ impl LanguageExtractor for CppExtractor {
         has_static_specifier(node, source)
     }
 
+    fn get_signature(&self, node: SyntaxNode<'_>, source: &str) -> Option<String> {
+        c_family_signature(node, source)
+    }
+
     fn function_types(&self) -> &[&str] {
         &["function_definition"]
     }
@@ -659,7 +717,9 @@ impl LanguageExtractor for CppExtractor {
         &["declaration"]
     }
     fn field_types(&self) -> &[&str] {
-        &["field_declaration"]
+        // In a class body, a constructor's, destructor's or conversion's declaration has no
+        // return type and parses as a `declaration`: a member like any other.
+        &["field_declaration", "declaration"]
     }
     fn name_field(&self) -> &str {
         "declarator"
@@ -673,6 +733,10 @@ impl LanguageExtractor for CppExtractor {
 
     fn resolve_name(&self, node: SyntaxNode<'_>, source: &str) -> Option<String> {
         extract_cpp_qualified_method_name(node, source)
+    }
+
+    fn extract_modifiers(&self, node: SyntaxNode<'_>, source: &str) -> Option<Vec<String>> {
+        cpp_virtual_specifiers(node, source)
     }
 
     fn get_receiver_type(&self, node: SyntaxNode<'_>, source: &str) -> Option<String> {
@@ -873,6 +937,72 @@ public:
             .collect();
         assert!(imports.iter().any(|n| n.name == "stdio.h"));
         assert!(imports.iter().any(|n| n.name == "local.h"));
+    }
+
+    /// Namespaces lead qualified names (nested, `a::b` form, out-of-line definitions inside
+    /// one); an anonymous namespace adds nothing. A member function declared in a class body is
+    /// a method with its signature and virtual specifiers.
+    #[test]
+    fn cpp_namespaces_qualify_and_declared_members_are_methods() {
+        let source = "namespace llvm {\n\
+            namespace sys::fs {\n\
+            struct Node {\n\
+            \x20   virtual void output(int Flags) const = 0;\n\
+            \x20   int count(int a, char b);\n\
+            \x20   void (*hook)(int);\n\
+            };\n\
+            struct Leaf : public Node { void output(int Flags) const override; };\n\
+            int Node::count(int a, char b) { return a; }\n\
+            }\n\
+            namespace { int hidden() { return 0; } }\n\
+            }\n";
+        let result = TreeSitterExtractor::new(
+            "src/n.cpp",
+            source,
+            Some(Language::Cpp),
+            Some(&CppExtractor),
+        )
+        .extract();
+        assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
+        let node = |qualified: &str| {
+            result
+                .nodes
+                .iter()
+                .find(|n| n.qualified_name == qualified)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "no {qualified}: {:?}",
+                        result
+                            .nodes
+                            .iter()
+                            .map(|n| &n.qualified_name)
+                            .collect::<Vec<_>>()
+                    )
+                })
+        };
+        let output = node("llvm::sys::fs::Node::output");
+        assert_eq!(output.kind, NodeKind::Method);
+        assert_eq!(output.signature.as_deref(), Some("(int Flags) const"));
+        assert_eq!(
+            output.decorators.as_deref(),
+            Some(&["virtual".to_string(), "pure".to_string()][..])
+        );
+        assert_eq!(
+            node("llvm::sys::fs::Leaf::output").decorators.as_deref(),
+            Some(&["override".to_string()][..])
+        );
+        assert_eq!(node("llvm::sys::fs::Node::hook").kind, NodeKind::Field);
+        assert_eq!(node("llvm::hidden").kind, NodeKind::Function);
+        let defined: Vec<&str> = result
+            .nodes
+            .iter()
+            .filter(|n| n.name == "count")
+            .map(|n| n.qualified_name.as_str())
+            .collect();
+        assert_eq!(
+            defined,
+            ["llvm::sys::fs::Node::count", "llvm::sys::fs::Node::count"]
+        );
     }
 
     /// A declarator wraps the name it declares: a reference or pointer return type, a function

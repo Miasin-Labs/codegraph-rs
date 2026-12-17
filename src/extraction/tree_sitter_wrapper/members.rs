@@ -8,6 +8,26 @@ use crate::extraction::tree_sitter_helpers::{
 use crate::extraction::tree_sitter_types::{NodeExtra, SyntaxNode};
 use crate::types::{Language, NodeKind};
 
+/// Whether a C/C++ member declaration declares a function: its declarator, through pointer,
+/// reference and parenthesized declarators, is a function declarator (`const T &f() const;`;
+/// `void (*cb)(int);` is a pointer to one, a field).
+fn declares_function(declaration: SyntaxNode<'_>) -> bool {
+    let mut declarator = get_child_by_field(declaration, "declarator");
+    while let Some(node) = declarator {
+        match node.kind() {
+            "function_declarator" => {
+                return get_child_by_field(node, "declarator")
+                    .is_none_or(|inner| inner.kind() != "parenthesized_declarator");
+            }
+            "pointer_declarator" | "reference_declarator" => {
+                declarator = get_child_by_field(node, "declarator").or_else(|| node.named_child(0));
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
 impl<'a> TreeSitterExtractor<'a> {
     /// Extract a class property declaration (e.g. C# `public string Name { get; set; }`).
     /// Extracts as 'property' kind node inside the owning class.
@@ -97,6 +117,10 @@ impl<'a> TreeSitterExtractor<'a> {
             && ext.is_const(node, self.source).unwrap_or(false)
         {
             NodeKind::Constant
+        } else if matches!(self.language, Language::C | Language::Cpp) && declares_function(node) {
+            // `virtual void output(..) const = 0;`: a member function declared in the class
+            // body (defined out of line, or pure virtual) is a method, not a field.
+            NodeKind::Method
         } else {
             NodeKind::Field
         };
@@ -222,12 +246,17 @@ impl<'a> TreeSitterExtractor<'a> {
         } else {
             let name = extract_name(node, self.source, ext);
             if name != "<anonymous>" {
+                // A C++ method declared here carries its parameter list, as its definition does.
+                let signature = (field_kind == NodeKind::Method)
+                    .then(|| ext.get_signature(node, self.source))
+                    .flatten();
                 self.create_node(
                     field_kind,
                     &name,
                     node,
                     NodeExtra {
                         docstring,
+                        signature,
                         visibility,
                         is_static: Some(is_static),
                         ..Default::default()

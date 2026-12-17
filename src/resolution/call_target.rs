@@ -15,7 +15,16 @@
 
 use crate::resolution::line_index::Lines;
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
-use crate::types::{EdgeKind, Language, Node, NodeKind, receiver_was_dropped};
+use crate::types::{
+    BASE_INITIALIZER,
+    EdgeKind,
+    Language,
+    Node,
+    NodeKind,
+    SCOPE_EXIT,
+    has_marker,
+    receiver_was_dropped,
+};
 
 /// Whether `reference` may resolve to `target` when found by `resolved_by`.
 /// Only calls are constrained.
@@ -97,13 +106,23 @@ pub(crate) fn cpp_bare_call_reaches(
     context: &dyn ResolutionContext,
     target: &Node,
 ) -> bool {
+    let metadata = reference.metadata.as_ref();
+    // `D() : Base(k)` constructs a base: a class `D` derives from (or `D`, delegating).
+    if has_marker(metadata, BASE_INITIALIZER) {
+        return matches!(target.kind, NodeKind::Class | NodeKind::Struct)
+            && in_caller_lineage(reference, context, &target.name);
+    }
+    // A local's end of scope runs its type's destructor, nothing else of the name.
+    if has_marker(metadata, SCOPE_EXIT) {
+        return target.kind == NodeKind::Method && target.name == reference.reference_name;
+    }
     let name = reference.reference_name.as_str();
     if !is_c_family(reference.language)
         || target.kind != NodeKind::Method
         || name.contains("::")
         || name.contains('.')
         || name.contains("->")
-        || receiver_was_dropped(reference.metadata.as_ref())
+        || receiver_was_dropped(metadata)
     {
         return true;
     }
@@ -116,6 +135,15 @@ pub(crate) fn cpp_bare_call_reaches(
     {
         return true;
     }
+    in_caller_lineage(reference, context, wanted)
+}
+
+/// Whether the class of the method holding `reference` is `wanted` or derives from it.
+fn in_caller_lineage(
+    reference: &UnresolvedRef,
+    context: &dyn ResolutionContext,
+    wanted: &str,
+) -> bool {
     let caller = context.get_node_by_id(&reference.from_node_id);
     let Some(caller) = caller.filter(|caller| caller.kind == NodeKind::Method) else {
         return false;

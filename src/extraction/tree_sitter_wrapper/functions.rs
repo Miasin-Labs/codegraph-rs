@@ -103,6 +103,7 @@ impl<'a> TreeSitterExtractor<'a> {
 
         // Push to stack and visit body
         self.node_stack.push(func_node.id.clone());
+        self.extract_cpp_initializers(node);
         let body = ext
             .resolve_body(node, ext.body_field())
             .or_else(|| get_child_by_field(node, ext.body_field()));

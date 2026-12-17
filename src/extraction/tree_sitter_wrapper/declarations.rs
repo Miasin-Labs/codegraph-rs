@@ -141,10 +141,19 @@ impl<'a> TreeSitterExtractor<'a> {
     }
 
     /// Build qualified name from node stack
+    /// `qualified` behind the C++ namespaces around it (`Foo::bar` written in `namespace llvm`
+    /// is `llvm::Foo::bar`).
+    pub(super) fn in_namespaces(&self, qualified: String) -> String {
+        if self.cpp_namespaces.is_empty() {
+            return qualified;
+        }
+        format!("{}::{qualified}", self.cpp_namespaces.join("::"))
+    }
+
     pub(super) fn build_qualified_name(&self, name: &str) -> String {
         // Build a qualified name from the semantic hierarchy only (no file path).
         // The file path is stored separately in file_path and pollutes FTS if included here.
-        let mut parts: Vec<&str> = Vec::new();
+        let mut parts: Vec<&str> = self.cpp_namespaces.iter().map(String::as_str).collect();
         for node_id in &self.node_stack {
             if let Some(node) = self.nodes.iter().find(|n| &n.id == node_id)
                 && node.kind != NodeKind::File

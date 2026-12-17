@@ -1,4 +1,4 @@
-use super::context::find_named_child;
+use super::context::{find_named_child, named_children};
 use super::extractor::TreeSitterExtractor;
 use crate::extraction::tree_sitter_helpers::{get_child_by_field, get_node_text};
 use crate::extraction::tree_sitter_types::SyntaxNode;
@@ -102,14 +102,16 @@ impl<'a> TreeSitterExtractor<'a> {
             return;
         };
         let (receiver_node, operator_symbol) = match node.kind() {
-            "binary_expression" => {
+            // `a + b`, and `OB += "x"` (a plain `=` is no operator call to resolve).
+            "binary_expression" | "assignment_expression" => {
                 let Some(op) = get_child_by_field(node, "operator") else {
                     return;
                 };
-                (
-                    get_child_by_field(node, "left"),
-                    get_node_text(op, self.source).to_string(),
-                )
+                let symbol = get_node_text(op, self.source);
+                if symbol == "=" {
+                    return;
+                }
+                (get_child_by_field(node, "left"), symbol.to_string())
             }
             "subscript_expression" => (get_child_by_field(node, "argument"), "[]".to_string()),
             _ => return,
@@ -126,7 +128,134 @@ impl<'a> TreeSitterExtractor<'a> {
             return;
         }
         let callee_name = format!("{receiver}.operator{operator_symbol}");
-        self.push_call_reference(&caller_id, callee_name, node);
+        self.push_call_reference_with(
+            &caller_id,
+            callee_name,
+            node,
+            Some(crate::types::operator_call_metadata()),
+        );
+    }
+
+    /// `D(..) : Base(k), Count(0) {}`: each initializer of a C++ constructor, as a call marked
+    /// [`BASE_INITIALIZER`](crate::types::BASE_INITIALIZER) (a base's constructor; a member's
+    /// initializer names a field and resolution drops it). Read from the definition, beside its
+    /// body.
+    pub(super) fn extract_cpp_initializers(&mut self, definition: SyntaxNode<'_>) {
+        if self.language != Language::Cpp {
+            return;
+        }
+        let Some(caller_id) = self.node_stack.last().cloned() else {
+            return;
+        };
+        let Some(list) = named_children(definition)
+            .into_iter()
+            .find(|child| child.kind() == "field_initializer_list")
+        else {
+            return;
+        };
+        for initializer in named_children(list) {
+            let Some(name) = initializer
+                .named_child(0)
+                .filter(|_| initializer.kind() == "field_initializer")
+            else {
+                continue;
+            };
+            let Some(name) = cpp_callee(get_node_text(name, self.source)) else {
+                continue;
+            };
+            self.push_call_reference_with(
+                &caller_id,
+                name,
+                initializer,
+                Some(crate::types::marker_metadata(
+                    crate::types::BASE_INITIALIZER,
+                )),
+            );
+        }
+    }
+
+    /// The C++ objects a block declares by value: `T x(args)` / `T x{..}` instantiates `T`, and
+    /// each local of a class type runs `~T` at the block's closing brace (a call marked
+    /// [`SCOPE_EXIT`](crate::types::SCOPE_EXIT), dropped for a type with no project destructor).
+    /// Pointers and references own nothing.
+    pub(super) fn extract_cpp_locals(&mut self, block: SyntaxNode<'_>) {
+        if self.language != Language::Cpp || block.kind() != "compound_statement" {
+            return;
+        }
+        let Some(scope_id) = self.node_stack.last().cloned() else {
+            return;
+        };
+        let end = block.end_position();
+        for declaration in named_children(block) {
+            if declaration.kind() != "declaration" {
+                continue;
+            }
+            let Some(ty) = get_child_by_field(declaration, "type").filter(|ty| {
+                matches!(
+                    ty.kind(),
+                    "type_identifier" | "qualified_identifier" | "template_type"
+                )
+            }) else {
+                continue;
+            };
+            let Some(type_name) = cpp_callee(get_node_text(ty, self.source))
+                .map(|name| name.rsplit("::").next().unwrap_or(&name).to_string())
+            else {
+                continue;
+            };
+            let mut cursor = declaration.walk();
+            let declarators: Vec<SyntaxNode<'_>> = declaration
+                .children_by_field_name("declarator", &mut cursor)
+                .collect();
+            for declarator in declarators {
+                let constructed = match declarator.kind() {
+                    "identifier" => false,
+                    // `Guard g(k);` parses as declaring a function `g` (C++'s most vexing
+                    // parse); in a block it constructs `g`.
+                    "function_declarator"
+                        if get_child_by_field(declarator, "declarator")
+                            .is_some_and(|name| name.kind() == "identifier") =>
+                    {
+                        true
+                    }
+                    // `T x(..)`, `T x{..}`, `T x = ..`; never `T *p = ..` or `T &r = ..`.
+                    "init_declarator"
+                        if get_child_by_field(declarator, "declarator")
+                            .is_some_and(|name| name.kind() == "identifier") =>
+                    {
+                        get_child_by_field(declarator, "value").is_some_and(|v| {
+                            matches!(v.kind(), "argument_list" | "initializer_list")
+                        })
+                    }
+                    _ => continue,
+                };
+                if constructed {
+                    let at = declarator.start_position();
+                    self.unresolved_references.push(UnresolvedReference {
+                        from_node_id: scope_id.clone(),
+                        reference_name: type_name.clone(),
+                        reference_kind: EdgeKind::Instantiates,
+                        line: at.row as u32 + 1,
+                        column: at.column as u32,
+                        file_path: None,
+                        language: None,
+                        candidates: None,
+                        metadata: None,
+                    });
+                }
+                self.unresolved_references.push(UnresolvedReference {
+                    from_node_id: scope_id.clone(),
+                    reference_name: format!("~{type_name}"),
+                    reference_kind: EdgeKind::Calls,
+                    line: end.row as u32 + 1,
+                    column: end.column.saturating_sub(1) as u32,
+                    file_path: None,
+                    language: None,
+                    candidates: None,
+                    metadata: Some(crate::types::marker_metadata(crate::types::SCOPE_EXIT)),
+                });
+            }
+        }
     }
 
     fn emit_arkui_attribute(&mut self, caller_id: &str, name_node: SyntaxNode<'_>) {
@@ -795,6 +924,55 @@ mod tests {
                 "std::get"
             ]
         );
+    }
+
+    /// A constructor's initializers, a block's objects and a compound assignment are recorded
+    /// with the markers that let resolution keep only what they can run.
+    #[test]
+    fn cpp_initializers_locals_and_compound_operators_are_marked() {
+        use crate::types::{BASE_INITIALIZER, OPERATOR_CALL, SCOPE_EXIT, has_marker};
+        let source = "struct D : B {\n\
+            \x20   D(int k) : B(k), Count(0) {\n\
+            \x20       Guard g(k);\n\
+            \x20       Buffer out;\n\
+            \x20       Node *n = make(k);\n\
+            \x20       out += k;\n\
+            \x20   }\n\
+            \x20   int Count;\n\
+            };\n";
+        let result = TreeSitterExtractor::new(
+            "src/d.cpp",
+            source,
+            Some(Language::Cpp),
+            extractor_for(Language::Cpp),
+        )
+        .extract();
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let marked = |key: &str| -> Vec<(String, u32)> {
+            result
+                .unresolved_references
+                .iter()
+                .filter(|r| has_marker(r.metadata.as_ref(), key))
+                .map(|r| (r.reference_name.clone(), r.line))
+                .collect()
+        };
+        assert_eq!(
+            marked(BASE_INITIALIZER),
+            [("B".to_string(), 2), ("Count".to_string(), 2)]
+        );
+        // `Node *n` owns nothing; `g` and `out` are destroyed at the block's `}` (line 7).
+        assert_eq!(
+            marked(SCOPE_EXIT),
+            [("~Guard".to_string(), 7), ("~Buffer".to_string(), 7)]
+        );
+        assert_eq!(marked(OPERATOR_CALL), [("out.operator+=".to_string(), 6)]);
+        let instantiated: Vec<&str> = result
+            .unresolved_references
+            .iter()
+            .filter(|r| r.reference_kind == EdgeKind::Instantiates)
+            .map(|r| r.reference_name.as_str())
+            .collect();
+        assert_eq!(instantiated, ["Guard"]);
     }
 
     #[test]
