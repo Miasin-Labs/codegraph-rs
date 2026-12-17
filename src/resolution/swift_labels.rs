@@ -5,7 +5,7 @@
 use std::borrow::Borrow;
 
 use crate::resolution::types::UnresolvedRef;
-use crate::types::{Language, Node, argument_labels};
+use crate::types::{Language, Node, argument_labels, receiver_was_dropped};
 
 /// One parameter as the call sees it.
 struct Parameter {
@@ -17,22 +17,34 @@ struct Parameter {
     variadic: bool,
 }
 
-/// Keep the candidates whose parameters a Swift call's labels fit, when some do and some
-/// don't; otherwise leave them (no labels recorded, or a signature this does not read).
+/// Keep the candidates a Swift call's labels can run: the ones they fit when some do, else the
+/// ones whose signature this does not read (none, when every signature is read and none fits:
+/// `self.init(.sRGB, red: ..)` in `init(hex:)` runs SwiftUI's initializer, not `init(hex:)`).
+/// Of several overloads that fit, the calling one gives way to the others: a call inside one
+/// overload with the same labels delegates far more often than it recurses.
 pub(crate) fn keep_fitting<N: Borrow<Node>>(reference: &UnresolvedRef, candidates: &mut Vec<N>) {
-    let fits: Vec<bool> = match call_labels(reference) {
-        Some(labels) if candidates.len() > 1 => candidates
-            .iter()
-            .map(|node| {
-                let signature = node.borrow().signature.as_deref();
-                signature.is_some_and(|s| fits(&labels, s))
-            })
-            .collect(),
-        _ => return,
+    let Some(labels) = call_labels(reference) else {
+        return;
     };
-    if fits.iter().any(|&fit| fit) && !fits.iter().all(|&fit| fit) {
-        let mut fit = fits.into_iter();
-        candidates.retain(|_| fit.next().unwrap_or(false));
+    // Some(fit) for a signature this reads, None for one it does not.
+    let fits: Vec<Option<bool>> = candidates
+        .iter()
+        .map(|node| {
+            let signature = node.borrow().signature.as_deref()?;
+            parameters(signature).map(|parameters| fit_from(&parameters, &labels))
+        })
+        .collect();
+    let keep = if fits.contains(&Some(true)) {
+        Some(true)
+    } else {
+        None
+    };
+    let mut fit = fits.into_iter();
+    candidates.retain(|_| fit.next().flatten() == keep);
+    // Not for an unknown receiver (`.customLong(..)`): dropping the caller would turn several
+    // namesakes, which name matching must not choose between, into one.
+    if candidates.len() > 1 && !receiver_was_dropped(reference.metadata.as_ref()) {
+        candidates.retain(|node| node.borrow().id != reference.from_node_id);
     }
 }
 
@@ -43,7 +55,8 @@ fn call_labels(reference: &UnresolvedRef) -> Option<Vec<&str>> {
 }
 
 /// Whether a call with `labels` can run a function declared with `signature`.
-pub(crate) fn fits(labels: &[&str], signature: &str) -> bool {
+#[cfg(test)]
+fn fits(labels: &[&str], signature: &str) -> bool {
     parameters(signature).is_some_and(|parameters| fit_from(&parameters, labels))
 }
 

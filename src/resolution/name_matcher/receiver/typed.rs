@@ -51,6 +51,10 @@ pub(crate) fn resolve_method_on_type(
         return None;
     }
     swift_labels::keep_fitting(reference, &mut matches);
+    // A Swift call whose labels fit none of the type's overloads runs none of them.
+    if matches.is_empty() {
+        return None;
+    }
 
     if matches.len() > 1
         && let Some(fqn) = preferred_fqn

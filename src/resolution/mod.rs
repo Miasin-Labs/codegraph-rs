@@ -24,6 +24,7 @@ pub mod rust_deps;
 pub mod strip_comments;
 mod swift_labels;
 pub mod swift_objc_bridge;
+mod swift_receivers;
 pub mod types;
 pub mod workspace_packages;
 

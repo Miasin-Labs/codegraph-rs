@@ -659,6 +659,15 @@ impl<'a> TreeSitterExtractor<'a> {
             let func = get_child_by_field(node, "function").or_else(|| node.named_child(0));
 
             if let Some(func) = func {
+                // Swift `.short("z")`: an implicit member, whose type is the context's. Name
+                // matching knows no receiver for it, so it must not pick one of several namesakes.
+                if self.language == Language::Swift
+                    && func.kind() == "prefix_expression"
+                    && get_child_by_field(func, "operation")
+                        .is_some_and(|operation| get_node_text(operation, self.source) == ".")
+                {
+                    metadata = Some(dropped_receiver_metadata(None));
+                }
                 let func = match func.kind() {
                     "generic_function" => get_child_by_field(func, "function").unwrap_or(func),
                     // tree-sitter-swift binds `!self.isNil(k)` as `(!self.isNil)(k)`: the call
@@ -758,16 +767,35 @@ impl<'a> TreeSitterExtractor<'a> {
                             {
                                 let receiver_name = get_node_text(receiver, self.source);
                                 // Rust's only receiver keyword is `self`: a local
-                                // named `cls` or `this` is a value like any other.
-                                let skipped = if self.language == Language::Rust {
-                                    receiver_name == "self"
-                                } else {
-                                    SKIP_RECEIVERS.contains(&receiver_name)
-                                };
+                                // named `cls` or `this` is a value like any other. So is
+                                // Swift's, and `super.m()` stays apart from `self.m()`.
+                                let skipped =
+                                    if matches!(self.language, Language::Rust | Language::Swift) {
+                                        receiver_name == "self"
+                                    } else {
+                                        SKIP_RECEIVERS.contains(&receiver_name)
+                                    };
                                 if !skipped {
                                     callee_name = format!("{}.{}", receiver_name, method_name);
                                 } else {
                                     callee_name = method_name;
+                                }
+                            }
+                            // Swift `super.m()` runs a superclass's `m`, never the
+                            // caller's own; any other receiver but `self` is kept as
+                            // text so resolution can type it (`Speaker.shared`,
+                            // `UserDefaults.standard`, `JSONEncoder()`).
+                            Some(receiver) if self.language == Language::Swift => {
+                                let text = swift_receiver_text(receiver, self.source);
+                                match text.as_str() {
+                                    "self" => callee_name = method_name,
+                                    "super" => callee_name = format!("super.{method_name}"),
+                                    _ => {
+                                        metadata = Some(dropped_receiver_metadata(
+                                            (!text.is_empty()).then_some(text),
+                                        ));
+                                        callee_name = method_name;
+                                    }
                                 }
                             }
                             _ => {
@@ -832,6 +860,25 @@ const SWIFT_STATEMENT_WORDS: &[&str] = &["defer", "unsafe", "try", "await", "ret
 /// `#if _runtime(..)` condition the grammar took for a call.
 fn is_swift_callee(callee: &str) -> bool {
     !callee.starts_with('#') && !SWIFT_STATEMENT_WORDS.contains(&callee)
+}
+
+/// A Swift receiver as written, compacted (whitespace runs folded, `try`/`await` and optional
+/// chaining marks dropped): `Speaker.shared`, `JSONEncoder()`, `super`. Empty when it is too long
+/// to be a useful type hint.
+fn swift_receiver_text(receiver: SyntaxNode<'_>, source: &str) -> String {
+    let written = get_node_text(receiver, source);
+    let compact = written.split_whitespace().collect::<Vec<_>>().join(" ");
+    let compact = compact
+        .trim_start_matches("try? ")
+        .trim_start_matches("try! ")
+        .trim_start_matches("try ")
+        .trim_start_matches("await ")
+        .trim_end_matches(['?', '!']);
+    if compact.len() > 160 {
+        String::new()
+    } else {
+        compact.to_string()
+    }
 }
 
 /// A Swift call's argument labels ([`ARGUMENT_LABELS`]): `_` unlabeled, `{}` a trailing closure.

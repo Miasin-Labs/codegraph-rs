@@ -127,8 +127,21 @@ overloaded names all fit their labels. HayLearn: `T.log(..)` on `enum T { static
 (206 calls) resolved nowhere once another type had a `log`: a receiver naming a type admitted
 classes, structs, unions and interfaces but not enums, and matched the method's owner by
 substring (`T` in `Telemetry::log`); enums are admitted and the owner is a whole segment (calls
-3,025 → 3,231; the other Swift corpora unchanged). Left: implicit members (`.init(..)`, `.long`: the type is
-the context's).
+3,025 → 3,231; the other Swift corpora unchanged). Receivers (`EXTRACTION_VERSION` 46): a receiver
+that was not a plain identifier (`Speaker.shared`, `UserDefaults.standard`, `JSONEncoder()`) was
+dropped unmarked, `super` was dropped like `self`, and `.short(..)` (an implicit member) became a bare
+`short`, so name matching picked a namesake: in HayLearn 28 of 76 `X.shared.m()` calls ran another
+type's `m` (`Speaker.shared.play` → `Juice::play`), and `super.localizedString`, `recorder?.stop()`
+(an `AVAudioRecorder`), `Bundle.module.url` and `JSONEncoder().encode` resolved to the calling method
+itself. Now `super.m` resolves on the inheritance clause's first type, `Type(..)`/`Type.member` on
+`Type` or the member's declared type, a property receiver on its declared type
+(`swift_receivers.rs`), and an implicit member counts as an unknown receiver; labels that fit no
+candidate run none, and of several overloads that fit, the caller gives way (not for an unknown
+receiver). HayLearn: self-call edges 22 → 4 (the 4 are real recursion), `X.shared.m()` on the wrong
+type 28 → 0 of 73. swift-argument-parser: calls 2,463 → 2,064, self-call edges 85 → 21; of 23 new
+edges, a sample of 12 was right (`HelpGenerator(..).rendered()`, `currentNode.firstChild(..)` on
+`Tree`, `(0..<5).uniquing()` on the project's `Sequence` extension). Left: implicit members still
+resolve only when one candidate exists (the type is the context's).
 
 ### Name guesses
 

@@ -11,7 +11,14 @@ use crate::resolution::types::{
     ResolvedRef,
     UnresolvedRef,
 };
-use crate::resolution::{alias_binding, call_target, name_matcher, php_functions, python_super};
+use crate::resolution::{
+    alias_binding,
+    call_target,
+    name_matcher,
+    php_functions,
+    python_super,
+    swift_receivers,
+};
 use crate::types::{EdgeKind, Language, NodeKind, is_fn_value};
 
 /// Resolve one reference, then forward calls that landed on an alias binding
@@ -78,6 +85,12 @@ fn resolve_one_strategies(
             confidence: 0.9,
             resolved_by: ResolvedBy::QualifiedName,
         });
+    }
+
+    // Swift `super.m()`, `Type.shared.m()`, `property.m()`: the receiver's type decides, never a
+    // namesake on another type (before the built-in filter, like Python's `super()`).
+    if let Some(decided) = swift_receivers::decide(reference, context) {
+        return decided;
     }
 
     // PHP `$x->p`, `X::$p`: the member the receiver's type has, else none.
