@@ -19,6 +19,7 @@ use std::sync::Arc;
 use super::receiver::external_path;
 use super::rust_path::{same_crate, type_definition};
 use crate::resolution::line_index::SourceMemo;
+use crate::resolution::strip_comments::{CommentLang, strip_comments_for_regex};
 use crate::resolution::types::{ResolutionContext, ResolvedBy, ResolvedRef, UnresolvedRef};
 use crate::types::{Language, Node, NodeKind};
 
@@ -56,8 +57,14 @@ pub(super) fn match_dependency_method(
     })
 }
 
-/// The calling file's text and identifiers, for the owner check.
-pub(super) struct FileText(Option<(Arc<str>, Arc<HashSet<String>>)>);
+/// The calling file's code (comments and string contents blanked: `// Walk up the tree`
+/// names no `Walk`) and its identifiers, for the owner check.
+pub(super) struct FileText(Option<Arc<Code>>);
+
+pub(super) struct Code {
+    text: String,
+    idents: HashSet<String>,
+}
 
 impl FileText {
     pub(super) fn read(reference: &UnresolvedRef, context: &dyn ResolutionContext) -> Self {
@@ -65,13 +72,16 @@ impl FileText {
             /// Each file's identifiers: the check runs per candidate method
             /// of every reference, and scanning the file for a word each
             /// time was quadratic on large files.
-            static IDENTS: RefCell<SourceMemo<HashSet<String>>> =
-                const { RefCell::new(SourceMemo::new()) };
+            static CODE: RefCell<SourceMemo<Code>> = const { RefCell::new(SourceMemo::new()) };
         }
         FileText(context.read_file_arc(&reference.file_path).map(|text| {
-            let idents =
-                IDENTS.with(|memo| memo.borrow_mut().get_or_insert_with(&text, identifiers));
-            (text, idents)
+            CODE.with(|memo| {
+                memo.borrow_mut().get_or_insert_with(&text, |text| {
+                    let text = strip_comments_for_regex(text, CommentLang::Rust);
+                    let idents = identifiers(&text);
+                    Code { text, idents }
+                })
+            })
         }))
     }
 
@@ -93,9 +103,10 @@ impl FileText {
         else {
             return false;
         };
-        let Some((text, idents)) = self.0.as_ref() else {
+        let Some(code) = self.0.as_ref() else {
             return false;
         };
+        let (text, idents) = (code.text.as_str(), &code.idents);
         if owner.is_empty() || !owner.bytes().all(is_ident_byte) {
             return names_word(text, owner);
         }

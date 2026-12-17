@@ -311,6 +311,13 @@ edges right. monica `User::is_account_administrator`: all 9 app-code sites (4 re
   calls (fixture traits named like prelude traits reached through bounds, a fixture's `mod
   libc`, C test files), `compiler/` calls 116,430, unresolved 124,823.
 
+- codegraph-rs (2026-12-17): a dependency-method guess (`child.children(..)` on a tree-sitter
+  node) took `jumps.rs`'s `Walk::children` because `rust.rs` says "Walk up" in a comment; the
+  owner check reads identifiers with comments and string contents blanked. Name rules against
+  rustc (both files current): 7,739 of 7,779 static calls found, 7,739 of 7,963 edges on those
+  lines agree (the rest: dyn calls rustc records as dispatched, enum-variant constructors MIR
+  does not call, and rows dropped because a callee's file changed since).
+
 ## SCIP layer
 
 - codegraph-rs (2026-12-17, rust-analyzer 1.102.0-dev): `rust-analyzer scip .` 37.8 s,
